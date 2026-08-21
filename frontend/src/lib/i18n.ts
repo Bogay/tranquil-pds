@@ -1,9 +1,22 @@
-import { _, getLocaleFromNavigator, init, locale, register } from "svelte-i18n";
+import {
+  _,
+  getLocaleFromNavigator,
+  init,
+  locale,
+  register,
+  waitLocale,
+} from "svelte-i18n";
 
 const LOCALE_STORAGE_KEY = "tranquil-pds-locale";
+const SESSION_STORAGE_KEY = "tranquil_pds_session";
 
 const SUPPORTED_LOCALES = ["en", "zh", "ja", "ko", "sv", "fi", "fr"] as const;
 export type SupportedLocale = typeof SUPPORTED_LOCALES[number];
+
+function isSupportedLocale(value: unknown): value is SupportedLocale {
+  return typeof value === "string" &&
+    SUPPORTED_LOCALES.includes(value as SupportedLocale);
+}
 
 export const localeNames: Record<SupportedLocale, string> = {
   en: "English",
@@ -23,16 +36,40 @@ register("sv", () => import("../locales/sv.json"));
 register("fi", () => import("../locales/fi.json"));
 register("fr", () => import("../locales/fr.json"));
 
-function getInitialLocale(): string {
+function getSessionPreferredLocale(): SupportedLocale | null {
+  try {
+    const raw = localStorage.getItem(SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (
+      typeof parsed === "object" &&
+      parsed !== null &&
+      "preferredLocale" in parsed &&
+      isSupportedLocale((parsed as { preferredLocale?: unknown }).preferredLocale)
+    ) {
+      return (parsed as { preferredLocale: SupportedLocale }).preferredLocale;
+    }
+  } catch {
+    // Ignore malformed stored session when determining initial locale
+  }
+  return null;
+}
+
+function getInitialLocale(): SupportedLocale {
   const stored = localStorage.getItem(LOCALE_STORAGE_KEY);
-  if (stored && SUPPORTED_LOCALES.includes(stored as SupportedLocale)) {
+  if (isSupportedLocale(stored)) {
     return stored;
+  }
+
+  const sessionLocale = getSessionPreferredLocale();
+  if (sessionLocale) {
+    return sessionLocale;
   }
 
   const browserLocale = getLocaleFromNavigator();
   if (browserLocale) {
     const lang = browserLocale.split("-")[0];
-    if (SUPPORTED_LOCALES.includes(lang as SupportedLocale)) {
+    if (isSupportedLocale(lang)) {
       return lang;
     }
   }
@@ -40,15 +77,21 @@ function getInitialLocale(): string {
   return "en";
 }
 
-export function initI18n() {
-  init({
+export async function initI18n(): Promise<void> {
+  const initialLocale = getInitialLocale();
+  await init({
     fallbackLocale: "en",
-    initialLocale: getInitialLocale(),
+    initialLocale,
   });
+  await waitLocale(initialLocale);
 }
 
-export function setLocale(newLocale: SupportedLocale) {
-  locale.set(newLocale);
+export async function setLocale(newLocale: SupportedLocale): Promise<void> {
+  if (!isSupportedLocale(newLocale)) {
+    return;
+  }
+  await locale.set(newLocale);
+  await waitLocale(newLocale);
   localStorage.setItem(LOCALE_STORAGE_KEY, newLocale);
   document.documentElement.lang = newLocale;
 }
