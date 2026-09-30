@@ -3,7 +3,7 @@ use std::fmt;
 use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::OnceLock;
-use tranquil_types::{Domain, Locale};
+use tranquil_types::{Domain, Hostname, Locale};
 
 static CONFIG: OnceLock<TranquilConfig> = OnceLock::new();
 
@@ -228,9 +228,9 @@ impl TranquilConfig {
             }
         }
 
-        if let Err(e) = Domain::new(self.server.hostname_without_port()) {
+        if let Err(e) = Hostname::new(self.server.hostname.as_str()) {
             errors.push(format!(
-                "server.hostname (PDS_HOSTNAME) must be a plain domain, {e}"
+                "server.hostname (PDS_HOSTNAME) must be a domain, now with optional port!, {e}"
             ));
         }
 

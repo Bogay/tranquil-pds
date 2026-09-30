@@ -2,8 +2,9 @@ mod notice;
 mod service;
 
 pub use notice::{
-    DeletionCode, InvalidCode, MigrationTarget, PasswordResetCode, PlcToken, RecoveryToken,
-    Secrecy, ShortToken, TwoFactorCode, VerificationCode, VerificationTarget, recipient_for,
+    AccountNotice, DeletionCode, InvalidCode, PasswordResetCode, PlcToken, RecoveryToken, Secrecy,
+    ShortToken, TwoFactorCode, VerificationCode, VerificationNotice, VerificationTarget,
+    notify_account, notify_verification, recipient_for,
 };
 pub use service::repo::Notice;
 pub use service::{CommsService, NotificationError, repo as comms_repo};

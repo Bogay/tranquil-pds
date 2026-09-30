@@ -1,10 +1,28 @@
+use std::time::Duration;
+
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use chrono::Utc;
 use tracing::warn;
-use tranquil_db_traits::{CommsChannel, Recipient, UserCommsPrefs};
+use tranquil_comms::RenderedTemplate;
+use tranquil_comms::locale::{
+    AccountDeletionBody, AccountDeletionSubject, ChannelVerificationBody,
+    ChannelVerificationSubject, ChannelVerifiedBody, ChannelVerifiedSubject,
+    EmailUpdateApprovalBody, EmailUpdateConfirmationBody, EmailUpdateSubject, LegacyLoginBody,
+    LegacyLoginSubject, Locale, MigrationVerificationBody, MigrationVerificationSubject,
+    NotificationStrings, PasskeyRecoveryBody, PasskeyRecoverySubject, PasswordResetBody,
+    PasswordResetSubject, PlcOperationBody, PlcOperationSubject, SignupVerificationBody,
+    SignupVerificationSubject, TwoFactorCodeBody, TwoFactorCodeSubject, WelcomeBody,
+    WelcomeSubject, get_strings, localized_duration,
+};
+use tranquil_comms::{TemplateError, TemplateId, render_html};
+use tranquil_db_traits::{
+    CommsChannel, DbError, InfraRepository, OutboundMessage, Recipient, UserCommsPrefs,
+    UserRepository,
+};
 use tranquil_types::{
-    ChannelIdentifier, DiscordUserId, DiscordUsername, EmailAddress, SignalUsername,
-    TelegramChatId, TelegramUsername,
+    ChannelIdentifier, Did, DiscordUserId, DiscordUsername, EmailAddress, Handle, Hostname,
+    SignalUsername, TelegramChatId, TelegramUsername,
 };
 use uuid::Uuid;
 
@@ -59,6 +77,35 @@ impl TwoFactorCode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InvalidCode;
 
+#[derive(Debug)]
+pub enum NotifyError {
+    Db(DbError),
+    Render(TemplateError),
+}
+
+impl From<DbError> for NotifyError {
+    fn from(e: DbError) -> Self {
+        Self::Db(e)
+    }
+}
+
+impl From<TemplateError> for NotifyError {
+    fn from(e: TemplateError) -> Self {
+        Self::Render(e)
+    }
+}
+
+impl std::fmt::Display for NotifyError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Db(e) => write!(f, "DB error: {}", e),
+            Self::Render(e) => write!(f, "Template rendering error: {}", e),
+        }
+    }
+}
+
+impl std::error::Error for NotifyError {}
+
 // "human-friendly"
 fn is_human_token_code(code: &str) -> bool {
     let bytes = code.as_bytes();
@@ -94,6 +141,399 @@ fn is_recovery_token(code: &str) -> bool {
         && code
             .bytes()
             .all(|b| b.is_ascii_digit() || b.is_ascii_lowercase())
+}
+
+pub enum AccountNotice<'a> {
+    Welcome,
+    PasswordReset {
+        code: PasswordResetCode,
+        valid_for: Duration,
+    },
+    TwoFactorCode {
+        code: TwoFactorCode,
+        valid_for: Duration,
+    },
+    AccountDeletion {
+        code: DeletionCode,
+        valid_for: Duration,
+    },
+    PlcOperation {
+        token: PlcToken,
+        valid_for: Duration,
+    },
+    PasskeyRecovery {
+        did: &'a Did,
+        token: RecoveryToken,
+        valid_for: Duration,
+    },
+    EmailUpdate {
+        code: ShortToken,
+        valid_for: Duration,
+    },
+    LegacyLoginAlert {
+        channel: CommsChannel,
+        ip: &'a str,
+    },
+    EmailUpdateConfirmation {
+        address: &'a EmailAddress,
+        code: VerificationCode,
+        valid_for: Duration,
+    },
+    ChannelVerified {
+        channel: CommsChannel,
+    },
+}
+
+pub enum VerificationNotice<'a> {
+    SignupVerification {
+        target: &'a VerificationTarget,
+        code: VerificationCode,
+        valid_for: Duration,
+    },
+    MigrationVerification {
+        target: &'a VerificationTarget,
+        code: VerificationCode,
+        valid_for: Duration,
+    },
+    ChannelVerification {
+        username: &'a SignalUsername,
+        code: VerificationCode,
+    },
+}
+
+impl AccountNotice<'_> {
+    fn comms_type(&self) -> tranquil_db_traits::CommsMessageType {
+        use tranquil_db_traits::CommsMessageType;
+        match self {
+            Self::Welcome => CommsMessageType::Welcome,
+            Self::PasswordReset { .. } => CommsMessageType::PasswordReset,
+            Self::TwoFactorCode { .. } => CommsMessageType::TwoFactorCode,
+            Self::AccountDeletion { .. } => CommsMessageType::AccountDeletion,
+            Self::PlcOperation { .. } => CommsMessageType::PlcOperation,
+            Self::PasskeyRecovery { .. } => CommsMessageType::PasskeyRecovery,
+            Self::EmailUpdate { .. } => CommsMessageType::EmailUpdate,
+            Self::LegacyLoginAlert { .. } => CommsMessageType::LegacyLoginAlert,
+            Self::EmailUpdateConfirmation { .. } => CommsMessageType::EmailUpdate,
+            Self::ChannelVerified { .. } => CommsMessageType::ChannelVerified,
+        }
+    }
+
+    // Yes yes I know, hardcoded, non-email-based accounts will have already bailed by now, don't worry. Emails are not special.
+    fn forced_channel(&self) -> Option<CommsChannel> {
+        match self {
+            Self::EmailUpdate { .. } => Some(CommsChannel::Email),
+            Self::LegacyLoginAlert { channel, .. } | Self::ChannelVerified { channel } => {
+                Some(*channel)
+            }
+            Self::Welcome
+            | Self::PasswordReset { .. }
+            | Self::TwoFactorCode { .. }
+            | Self::AccountDeletion { .. }
+            | Self::PlcOperation { .. }
+            | Self::PasskeyRecovery { .. }
+            | Self::EmailUpdateConfirmation { .. } => None,
+        }
+    }
+
+    fn recipient(&self, prefs: &UserCommsPrefs) -> Option<Recipient> {
+        match self {
+            Self::EmailUpdateConfirmation { address, .. } => {
+                Some(Recipient::Email((*address).clone()))
+            }
+            Self::Welcome
+            | Self::PasswordReset { .. }
+            | Self::TwoFactorCode { .. }
+            | Self::AccountDeletion { .. }
+            | Self::PlcOperation { .. }
+            | Self::PasskeyRecovery { .. }
+            | Self::EmailUpdate { .. }
+            | Self::LegacyLoginAlert { .. }
+            | Self::ChannelVerified { .. } => {
+                let secrecy = if self.comms_type().carries_secret() {
+                    Secrecy::Secret
+                } else {
+                    Secrecy::NotSecret
+                };
+                recipient_for(
+                    prefs,
+                    self.forced_channel().unwrap_or(prefs.preferred_channel),
+                    secrecy,
+                )
+            }
+        }
+    }
+
+    fn rendered(
+        &self,
+        strings: &NotificationStrings,
+        locale: Locale,
+        handle: &Handle,
+        hostname: &Hostname,
+    ) -> Result<RenderedTemplate, NotifyError> {
+        let valid_for = |span: Duration| localized_duration(locale, span);
+        let hostname = hostname.to_string();
+        let hostname = hostname.as_str();
+        match self {
+            Self::Welcome => {
+                let v = WelcomeBody { hostname, handle };
+                Ok(RenderedTemplate {
+                    subject: strings.welcome_subject(locale, &WelcomeSubject { hostname })?,
+                    body: strings.welcome_body(locale, &v)?,
+                    html_body: render_html(TemplateId::Welcome, locale, &v.as_vars())?,
+                })
+            }
+            Self::PasswordReset {
+                code,
+                valid_for: span,
+            } => {
+                let v = PasswordResetBody {
+                    handle,
+                    code: code.as_str(),
+                    valid_for: &valid_for(*span),
+                };
+                Ok(RenderedTemplate {
+                    subject: strings
+                        .password_reset_subject(locale, &PasswordResetSubject { hostname })?,
+                    body: strings.password_reset_body(locale, &v)?,
+                    html_body: render_html(TemplateId::PasswordReset, locale, &v.as_vars())?,
+                })
+            }
+            Self::TwoFactorCode {
+                code,
+                valid_for: span,
+            } => {
+                let v = TwoFactorCodeBody {
+                    handle,
+                    code: code.as_str(),
+                    valid_for: &valid_for(*span),
+                };
+                Ok(RenderedTemplate {
+                    subject: strings
+                        .two_factor_code_subject(locale, &TwoFactorCodeSubject { hostname })?,
+                    body: strings.two_factor_code_body(locale, &v)?,
+                    html_body: render_html(TemplateId::TwoFactorCode, locale, &v.as_vars())?,
+                })
+            }
+            Self::AccountDeletion {
+                code,
+                valid_for: span,
+            } => {
+                let v = AccountDeletionBody {
+                    handle,
+                    code: code.as_str(),
+                    valid_for: &valid_for(*span),
+                };
+                Ok(RenderedTemplate {
+                    subject: strings
+                        .account_deletion_subject(locale, &AccountDeletionSubject { hostname })?,
+                    body: strings.account_deletion_body(locale, &v)?,
+                    html_body: render_html(TemplateId::AccountDeletion, locale, &v.as_vars())?,
+                })
+            }
+            Self::PlcOperation {
+                token,
+                valid_for: span,
+            } => {
+                let v = PlcOperationBody {
+                    handle,
+                    token: token.as_str(),
+                    valid_for: &valid_for(*span),
+                };
+                Ok(RenderedTemplate {
+                    subject: strings
+                        .plc_operation_subject(locale, &PlcOperationSubject { hostname })?,
+                    body: strings.plc_operation_body(locale, &v)?,
+                    html_body: render_html(TemplateId::PlcOperation, locale, &v.as_vars())?,
+                })
+            }
+            Self::PasskeyRecovery {
+                did,
+                token,
+                valid_for: span,
+            } => {
+                let url = format!(
+                    "https://{hostname}/app/recover-passkey?did={}&token={}",
+                    urlencoding::encode(did.as_str()),
+                    urlencoding::encode(token.as_str())
+                );
+                let v = PasskeyRecoveryBody {
+                    handle,
+                    url: &url,
+                    valid_for: &valid_for(*span),
+                };
+                Ok(RenderedTemplate {
+                    subject: strings
+                        .passkey_recovery_subject(locale, &PasskeyRecoverySubject { hostname })?,
+                    body: strings.passkey_recovery_body(locale, &v)?,
+                    html_body: render_html(TemplateId::PasskeyRecovery, locale, &v.as_vars())?,
+                })
+            }
+            Self::EmailUpdate {
+                code,
+                valid_for: span,
+            } => {
+                let verify_page = format!("https://{hostname}/app/settings");
+                let v = EmailUpdateApprovalBody {
+                    handle,
+                    code: code.as_str(),
+                    verify_page: &verify_page,
+                    valid_for: &valid_for(*span),
+                };
+                Ok(RenderedTemplate {
+                    subject: strings
+                        .short_token_subject(locale, &EmailUpdateSubject { hostname })?,
+                    body: strings.email_update_approval_body(locale, &v)?,
+                    html_body: render_html(TemplateId::ShortToken, locale, &v.as_vars())?,
+                })
+            }
+            Self::LegacyLoginAlert { ip, .. } => {
+                let timestamp = Utc::now().format("%Y-%m-%d %H:%M:%S UTC").to_string();
+                let v = LegacyLoginBody {
+                    handle,
+                    timestamp: &timestamp,
+                    ip,
+                    hostname,
+                };
+                Ok(RenderedTemplate {
+                    subject: strings
+                        .legacy_login_subject(locale, &LegacyLoginSubject { hostname })?,
+                    body: strings.legacy_login_body(locale, &v)?,
+                    html_body: render_html(TemplateId::LegacyLogin, locale, &v.as_vars())?,
+                })
+            }
+            Self::EmailUpdateConfirmation {
+                address,
+                code,
+                valid_for: span,
+            } => {
+                let verify_page = verify_page(hostname);
+                let verify_link = verify_link(hostname, code.as_str(), address.as_str());
+                let v = EmailUpdateConfirmationBody {
+                    handle,
+                    code: code.as_str(),
+                    verify_page: &verify_page,
+                    verify_link: &verify_link,
+                    valid_for: &valid_for(*span),
+                };
+                Ok(RenderedTemplate {
+                    subject: strings
+                        .email_update_subject(locale, &EmailUpdateSubject { hostname })?,
+                    body: strings.email_update_confirmation_body(locale, &v)?,
+                    html_body: render_html(TemplateId::EmailUpdate, locale, &v.as_vars())?,
+                })
+            }
+            Self::ChannelVerified { channel } => {
+                let v = ChannelVerifiedBody {
+                    handle,
+                    channel: *channel,
+                    hostname,
+                };
+                Ok(RenderedTemplate {
+                    subject: strings
+                        .channel_verified_subject(locale, &ChannelVerifiedSubject { hostname })?,
+                    body: strings.channel_verified_body(locale, &v)?,
+                    html_body: render_html(TemplateId::ChannelVerified, locale, &v.as_vars())?,
+                })
+            }
+        }
+    }
+}
+
+impl VerificationNotice<'_> {
+    fn comms_type(&self) -> tranquil_db_traits::CommsMessageType {
+        use tranquil_db_traits::CommsMessageType;
+        match self {
+            Self::SignupVerification { .. } => CommsMessageType::EmailVerification,
+            Self::MigrationVerification { .. } => CommsMessageType::MigrationVerification,
+            Self::ChannelVerification { .. } => CommsMessageType::ChannelVerification,
+        }
+    }
+
+    fn recipient(&self) -> Recipient {
+        match self {
+            Self::SignupVerification { target, .. } => target.recipient(),
+            Self::MigrationVerification { target, .. } => target.recipient(),
+            Self::ChannelVerification { username, .. } => Recipient::Signal((*username).clone()),
+        }
+    }
+
+    fn rendered(
+        &self,
+        strings: &NotificationStrings,
+        locale: Locale,
+        hostname: &Hostname,
+    ) -> Result<RenderedTemplate, NotifyError> {
+        let valid_for = |span: Duration| localized_duration(locale, span);
+        let hostname = hostname.to_string();
+        let hostname = hostname.as_str();
+        match self {
+            Self::SignupVerification {
+                target,
+                code,
+                valid_for: span,
+            } => {
+                let verify_page = verify_page(hostname);
+                let verify_link = verify_link(hostname, code.as_str(), target.identifier_str());
+                let v = SignupVerificationBody {
+                    code: code.as_str(),
+                    hostname,
+                    verify_page: &verify_page,
+                    verify_link: &verify_link,
+                    valid_for: &valid_for(*span),
+                };
+                Ok(RenderedTemplate {
+                    subject: strings.signup_verification_subject(
+                        locale,
+                        &SignupVerificationSubject { hostname },
+                    )?,
+                    body: strings.signup_verification_body(locale, &v)?,
+                    html_body: render_html(TemplateId::SignupVerification, locale, &v.as_vars())?,
+                })
+            }
+            Self::MigrationVerification {
+                target,
+                code,
+                valid_for: span,
+            } => {
+                let verify_page = verify_page(hostname);
+                let verify_link = verify_link(hostname, code.as_str(), target.identifier_str());
+                let v = MigrationVerificationBody {
+                    code: code.as_str(),
+                    hostname,
+                    verify_page: &verify_page,
+                    verify_link: &verify_link,
+                    valid_for: &valid_for(*span),
+                };
+                Ok(RenderedTemplate {
+                    subject: strings.migration_verification_subject(
+                        locale,
+                        &MigrationVerificationSubject { hostname },
+                    )?,
+                    body: strings.migration_verification_body(locale, &v)?,
+                    html_body: render_html(
+                        TemplateId::MigrationVerification,
+                        locale,
+                        &v.as_vars(),
+                    )?,
+                })
+            }
+            Self::ChannelVerification { username, code } => {
+                let verify_link = verify_link(hostname, code.as_str(), username.as_str());
+                let v = ChannelVerificationBody {
+                    code: code.as_str(),
+                    verify_link: &verify_link,
+                };
+                Ok(RenderedTemplate {
+                    subject: strings.channel_verification_subject(
+                        locale,
+                        &ChannelVerificationSubject { hostname },
+                    )?,
+                    body: strings.channel_verification_body(locale, &v)?,
+                    html_body: render_html(TemplateId::ChannelVerification, locale, &v.as_vars())?,
+                })
+            }
+        }
+    }
 }
 
 // Think about the situation on Telegram and Discord where the user must message a given bot *first* in order to hydrate a chat ID into our system so that we can in fact send things.
@@ -149,38 +589,6 @@ impl VerificationTarget {
             Self::Email(_) => CommsChannel::Email,
             Self::Signal(_) => CommsChannel::Signal,
             Self::ViaEmail { identifier, .. } => identifier.channel(),
-        }
-    }
-}
-
-pub enum MigrationTarget {
-    Email(EmailAddress),
-    Signal(SignalUsername),
-}
-
-impl From<VerificationTarget> for MigrationTarget {
-    fn from(target: VerificationTarget) -> Self {
-        match target {
-            VerificationTarget::Email(address) | VerificationTarget::ViaEmail { address, .. } => {
-                Self::Email(address)
-            }
-            VerificationTarget::Signal(username) => Self::Signal(username),
-        }
-    }
-}
-
-impl MigrationTarget {
-    pub fn identifier(&self) -> &str {
-        match self {
-            Self::Email(address) => address.as_str(),
-            Self::Signal(username) => username.as_str(),
-        }
-    }
-
-    pub fn recipient(&self) -> Recipient {
-        match self {
-            Self::Email(address) => Recipient::Email(address.clone()),
-            Self::Signal(username) => Recipient::Signal(username.clone()),
         }
     }
 }
@@ -264,6 +672,88 @@ fn email_recipient(prefs: &UserCommsPrefs, secrecy: Secrecy) -> Option<Recipient
     }
 }
 
+fn hostname() -> &'static Hostname {
+    static CONFIGURED: std::sync::LazyLock<Hostname> = std::sync::LazyLock::new(|| {
+        Hostname::new(tranquil_config::get().server.hostname.as_str()).expect(
+            "config is supposed to ensure that hostname is a valid actual hostname at load time",
+        )
+    });
+    &CONFIGURED
+}
+
+fn verify_page(hostname: &str) -> String {
+    format!("https://{hostname}/app/verify")
+}
+
+fn verify_link(hostname: &str, code: &str, identifier: &str) -> String {
+    let encoded_token = urlencoding::encode(code);
+    let encoded_id = urlencoding::encode(identifier);
+    format!("https://{hostname}/app/verify?token={encoded_token}&identifier={encoded_id}")
+}
+
+pub async fn notify_account(
+    user_repo: &dyn UserRepository,
+    infra_repo: &dyn InfraRepository,
+    user_id: Uuid,
+    notice: AccountNotice<'_>,
+) -> Result<Option<Uuid>, NotifyError> {
+    let Some(prefs) = user_repo.get_comms_prefs(user_id).await? else {
+        return Err(DbError::NotFound.into());
+    };
+    let Some(recipient) = notice.recipient(&prefs) else {
+        warn!(
+            user_id = %user_id,
+            channel = ?notice.forced_channel().unwrap_or(prefs.preferred_channel),
+            "We skipped queuing this notice because the account doesn't have a valid recipient"
+        );
+        return Ok(None);
+    };
+    let locale = prefs.preferred_locale;
+    let rendered = notice.rendered(get_strings(locale), locale, &prefs.handle, hostname())?;
+    infra_repo
+        .enqueue_comms(OutboundMessage {
+            user_id,
+            recipient,
+            kind: notice.comms_type(),
+            subject: Some(rendered.subject),
+            body: rendered.body,
+            html_body: rendered.html_body,
+        })
+        .await
+        .map(Some)
+        .map_err(NotifyError::Db)
+}
+
+pub async fn notify_verification(
+    user_repo: &dyn UserRepository,
+    infra_repo: &dyn InfraRepository,
+    user_id: Uuid,
+    notice: VerificationNotice<'_>,
+) -> Result<Uuid, NotifyError> {
+    let locale = match user_repo.get_comms_prefs(user_id).await {
+        Ok(prefs) => prefs.map(|p| p.preferred_locale).unwrap_or_default(),
+        Err(e) => {
+            warn!(
+                user_id = %user_id,
+                error = %e,
+                "failed to fetch comms preferences, using defaults"
+            );
+            Locale::default()
+        }
+    };
+    let rendered = notice.rendered(get_strings(locale), locale, hostname())?;
+    infra_repo
+        .enqueue_comms(OutboundMessage {
+            user_id,
+            recipient: notice.recipient(),
+            kind: notice.comms_type(),
+            subject: Some(rendered.subject),
+            body: rendered.body,
+            html_body: rendered.html_body,
+        })
+        .await
+        .map_err(NotifyError::Db)
+}
 #[cfg(test)]
 mod verification_target_tests {
     use super::*;
@@ -297,25 +787,6 @@ mod verification_target_tests {
         let signal = VerificationTarget::Signal(SignalUsername::new("oys.01").unwrap());
         assert_eq!(signal.recipient().channel(), CommsChannel::Signal);
         assert_eq!(signal.identifier_str(), "oys.01");
-    }
-
-    #[test]
-    fn migration_targets_bind_delivery_addr() {
-        let signup = VerificationTarget::ViaEmail {
-            identifier: ChannelIdentifier::Telegram(
-                tranquil_types::TelegramUsername::new("oys_01").unwrap(),
-            ),
-            address: EmailAddress::new("user@jola.dev").unwrap(),
-        };
-        let migration = MigrationTarget::from(signup);
-        assert_eq!(migration.identifier(), "user@jola.dev");
-        assert_eq!(migration.recipient().channel(), CommsChannel::Email);
-
-        let signal = MigrationTarget::from(VerificationTarget::Signal(
-            SignalUsername::new("oys.01").unwrap(),
-        ));
-        assert_eq!(signal.identifier(), "oys.01");
-        assert_eq!(signal.recipient().channel(), CommsChannel::Signal);
     }
 
     #[test]
@@ -365,7 +836,6 @@ mod verification_target_tests {
 #[cfg(test)]
 mod recipient_for_tests {
     use super::*;
-    use tranquil_types::Locale;
 
     fn undeliverable_prefs() -> UserCommsPrefs {
         UserCommsPrefs {
@@ -460,7 +930,6 @@ mod recipient_for_tests {
 #[cfg(test)]
 mod code_newtype_tests {
     use super::*;
-    use tranquil_types::Did;
 
     #[test]
     fn codes_accept_well_formed_values() {

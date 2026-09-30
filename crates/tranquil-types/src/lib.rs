@@ -364,6 +364,61 @@ impl Domain {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Hostname {
+    domain: Domain,
+    port: Option<u16>,
+}
+
+impl Hostname {
+    pub fn new(s: impl Into<String>) -> Result<Self, HostnameError> {
+        let raw = s.into();
+        let (domain, port) = match raw.split_once(':') {
+            Some((domain, port)) => match port.parse::<u16>() {
+                Ok(443) => (domain, None),
+                Ok(parsed) if parsed != 0 && parsed != 80 => (domain, Some(parsed)),
+                _ => return Err(HostnameError::Invalid(raw)),
+            },
+            None => (raw.as_str(), None),
+        };
+        match Domain::new(domain) {
+            Ok(domain) => Ok(Self { domain, port }),
+            Err(_) => Err(HostnameError::Invalid(raw)),
+        }
+    }
+
+    pub fn domain(&self) -> &Domain {
+        &self.domain
+    }
+
+    pub fn port(&self) -> Option<u16> {
+        self.port
+    }
+}
+
+impl std::fmt::Display for Hostname {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.port {
+            Some(port) => write!(f, "{}:{port}", self.domain),
+            None => write!(f, "{}", self.domain),
+        }
+    }
+}
+
+impl FromStr for Hostname {
+    type Err = HostnameError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::new(s)
+    }
+}
+
+#[derive(Debug, Clone, thiserror::Error)]
+pub enum HostnameError {
+    #[error("invalid hostname: {0}")]
+    Invalid(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum AtIdentifier {
     Did(Did),
     Handle(Handle),
@@ -2425,5 +2480,42 @@ mod validated_newtype_tests {
         );
         assert!(Handle::new("not a handle").is_err());
         assert!(Handle::new("nodots").is_err());
+    }
+}
+
+#[cfg(test)]
+mod hostname_tests {
+    use super::*;
+
+    #[test]
+    fn parseable_domains_and_domains_w_ports() {
+        let plain = Hostname::new("nel.pet").unwrap();
+        assert_eq!(plain.to_string(), "nel.pet");
+        assert_eq!(plain.domain().as_str(), "nel.pet");
+        assert_eq!(plain.port(), None);
+
+        let ported = Hostname::new("nel.pet:8443").unwrap();
+        assert_eq!(ported.to_string(), "nel.pet:8443");
+        assert_eq!(ported.domain().as_str(), "nel.pet");
+        assert_eq!(ported.port(), Some(8443));
+
+        assert_eq!(Hostname::new("NEL.PET").unwrap().to_string(), "nel.pet");
+
+        let redundant = Hostname::new("nel.pet:443").unwrap();
+        assert_eq!(redundant.to_string(), "nel.pet");
+        assert_eq!(redundant.port(), None);
+    }
+
+    #[test]
+    fn bad_hostnames_should_be_rejected() {
+        assert!(Hostname::new("https://nel.pet").is_err());
+        assert!(Hostname::new("nel.pet/app/verify").is_err());
+        assert!(Hostname::new("nel.pet:").is_err());
+        assert!(Hostname::new("nel.pet:0").is_err());
+        assert!(Hostname::new("nel.pet:80").is_err());
+        assert!(Hostname::new("nel.pet:ninety").is_err());
+        assert!(Hostname::new("nel.pet:8443:1").is_err());
+        assert!(Hostname::new(":8443").is_err());
+        assert!(Hostname::new("").is_err());
     }
 }
