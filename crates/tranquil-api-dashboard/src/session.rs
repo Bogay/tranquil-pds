@@ -1,6 +1,6 @@
 use axum::{Json, extract::State, http::HeaderMap};
 use serde::{Deserialize, Serialize};
-use std::str::FromStr;
+
 use tracing::{info, warn};
 use tranquil_db_traits::{SessionId, TokenFamilyId};
 use tranquil_pds::api::error::{ApiError, DbResultExt};
@@ -266,16 +266,16 @@ pub async fn update_locale(
     auth: Auth<Requires<ManageSessions, Active>>,
     Json(input): Json<UpdateLocaleInput>,
 ) -> Result<Json<PreferredLocaleOutput>, ApiError> {
-    if Locale::from_str(&input.preferred_locale).is_err() {
-        return Err(ApiError::InvalidRequest(format!(
+    input.preferred_locale.parse::<Locale>().map_err(|_| {
+        ApiError::InvalidRequest(format!(
             "Invalid locale. Valid options: {}",
             Locale::ALL
                 .iter()
                 .map(|l| l.as_str())
                 .collect::<Vec<&str>>()
                 .join(", ")
-        )));
-    }
+        ))
+    })?;
 
     let updated = state
         .repos

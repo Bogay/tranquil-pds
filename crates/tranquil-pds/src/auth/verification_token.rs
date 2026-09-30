@@ -28,6 +28,10 @@ impl VerificationPurpose {
         }
     }
 
+    pub fn default_valid_for(self) -> std::time::Duration {
+        std::time::Duration::from_secs(self.default_expiry_seconds())
+    }
+
     pub fn default_expiry_seconds(&self) -> u64 {
         match self {
             Self::Signup => DEFAULT_SIGNUP_EXPIRY_MINUTES * 60,
@@ -305,8 +309,9 @@ pub fn verify_token_signature(token: &str) -> Result<VerificationToken, VerifyEr
     })
 }
 
-pub fn format_token_for_display(token: &str) -> String {
-    token.to_string()
+pub fn format_token_for_display(token: &str) -> crate::comms::VerificationCode {
+    crate::comms::VerificationCode::new(token)
+        .expect("verification tokens should in fact be created by generate_token")
 }
 
 pub fn normalize_token_input(input: &str) -> String {
@@ -421,9 +426,11 @@ mod tests {
 
     #[test]
     fn test_format_token_for_display() {
-        let token = "ABCDEFGHIJKLMNOP";
-        let formatted = format_token_for_display(token);
-        assert_eq!(formatted, "ABCDEFGHIJKLMNOP");
+        init();
+        let did: Did = "did:plc:test123".parse().unwrap();
+        let token = generate_signup_token(&did, CommsChannel::Email, "user@nel.pet");
+        let formatted = format_token_for_display(&token);
+        assert_eq!(formatted.as_str(), token);
     }
 
     #[test]

@@ -589,16 +589,15 @@ pub async fn request_account_delete(
         .create_deletion_request(&confirmation_token, session_mfa.did(), expires_at)
         .await
         .log_db_err("creating deletion token")?;
-    let hostname = &tranquil_config::get().server.hostname;
-    match tranquil_pds::comms::comms_repo::enqueue_notice(
+    match tranquil_pds::comms::notify_account(
         state.repos.user.as_ref(),
         state.repos.infra.as_ref(),
         user_id,
-        tranquil_pds::comms::Notice::AccountDeletion {
-            code: &confirmation_token,
+        tranquil_pds::comms::AccountNotice::AccountDeletion {
+            code: tranquil_pds::comms::DeletionCode::new(confirmation_token.as_str())
+                .expect("deletion confirmations are supposed to work by generating Uuid::new_v4"),
             valid_for: DELETION_CODE_TTL,
         },
-        hostname,
     )
     .await
     {

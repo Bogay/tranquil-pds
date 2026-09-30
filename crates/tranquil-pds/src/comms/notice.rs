@@ -974,3 +974,111 @@ mod code_newtype_tests {
         assert!(DeletionCode::new(human_code).is_err());
     }
 }
+
+#[cfg(test)]
+mod template_body_tests {
+    use super::*;
+
+    fn test_handle() -> Handle {
+        "nel.nel.pet".parse().unwrap()
+    }
+
+    fn code_line(body: &str) -> String {
+        body.lines()
+            .skip_while(|line| !line.contains("verification code"))
+            .nth(1)
+            .map(|line| line.trim().to_string())
+            .expect("that a code does show up, after verif code heading")
+    }
+
+    #[test]
+    fn email_update_confirmation_substitutes_verify_page_and_link() {
+        let strings = get_strings(Locale::En);
+        let body = strings
+            .email_update_confirmation_body(
+                Locale::En,
+                &EmailUpdateConfirmationBody {
+                    handle: &test_handle(),
+                    code: "abc",
+                    verify_page: "https://nel.pet/app/verify",
+                    verify_link: "https://nel.pet/app/verify?token=abc&identifier=nel%40jola.dev",
+                    valid_for: "10 minutes",
+                },
+            )
+            .unwrap();
+        assert_eq!(code_line(&body), "abc");
+        assert!(
+            body.contains("https://nel.pet/app/verify?token=abc&identifier=nel%40jola.dev"),
+            "{body}"
+        );
+        assert!(!body.contains('{'), "{body}");
+    }
+
+    #[test]
+    fn verify_page_and_link_are_subbed_correctly_in_migration_verification() {
+        let strings = get_strings(Locale::En);
+        let body = strings
+            .migration_verification_body(
+                Locale::En,
+                &MigrationVerificationBody {
+                    code: "abc",
+                    hostname: "nel.pet",
+                    verify_page: "https://nel.pet/app/verify",
+                    verify_link: "https://nel.pet/app/verify?token=abc&identifier=nel",
+                    valid_for: "48 hours",
+                },
+            )
+            .unwrap();
+        assert_eq!(code_line(&body), "abc");
+        assert!(body.contains("https://nel.pet/app/verify"), "{body}");
+        assert!(
+            body.contains("https://nel.pet/app/verify?token=abc&identifier=nel"),
+            "{body}"
+        );
+        assert!(!body.contains('{'), "{body}");
+    }
+
+    #[test]
+    fn verify_page_and_link_subbed_correctly_in_signup_verif() {
+        let strings = get_strings(Locale::En);
+        let body = strings
+            .signup_verification_body(
+                Locale::En,
+                &SignupVerificationBody {
+                    code: "abc",
+                    hostname: "nel.pet",
+                    verify_page: "https://nel.pet/app/verify",
+                    verify_link: "https://nel.pet/app/verify?token=abc&identifier=nel",
+                    valid_for: "30 minutes",
+                },
+            )
+            .unwrap();
+        assert_eq!(code_line(&body), "abc");
+        assert!(body.contains("https://nel.pet/app/verify"), "{body}");
+        assert!(
+            body.contains("https://nel.pet/app/verify?token=abc&identifier=nel"),
+            "{body}"
+        );
+        assert!(!body.contains('{'), "{body}");
+    }
+
+    #[test]
+    fn channel_verif_too() {
+        let strings = get_strings(Locale::En);
+        let body = strings
+            .channel_verification_body(
+                Locale::En,
+                &ChannelVerificationBody {
+                    code: "abc",
+                    verify_link: "https://nel.pet/app/verify?token=abc&identifier=nel",
+                },
+            )
+            .unwrap();
+        assert_eq!(code_line(&body), "abc");
+        assert!(
+            body.contains("https://nel.pet/app/verify?token=abc&identifier=nel"),
+            "{body}"
+        );
+        assert!(!body.contains('{'), "{body}");
+    }
+}

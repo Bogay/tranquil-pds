@@ -623,7 +623,6 @@ pub async fn passkey_finish(
     }
 
     let device_id = extract_device_cookie(&headers);
-    let hostname = &tranquil_config::get().server.hostname;
     let requirement = match begin_second_factor(
         &state,
         &passkey_owner_did,
@@ -688,10 +687,7 @@ pub async fn passkey_finish(
     }
 
     if let Some(notice) = notice
-        && notice
-            .dispatch(&state, hostname, &passkey_owner_did)
-            .await
-            .is_err()
+        && notice.dispatch(&state, &passkey_owner_did).await.is_err()
     {
         return (
             StatusCode::BAD_REQUEST,
@@ -1137,7 +1133,6 @@ pub async fn authorize_passkey_finish(
     headers: HeaderMap,
     Json(form): Json<AuthorizePasskeySubmit>,
 ) -> Response {
-    let pds_hostname = &tranquil_config::get().server.hostname;
     let passkey_finish_request_id = RequestId::from(form.request_uri.clone());
 
     let request_data = match state
@@ -1347,7 +1342,7 @@ pub async fn authorize_passkey_finish(
         {
             return response;
         }
-        if notice.dispatch(&state, pds_hostname, &did).await.is_err() {
+        if notice.dispatch(&state, &did).await.is_err() {
             return (
                 StatusCode::BAD_REQUEST,
                 Json(serde_json::json!({

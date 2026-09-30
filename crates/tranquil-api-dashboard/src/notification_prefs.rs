@@ -5,9 +5,9 @@ use tracing::info;
 use tranquil_db_traits::{CommsChannel, CommsMessageType, CommsStatus};
 use tranquil_pds::api::error::{ApiError, DbResultExt};
 use tranquil_pds::auth::{Active, Auth, ManageNotificationPrefs, Requires};
-use tranquil_pds::comms::{NotificationError, VerificationTarget};
+
 use tranquil_pds::state::AppState;
-use tranquil_types::{Did, Handle};
+use tranquil_types::Did;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -150,53 +150,49 @@ pub async fn request_channel_verification(
     did: &Did,
     channel: CommsChannel,
     id: &str,
-    handle: Option<&Handle>,
 ) -> Result<String, ApiError> {
-    let token =
-        tranquil_pds::auth::verification_token::generate_channel_update_token(did, channel, id);
-    let formatted_token = tranquil_pds::auth::verification_token::format_token_for_display(&token);
-
-    match channel {
-        CommsChannel::Email => {
-            let hostname = &tranquil_config::get().server.hostname;
-            let handle = handle.ok_or_else(|| {
-                ApiError::InternalError(Some("Email verification requires handle".into()))
-            })?;
-            let new_email = tranquil_types::EmailAddress::new(id)?;
-            tranquil_pds::comms::comms_repo::enqueue_email_update(
-                state.repos.infra.as_ref(),
-                user_id,
-                &new_email,
-                handle,
-                &formatted_token,
-                hostname,
-            )
-            .await
-            .map_err(|e| ApiError::InternalError(Some(e.to_string())))?;
-        }
-        _ => {
-            let fallback_email = handle
-                .map(|h| h.as_str())
-                .or_else(|| Some(did.as_str()))
-                .and_then(|raw| tranquil_types::EmailAddress::new(raw).ok());
-            let target = VerificationTarget::parse(channel, id, fallback_email)
-                .ok_or(ApiError::InvalidEmail)?;
-            tranquil_pds::comms::comms_repo::enqueue_channel_verification(
+    if channel.verifies_via_bot() {
+        return Err(ApiError::VerificationChannelRequiresBot);
+    }
+    let identifier = tranquil_types::ChannelIdentifier::new(channel, id)?;
+    let token = tranquil_pds::auth::verification_token::generate_channel_update_token(
+        did,
+        channel,
+        identifier.as_str(),
+    );
+    let code = tranquil_pds::auth::verification_token::format_token_for_display(&token);
+    let valid_for = tranquil_pds::auth::verification_token::VerificationPurpose::ChannelUpdate
+        .default_valid_for();
+    match &identifier {
+        tranquil_types::ChannelIdentifier::Email(address) => {
+            tranquil_pds::comms::notify_account(
                 state.repos.user.as_ref(),
                 state.repos.infra.as_ref(),
                 user_id,
-                &target,
-                &formatted_token,
-                &tranquil_config::get().server.hostname,
-                channel,
+                tranquil_pds::comms::AccountNotice::EmailUpdateConfirmation {
+                    address,
+                    code,
+                    valid_for,
+                },
             )
             .await
-            .map_err(|e| match e {
-                NotificationError::RequiresBot => ApiError::VerificationChannelRequiresBot,
-                _ => ApiError::InternalError(Some(e.to_string())),
-            })?;
+        }
+        tranquil_types::ChannelIdentifier::Signal(username) => {
+            tranquil_pds::comms::notify_verification(
+                state.repos.user.as_ref(),
+                state.repos.infra.as_ref(),
+                user_id,
+                tranquil_pds::comms::VerificationNotice::ChannelVerification { username, code },
+            )
+            .await
+            .map(Some)
+        }
+        tranquil_types::ChannelIdentifier::Telegram(_)
+        | tranquil_types::ChannelIdentifier::Discord(_) => {
+            unreachable!("Bot channels were already filtered out before parsing here")
         }
     }
+    .log_db_err("enqueue channel verification")?;
 
     Ok(token)
 }
@@ -272,14 +268,7 @@ async fn process_messaging_channel_update(
     };
 
     if matches!(channel, CommsChannel::Signal) {
-        let handle = state
-            .repos
-            .user
-            .get_handle_by_did(did)
-            .await
-            .log_db_err("get handle by did")?
-            .ok_or(ApiError::AccountNotFound)?;
-        request_channel_verification(state, user_id, did, channel, &clean, Some(&handle)).await?;
+        request_channel_verification(state, user_id, did, channel, &clean).await?;
     }
 
     verification_required.push(channel);
@@ -301,7 +290,6 @@ pub async fn update_notification_prefs(
         .ok_or(ApiError::AccountNotFound)?;
 
     let user_id = user_row.id;
-    let handle = user_row.handle;
     let current_email = user_row.email;
 
     let current_prefs = state
@@ -356,7 +344,6 @@ pub async fn update_notification_prefs(
                 &auth.did,
                 CommsChannel::Email,
                 email.as_str(),
-                Some(&handle),
             )
             .await?;
             verification_required.push(CommsChannel::Email);

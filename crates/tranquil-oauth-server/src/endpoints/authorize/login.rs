@@ -641,7 +641,6 @@ pub async fn authorize_post(
         ));
     }
     let device_cookie = extract_device_cookie(&headers);
-    let hostname = &tranquil_config::get().server.hostname;
     let requirement = match begin_second_factor(
         &state,
         &user.did,
@@ -678,7 +677,7 @@ pub async fn authorize_post(
             ));
         }
         SecondFactorRequirement::Code { channel, notice } => {
-            if notice.dispatch(&state, hostname, &user.did).await.is_err() {
+            if notice.dispatch(&state, &user.did).await.is_err() {
                 return show_login_error(UNDELIVERABLE_CODE, json_response);
             }
             if json_response {
@@ -952,7 +951,6 @@ pub async fn authorize_select(
         )
             .into_response();
     }
-    let hostname = &tranquil_config::get().server.hostname;
     let requirement = match begin_second_factor(&state, &did, &select_request_id, Some(&device_id))
         .await
     {
@@ -991,7 +989,7 @@ pub async fn authorize_select(
             return Json(serde_json::json!({ "needs_totp": true })).into_response();
         }
         SecondFactorRequirement::Code { channel, notice } => {
-            if notice.dispatch(&state, hostname, &did).await.is_err() {
+            if notice.dispatch(&state, &did).await.is_err() {
                 return json_error(
                     StatusCode::BAD_REQUEST,
                     "invalid_request",

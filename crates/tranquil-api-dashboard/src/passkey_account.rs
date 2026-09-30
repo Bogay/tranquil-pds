@@ -663,6 +663,7 @@ pub struct RequestPasskeyRecoveryInput {
     pub email: String,
 }
 
+const PASSKEY_RECOVERY_TTL: std::time::Duration = std::time::Duration::from_secs(3600);
 pub async fn request_passkey_recovery(
     State(state): State<AppState>,
     _rate_limit: RateLimited<PasswordResetLimit>,
@@ -689,7 +690,6 @@ pub async fn request_passkey_recovery(
     let recovery_token = generate_setup_token();
     let recovery_token_hash =
         tranquil_accounts::credentials::hash_or_internal_error(&recovery_token)?;
-    const PASSKEY_RECOVERY_TTL: std::time::Duration = std::time::Duration::from_secs(3600);
     let expires_at = Utc::now()
         + chrono::Duration::from_std(PASSKEY_RECOVERY_TTL)
             .expect("Single hour TTL fits into chrono");
@@ -704,23 +704,16 @@ pub async fn request_passkey_recovery(
         return Err(ApiError::InternalError(None));
     }
 
-    let hostname = &tranquil_config::get().server.hostname;
-    let recovery_url = format!(
-        "https://{}/app/recover-passkey?did={}&token={}",
-        hostname,
-        urlencoding::encode(&user.did),
-        urlencoding::encode(&recovery_token)
-    );
-
-    let _ = tranquil_pds::comms::comms_repo::enqueue_notice(
+    let _ = tranquil_pds::comms::notify_account(
         state.repos.user.as_ref(),
         state.repos.infra.as_ref(),
         user.id,
-        tranquil_pds::comms::Notice::PasskeyRecovery {
-            url: &recovery_url,
+        tranquil_pds::comms::AccountNotice::PasskeyRecovery {
+            did: &user.did,
+            token: tranquil_pds::comms::RecoveryToken::new(recovery_token.as_str())
+                .expect("generate_setup_token should indeed make recovery tokens"),
             valid_for: PASSKEY_RECOVERY_TTL,
         },
-        hostname,
     )
     .await;
 

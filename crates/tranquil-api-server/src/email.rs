@@ -1,7 +1,6 @@
 use axum::{Json, extract::State};
 use serde::Deserialize;
 use serde_json::json;
-use std::time::Duration;
 use tracing::{error, info, warn};
 use tranquil_db_traits::CommsChannel;
 use tranquil_pds::api::error::{ApiError, DbResultExt};
@@ -67,16 +66,17 @@ pub async fn request_email_update(
             }
         }
 
-        let hostname = &tranquil_config::get().server.hostname;
-        match tranquil_pds::comms::comms_repo::enqueue_notice(
+        match tranquil_pds::comms::notify_account(
             state.repos.user.as_ref(),
             state.repos.infra.as_ref(),
             user.id,
-            tranquil_pds::comms::Notice::ShortTokenEmail {
-                token: &token,
-                valid_for: Duration::from_secs(tranquil_pds::auth::email_token::TOKEN_TTL_SECS),
+            tranquil_pds::comms::AccountNotice::EmailUpdate {
+                code: tranquil_pds::comms::ShortToken::new(token.as_str())
+                    .expect("generate_token_code makes good email tokens"),
+                valid_for: std::time::Duration::from_secs(
+                    tranquil_pds::auth::email_token::TOKEN_TTL_SECS,
+                ),
             },
-            hostname,
         )
         .await
         {
@@ -327,15 +327,17 @@ pub async fn update_email(
     );
     let formatted_token =
         tranquil_pds::auth::verification_token::format_token_for_display(&verification_token);
-    let hostname = &tranquil_config::get().server.hostname;
     let target = tranquil_pds::comms::VerificationTarget::Email(new_email.clone());
-    if let Err(e) = tranquil_pds::comms::comms_repo::enqueue_signup_verification(
+    if let Err(e) = tranquil_pds::comms::notify_verification(
         state.repos.user.as_ref(),
         state.repos.infra.as_ref(),
         user_id,
-        &target,
-        &formatted_token,
-        hostname,
+        tranquil_pds::comms::VerificationNotice::SignupVerification {
+            target: &target,
+            code: formatted_token,
+            valid_for: tranquil_pds::auth::verification_token::VerificationPurpose::Signup
+                .default_valid_for(),
+        },
     )
     .await
     {

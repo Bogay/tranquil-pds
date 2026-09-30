@@ -72,6 +72,19 @@ async fn test_get_notification_history() {
             .await
             .expect("Failed to enqueue");
     }
+    repos
+        .infra
+        .enqueue_comms(OutboundMessage {
+            user_id,
+            recipient: Recipient::new(CommsChannel::Email, "test@nel.pet").unwrap(),
+            kind: CommsMessageType::AccountDeletion,
+            subject: Some("Deletion".into()),
+            body: "Your deletion code is 987 654".into(),
+            html_body: None,
+        })
+        .await
+        .expect("Failed to enqueue");
+
     let resp = client
         .get(format!("{}/xrpc/_account.getNotificationHistory", base))
         .header("Authorization", format!("Bearer {}", token))
@@ -82,11 +95,14 @@ async fn test_get_notification_history() {
     assert_eq!(resp.status(), 200);
     let body: Value = resp.json().await.unwrap();
     let notifications = body["notifications"].as_array().unwrap();
-    assert_eq!(notifications.len(), 5);
+    assert_eq!(notifications.len(), 6);
 
-    assert_eq!(notifications[0]["subject"], "Subject 2");
-    assert_eq!(notifications[1]["subject"], "Subject 1");
-    assert_eq!(notifications[2]["subject"], "Subject 0");
+    assert_eq!(notifications[0]["subject"], "Deletion");
+    assert_eq!(notifications[0]["body"], "[Code redacted for security]");
+    assert_eq!(notifications[1]["subject"], "Subject 2");
+    assert_eq!(notifications[1]["body"], "Body 2");
+    assert_eq!(notifications[2]["subject"], "Subject 1");
+    assert_eq!(notifications[3]["subject"], "Subject 0");
 }
 
 #[tokio::test]

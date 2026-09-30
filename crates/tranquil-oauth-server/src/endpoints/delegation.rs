@@ -339,7 +339,6 @@ pub async fn delegation_auth(
     }
 
     let request_id = RequestId::from(form.request_uri.clone());
-    let hostname = &tranquil_config::get().server.hostname;
     let requirement = match begin_second_factor(&state, &controller_did, &request_id, None).await {
         Ok(req) => req,
         Err(e) => {
@@ -370,11 +369,7 @@ pub async fn delegation_auth(
             ));
         }
         SecondFactorRequirement::Code { channel, notice } => {
-            if notice
-                .dispatch(&state, hostname, &controller_did)
-                .await
-                .is_err()
-            {
+            if notice.dispatch(&state, &controller_did).await.is_err() {
                 return DelegationAuthResponse::err(UNDELIVERABLE_CODE);
             }
             return DelegationAuthResponse::needs_2fa(

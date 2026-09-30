@@ -6,8 +6,7 @@ pub use notice::{
     ShortToken, TwoFactorCode, VerificationCode, VerificationNotice, VerificationTarget,
     notify_account, notify_verification, recipient_for,
 };
-pub use service::repo::Notice;
-pub use service::{CommsService, NotificationError, repo as comms_repo};
+pub use service::CommsService;
 pub use tranquil_comms::signal::{DeviceName, SignalSlot, SignalStoreProvider};
 pub use tranquil_comms::{
     CommsChannel, CommsMessageType, CommsSender, CommsStatus, DEFAULT_LOCALE, DiscordSender,

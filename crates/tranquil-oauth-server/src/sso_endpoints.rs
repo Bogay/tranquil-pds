@@ -466,7 +466,6 @@ async fn handle_sso_login(
 
     let request_id = RequestId::new(request_uri.to_string());
     let device_cookie = crate::endpoints::authorize::extract_device_cookie(headers);
-    let hostname = &tranquil_config::get().server.hostname;
 
     let requirement = match begin_second_factor(
         state,
@@ -522,7 +521,7 @@ async fn handle_sso_login(
     }
 
     if let Some(notice) = notice
-        && let Err(e) = notice.dispatch(state, hostname, &identity.did).await
+        && let Err(e) = notice.dispatch(state, &identity.did).await
     {
         tracing::error!("Failed to dispatch 2FA notice: {:?}", e);
         return redirect_to_error(UNDELIVERABLE_CODE);
@@ -1332,17 +1331,23 @@ pub async fn complete_registration(
                 return Err(ApiError::InternalError(None));
             }
 
-            let hostname = &tranquil_config::get().server.hostname;
-            if let Err(e) = tranquil_pds::comms::comms_repo::enqueue_notice(
-                state.repos.user.as_ref(),
-                state.repos.infra.as_ref(),
-                user_id.unwrap_or(uuid::Uuid::nil()),
-                tranquil_pds::comms::Notice::Welcome,
-                hostname,
-            )
-            .await
-            {
-                tracing::warn!("Failed to enqueue welcome notification: {:?}", e);
+            match user_id {
+                Some(user_id) => {
+                    if let Err(e) = tranquil_pds::comms::notify_account(
+                        state.repos.user.as_ref(),
+                        state.repos.infra.as_ref(),
+                        user_id,
+                        tranquil_pds::comms::AccountNotice::Welcome,
+                    )
+                    .await
+                    {
+                        tracing::warn!("Failed to enqueue welcome notification: {:?}", e);
+                    }
+                }
+                None => tracing::warn!(
+                    did = %did,
+                    "Skipped welcome notification because this account doesn't have an actual user_id for some reason"
+                ),
             }
 
             return Ok(Json(CompleteRegistrationResponse {
@@ -1371,25 +1376,14 @@ pub async fn complete_registration(
     }
 
     if let Some(uid) = user_id {
-        let verification_token = tranquil_pds::auth::verification_token::generate_signup_token(
+        tranquil_accounts::provision::enqueue_signup_verification(
+            &state,
+            uid,
             &did,
             verification_channel,
-            target.identifier_str(),
-        );
-        let formatted_token =
-            tranquil_pds::auth::verification_token::format_token_for_display(&verification_token);
-        if let Err(e) = tranquil_pds::comms::comms_repo::enqueue_signup_verification(
-            state.repos.user.as_ref(),
-            state.repos.infra.as_ref(),
-            uid,
             &target,
-            &formatted_token,
-            hostname,
         )
-        .await
-        {
-            tracing::warn!("Failed to enqueue signup verification: {:?}", e);
-        }
+        .await;
     }
 
     let redirect_url = if is_standalone {

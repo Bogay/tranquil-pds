@@ -212,18 +212,16 @@ pub async fn create_session(
             return Err(ApiError::LegacyLoginBlocked);
         }
         Ok(tranquil_pds::auth::legacy_2fa::Legacy2faOutcome::ChallengeSent(code)) => {
-            let hostname = &tranquil_config::get().server.hostname;
-            match tranquil_pds::comms::comms_repo::enqueue_notice(
+            match tranquil_pds::comms::notify_account(
                 state.repos.user.as_ref(),
                 state.repos.infra.as_ref(),
                 row.id,
-                tranquil_pds::comms::Notice::TwoFactorCode {
-                    code: code.as_str(),
+                tranquil_pds::comms::AccountNotice::TwoFactorCode {
+                    code: tranquil_pds::comms::TwoFactorCode::from_challenge(code.as_str()),
                     valid_for: std::time::Duration::from_secs(
                         tranquil_pds::auth::legacy_2fa::CHALLENGE_TTL_SECS,
                     ),
                 },
-                hostname,
             )
             .await
             {
@@ -344,16 +342,14 @@ pub async fn create_session(
                 ip = %client_ip,
                 "Legacy login on TOTP-enabled account - sending notification"
             );
-            let hostname = &tranquil_config::get().server.hostname;
-            if let Err(e) = tranquil_pds::comms::comms_repo::enqueue_notice(
+            if let Err(e) = tranquil_pds::comms::notify_account(
                 state.repos.user.as_ref(),
                 state.repos.infra.as_ref(),
                 row.id,
-                tranquil_pds::comms::Notice::LegacyLoginAlert {
+                tranquil_pds::comms::AccountNotice::LegacyLoginAlert {
                     channel: row.preferred_comms_channel,
                     ip: client_ip,
                 },
-                hostname,
             )
             .await
             {
@@ -947,13 +943,11 @@ pub async fn confirm_signup(
         Err(_) => return Err(ApiError::InternalError(None)),
     };
 
-    let hostname = &tranquil_config::get().server.hostname;
-    if let Err(e) = tranquil_pds::comms::comms_repo::enqueue_notice(
+    if let Err(e) = tranquil_pds::comms::notify_account(
         state.repos.user.as_ref(),
         state.repos.infra.as_ref(),
         row.id,
-        tranquil_pds::comms::Notice::Welcome,
-        hostname,
+        tranquil_pds::comms::AccountNotice::Welcome,
     )
     .await
     {

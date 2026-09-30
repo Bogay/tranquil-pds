@@ -1,6 +1,4 @@
 use super::*;
-use tranquil_pds::comms::Notice;
-use tranquil_pds::comms::comms_repo::enqueue_notice;
 use uuid::Uuid;
 
 #[derive(Debug, Deserialize)]
@@ -367,18 +365,16 @@ impl CodeNotice {
     pub(crate) async fn dispatch(
         self,
         state: &AppState,
-        hostname: &str,
         did: &Did,
     ) -> Result<(), NoticeDeliveryError> {
-        match enqueue_notice(
+        match notify_account(
             state.repos.user.as_ref(),
             state.repos.infra.as_ref(),
             self.user_id,
-            Notice::TwoFactorCode {
-                code: &self.code,
+            AccountNotice::TwoFactorCode {
+                code: TwoFactorCode::from_challenge(&self.code),
                 valid_for: self.valid_for,
             },
-            hostname,
         )
         .await
         {

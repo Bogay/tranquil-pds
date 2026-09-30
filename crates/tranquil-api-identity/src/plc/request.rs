@@ -6,6 +6,8 @@ use tranquil_pds::api::error::{ApiError, DbResultExt};
 use tranquil_pds::auth::{Auth, Permissive};
 use tranquil_pds::state::AppState;
 
+const PLC_TOKEN_TTL: std::time::Duration = std::time::Duration::from_secs(600);
+
 pub async fn request_plc_operation_signature(
     State(state): State<AppState>,
     auth: Auth<Permissive>,
@@ -20,9 +22,8 @@ pub async fn request_plc_operation_signature(
         .ok_or(ApiError::AccountNotFound)?;
     let user_id = user.id;
     let _ = state.repos.infra.delete_plc_tokens_for_user(user_id).await;
-    let display_token = tranquil_pds::util::generate_token_code();
-    let stored_token = tranquil_pds::util::normalize_token_code(&display_token);
-    const PLC_TOKEN_TTL: std::time::Duration = std::time::Duration::from_secs(600);
+    let token = tranquil_pds::comms::PlcToken::mint();
+    let stored_token = tranquil_pds::util::normalize_token_code(token.as_str());
     let expires_at =
         Utc::now() + chrono::Duration::from_std(PLC_TOKEN_TTL).expect("ten-minute TTL fits chrono");
     state
@@ -32,16 +33,14 @@ pub async fn request_plc_operation_signature(
         .await
         .log_db_err("creating PLC token")?;
 
-    let hostname = &tranquil_config::get().server.hostname;
-    match tranquil_pds::comms::comms_repo::enqueue_notice(
+    match tranquil_pds::comms::notify_account(
         state.repos.user.as_ref(),
         state.repos.infra.as_ref(),
         user_id,
-        tranquil_pds::comms::Notice::PlcOperation {
-            token: &display_token,
+        tranquil_pds::comms::AccountNotice::PlcOperation {
+            token,
             valid_for: PLC_TOKEN_TTL,
         },
-        hostname,
     )
     .await
     {

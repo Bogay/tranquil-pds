@@ -5,7 +5,7 @@ use tranquil_pds::api::error::{ApiError, DbResultExt};
 use tranquil_pds::auth::verification_token::{
     VerificationPurpose, normalize_token_input, verify_token_signature,
 };
-use tranquil_pds::comms::{VerificationTarget, comms_repo};
+use tranquil_pds::comms::VerificationTarget;
 use tranquil_pds::state::AppState;
 use tranquil_pds::types::Did;
 use tranquil_types::{DiscordUsername, EmailAddress, SignalUsername, TelegramUsername};
@@ -138,13 +138,7 @@ pub async fn resend_signup_verification(
         warn!(did = %did, channel = ?row.channel, "We skipped {context} because the account doesn't have a recipient on file");
         return false;
     };
-    match VerificationTarget::parse(
-        row.channel,
-        id,
-        row.email
-            .as_deref()
-            .and_then(|raw| EmailAddress::new(raw).ok()),
-    ) {
+    match VerificationTarget::parse(row.channel, id, signup_fallback_email(row.email.as_deref())) {
         Some(target) => {
             crate::provision::enqueue_signup_verification(state, row.id, did, row.channel, &target)
                 .await;
@@ -155,6 +149,11 @@ pub async fn resend_signup_verification(
             false
         }
     }
+}
+fn signup_fallback_email(raw: Option<&str>) -> Option<EmailAddress> {
+    raw.map(str::trim)
+        .filter(|value| !value.is_empty())
+        .and_then(|value| EmailAddress::new(value).ok())
 }
 
 const AUTO_VERIFY_DEBOUNCE: std::time::Duration = std::time::Duration::from_secs(120);
@@ -339,7 +338,16 @@ async fn handle_channel_update(
 
     info!(did = %did, channel = ?channel, "Channel verified successfully");
 
-    notify_channel_verified(state, user_id, channel).await;
+    if let Err(e) = tranquil_pds::comms::notify_account(
+        state.repos.user.as_ref(),
+        state.repos.infra.as_ref(),
+        user_id,
+        tranquil_pds::comms::AccountNotice::ChannelVerified { channel },
+    )
+    .await
+    {
+        tracing::warn!(error = %e, "Failed to enqueue channel verified notification");
+    }
 
     Ok(VerifyTokenOutput {
         success: true,
@@ -347,49 +355,6 @@ async fn handle_channel_update(
         purpose: VerificationPurpose::ChannelUpdate,
         channel,
     })
-}
-
-async fn notify_channel_verified(state: &AppState, user_id: uuid::Uuid, channel: CommsChannel) {
-    let prefs = match state.repos.user.get_comms_prefs(user_id).await {
-        Ok(Some(prefs)) => prefs,
-        Ok(None) => {
-            warn!(
-                user_id = %user_id,
-                channel = ?channel,
-                "We skipped channel-verified notice because the account doesn't have comms preferences"
-            );
-            return;
-        }
-        Err(e) => {
-            warn!(
-                user_id = %user_id,
-                channel = ?channel,
-                error = ?e,
-                "We skipped channel-verified notice because we couldn't load the account's comms preferences"
-            );
-            return;
-        }
-    };
-    let Some(recipient) = tranquil_pds::comms::recipient_for(
-        &prefs,
-        channel,
-        tranquil_pds::comms::Secrecy::NotSecret,
-    ) else {
-        warn!(
-            user_id = %user_id,
-            channel = ?channel,
-            "We skipped channel-verified notice because the account doesn't have a valid recipient"
-        );
-        return;
-    };
-    comms_repo::try_channel_verified_notice(
-        state.repos.user.as_ref(),
-        state.repos.infra.as_ref(),
-        user_id,
-        &recipient,
-        &tranquil_config::get().server.hostname,
-    )
-    .await;
 }
 
 async fn handle_signup_verification(
@@ -420,7 +385,16 @@ async fn handle_signup_verification(
 
     info!(did = %did, channel = ?channel, "Signup verified successfully");
 
-    notify_channel_verified(state, user.id, channel).await;
+    if let Err(e) = tranquil_pds::comms::notify_account(
+        state.repos.user.as_ref(),
+        state.repos.infra.as_ref(),
+        user.id,
+        tranquil_pds::comms::AccountNotice::ChannelVerified { channel },
+    )
+    .await
+    {
+        tracing::warn!(error = %e, "Failed to enqueue channel verified notification");
+    }
 
     Ok(VerifyTokenOutput {
         success: true,

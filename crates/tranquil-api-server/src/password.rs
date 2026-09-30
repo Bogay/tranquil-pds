@@ -10,6 +10,7 @@ use tranquil_pds::state::AppState;
 use tranquil_pds::types::{Handle, PlainPassword};
 use tranquil_pds::validation::validate_password;
 
+const PASSWORD_RESET_CODE_TTL: std::time::Duration = std::time::Duration::from_secs(600);
 #[derive(Deserialize)]
 pub struct RequestPasswordResetInput {
     #[serde(alias = "identifier")]
@@ -74,9 +75,8 @@ pub async fn request_password_reset(
             return Err(ApiError::InternalError(None));
         }
     };
-    const PASSWORD_RESET_CODE_TTL: std::time::Duration = std::time::Duration::from_secs(600);
-    let display_code = tranquil_pds::util::generate_token_code();
-    let stored_code = tranquil_pds::util::normalize_token_code(&display_code);
+    let code = tranquil_pds::comms::PasswordResetCode::mint();
+    let stored_code = tranquil_pds::util::normalize_token_code(code.as_str());
     let expires_at = Utc::now()
         + chrono::Duration::from_std(PASSWORD_RESET_CODE_TTL).expect("ten-minute TTL fits chrono");
     if let Err(e) = state
@@ -88,16 +88,14 @@ pub async fn request_password_reset(
         error!("DB error setting reset code: {:?}", e);
         return Err(ApiError::InternalError(None));
     }
-    let hostname = &tranquil_config::get().server.hostname;
-    if let Err(e) = tranquil_pds::comms::comms_repo::enqueue_notice(
+    if let Err(e) = tranquil_pds::comms::notify_account(
         state.repos.user.as_ref(),
         state.repos.infra.as_ref(),
         user_id,
-        tranquil_pds::comms::Notice::PasswordReset {
-            code: &display_code,
+        tranquil_pds::comms::AccountNotice::PasswordReset {
+            code,
             valid_for: PASSWORD_RESET_CODE_TTL,
         },
-        hostname,
     )
     .await
     {

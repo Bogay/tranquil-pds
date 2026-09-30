@@ -10,7 +10,6 @@ use serde_json::json;
 use tracing::{debug, info, warn};
 use tranquil_types::Handle;
 
-use tranquil_pds::comms::comms_repo;
 use tranquil_pds::state::AppState;
 use tranquil_pds::util::discord_public_key;
 
@@ -197,14 +196,18 @@ async fn handle_command(state: AppState, interaction: Interaction) -> Response {
                 discord_user_id = %discord_user_id,
                 "Verified Discord user and stored user ID"
             );
-            comms_repo::try_channel_verified_notice(
+            if let Err(e) = tranquil_pds::comms::notify_account(
                 state.repos.user.as_ref(),
                 state.repos.infra.as_ref(),
                 user_id,
-                &tranquil_types::Recipient::Discord(discord_user_id),
-                &tranquil_config::get().server.hostname,
+                tranquil_pds::comms::AccountNotice::ChannelVerified {
+                    channel: tranquil_types::CommsChannel::Discord,
+                },
             )
-            .await;
+            .await
+            {
+                tracing::warn!(error = %e, "Failed to enqueue channel verified notification");
+            }
             Json(json!({
                 "type": 4,
                 "data": {"content": "Verified", "flags": 64}

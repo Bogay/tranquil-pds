@@ -6,7 +6,6 @@ use axum::{
 use serde::Deserialize;
 use tracing::{debug, info, warn};
 
-use tranquil_pds::comms::comms_repo;
 use tranquil_pds::state::AppState;
 
 #[derive(Deserialize)]
@@ -102,21 +101,17 @@ pub async fn handle_telegram_webhook(
                         chat_id = from.id,
                         "Verified Telegram user and stored chat_id"
                     );
-                    match tranquil_types::TelegramChatId::from_i64(from.id) {
-                        Some(chat_id) => {
-                            comms_repo::try_channel_verified_notice(
-                                state.repos.user.as_ref(),
-                                state.repos.infra.as_ref(),
-                                user_id,
-                                &tranquil_types::Recipient::Telegram(chat_id),
-                                &tranquil_config::get().server.hostname,
-                            )
-                            .await;
-                        }
-                        None => warn!(
-                            chat_id = from.id,
-                            "We skipped verified notice because the Telegram chat ID can't be 0"
-                        ),
+                    if let Err(e) = tranquil_pds::comms::notify_account(
+                        state.repos.user.as_ref(),
+                        state.repos.infra.as_ref(),
+                        user_id,
+                        tranquil_pds::comms::AccountNotice::ChannelVerified {
+                            channel: tranquil_types::CommsChannel::Telegram,
+                        },
+                    )
+                    .await
+                    {
+                        tracing::warn!(error = %e, "Failed to enqueue channel verified notification");
                     }
                 }
                 Ok(None) => {
