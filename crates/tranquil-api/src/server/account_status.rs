@@ -94,15 +94,15 @@ pub async fn check_account_status(
     let imported_blobs: i64 = state
         .repos
         .blob
-        .count_blobs_by_user(user_id)
+        .count_stored_record_blobs(user_id)
         .await
-        .unwrap_or(0);
+        .log_db_err("counting imported blobs")?;
     let expected_blobs: i64 = state
         .repos
         .blob
         .count_distinct_record_blobs(user_id)
         .await
-        .unwrap_or(0);
+        .log_db_err("counting expected blobs")?;
     let valid_did =
         is_valid_did_for_service(state.repos.user.as_ref(), state.cache.clone(), did).await;
     Ok(Json(CheckAccountStatusOutput {

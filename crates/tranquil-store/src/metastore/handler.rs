@@ -23,10 +23,10 @@ use tranquil_db_traits::{
     UserForDeletion, UserForDidDoc, UserForDidDocBuild, UserForPasskeyRecovery,
     UserForPasskeySetup, UserForRecovery, UserForVerification, UserIdAndHandle,
     UserIdAndPasswordHash, UserIdHandleEmail, UserInfoForAuth, UserKeyInfo, UserKeyWithId,
-    UserLegacyLoginPref, UserLoginCheck, UserLoginFull, UserLoginInfo,
-    UserNeedingRecordBlobsBackfill, UserPasswordInfo, UserResendVerification, UserResetCodeInfo,
-    UserRow, UserSessionInfo, UserStatus, UserVerificationInfo, UserWithKey, UserWithoutBlocks,
-    ValidatedInviteCode, WebauthnChallengeType,
+    UserLegacyLoginPref, UserLoginCheck, UserLoginFull, UserLoginInfo, UserPasswordInfo,
+    UserResendVerification, UserResetCodeInfo, UserRow, UserSessionInfo, UserStatus,
+    UserVerificationInfo, UserWithKey, UserWithoutBlocks, ValidatedInviteCode,
+    WebauthnChallengeType,
 };
 use tranquil_oauth::{AuthStage, AuthorizedClientData, DeviceData, RequestData, TokenData};
 use tranquil_types::{
@@ -495,17 +495,12 @@ pub enum CommitRequest {
     GetUsersWithoutBlocks {
         tx: Tx<Vec<UserWithoutBlocks>>,
     },
-    GetUsersNeedingRecordBlobsBackfill {
-        limit: i64,
-        tx: Tx<Vec<UserNeedingRecordBlobsBackfill>>,
-    },
     GetAllRepoIdentities {
         tx: Tx<Vec<RepoIdentity>>,
     },
-    InsertRecordBlobs {
+    ReplaceRecordBlobs {
         repo_id: Uuid,
-        record_uris: Vec<AtUri>,
-        blob_cids: Vec<CidLink>,
+        refs: Vec<(AtUri, CidLink)>,
         tx: Tx<()>,
     },
 }
@@ -515,12 +510,12 @@ impl CommitRequest {
         match self {
             Self::ApplyCommit { input, .. } => did_to_routing(&input.did),
             Self::ImportRepoData { user_id, .. }
-            | Self::InsertRecordBlobs {
+            | Self::ReplaceRecordBlobs {
                 repo_id: user_id, ..
             } => uuid_to_routing(user_hashes, user_id),
-            Self::GetUsersWithoutBlocks { .. }
-            | Self::GetUsersNeedingRecordBlobsBackfill { .. }
-            | Self::GetAllRepoIdentities { .. } => Routing::Global,
+            Self::GetUsersWithoutBlocks { .. } | Self::GetAllRepoIdentities { .. } => {
+                Routing::Global
+            }
         }
     }
 }
@@ -562,18 +557,12 @@ impl BacklinkRequest {
 }
 
 pub enum BlobRequest {
-    InsertBlob {
+    UpsertBlob {
         cid: CidLink,
         mime_type: String,
         size_bytes: i64,
-        created_by_user: Uuid,
         storage_key: String,
-        tx: Tx<Option<CidLink>>,
-    },
-    EnsureBlobOwnership {
-        user_id: Uuid,
-        cid: CidLink,
-        tx: Tx<bool>,
+        tx: Tx<()>,
     },
     GetBlobMetadata {
         cid: CidLink,
@@ -587,20 +576,22 @@ pub enum BlobRequest {
         cid: CidLink,
         tx: Tx<Option<String>>,
     },
-    ListBlobsByUser {
-        user_id: Uuid,
+    GetReferencedBlob {
+        repo_id: Uuid,
+        cid: CidLink,
+        tx: Tx<Option<tranquil_db_traits::BlobMetadata>>,
+    },
+    ListReferencedBlobs {
+        repo_id: Uuid,
         cursor: Option<String>,
         limit: i64,
         tx: Tx<Vec<CidLink>>,
     },
-    ListBlobsSinceRev {
+    ListReferencedBlobsSinceRev {
+        repo_id: Uuid,
         did: Did,
         since: Tid,
         tx: Tx<Vec<CidLink>>,
-    },
-    CountBlobsByUser {
-        user_id: Uuid,
-        tx: Tx<i64>,
     },
     SumBlobStorage {
         tx: Tx<i64>,
@@ -610,14 +601,6 @@ pub enum BlobRequest {
         takedown_ref: Option<String>,
         tx: Tx<bool>,
     },
-    DeleteBlobsByUser {
-        user_id: Uuid,
-        tx: Tx<u64>,
-    },
-    GetBlobStorageKeysByUser {
-        user_id: Uuid,
-        tx: Tx<Vec<String>>,
-    },
     ListMissingBlobs {
         repo_id: Uuid,
         cursor: Option<String>,
@@ -625,6 +608,10 @@ pub enum BlobRequest {
         tx: Tx<Vec<tranquil_db_traits::MissingBlobInfo>>,
     },
     CountDistinctRecordBlobs {
+        repo_id: Uuid,
+        tx: Tx<i64>,
+    },
+    CountStoredRecordBlobs {
         repo_id: Uuid,
         tx: Tx<i64>,
     },
@@ -637,26 +624,22 @@ pub enum BlobRequest {
 impl BlobRequest {
     fn routing(&self, user_hashes: &UserHashMap) -> Routing {
         match self {
-            Self::InsertBlob { cid, .. }
-            | Self::EnsureBlobOwnership { cid, .. }
-            | Self::UpdateBlobTakedown { cid, .. } => key_to_routing(cid),
-
-            Self::DeleteBlobsByUser { user_id, .. } => uuid_to_routing(user_hashes, user_id),
+            Self::UpsertBlob { cid, .. } | Self::UpdateBlobTakedown { cid, .. } => {
+                key_to_routing(cid)
+            }
 
             Self::GetBlobMetadata { .. }
             | Self::GetBlobWithTakedown { .. }
             | Self::GetBlobStorageKey { .. }
             | Self::SumBlobStorage { .. } => Routing::Global,
 
-            Self::ListBlobsByUser { user_id, .. }
-            | Self::CountBlobsByUser { user_id, .. }
-            | Self::GetBlobStorageKeysByUser { user_id, .. } => {
-                uuid_to_routing(user_hashes, user_id)
-            }
-            Self::ListMissingBlobs { repo_id, .. }
+            Self::GetReferencedBlob { repo_id, .. }
+            | Self::ListReferencedBlobs { repo_id, .. }
+            | Self::ListMissingBlobs { repo_id, .. }
             | Self::CountDistinctRecordBlobs { repo_id, .. }
+            | Self::CountStoredRecordBlobs { repo_id, .. }
             | Self::GetBlobsForExport { repo_id, .. } => uuid_to_routing(user_hashes, repo_id),
-            Self::ListBlobsSinceRev { did, .. } => did_to_routing(did),
+            Self::ListReferencedBlobsSinceRev { did, .. } => did_to_routing(did),
         }
     }
 }
@@ -3068,14 +3051,6 @@ fn dispatch_commit<S: StorageIO + 'static>(state: &HandlerState<S>, req: CommitR
                     .map_err(metastore_to_db),
             );
         }
-        CommitRequest::GetUsersNeedingRecordBlobsBackfill { limit, tx } => {
-            let _ = tx.send(
-                state
-                    .commit_ops
-                    .get_users_needing_record_blobs_backfill(limit)
-                    .map_err(metastore_to_db),
-            );
-        }
         CommitRequest::GetAllRepoIdentities { tx } => {
             let _ = tx.send(
                 state
@@ -3084,16 +3059,11 @@ fn dispatch_commit<S: StorageIO + 'static>(state: &HandlerState<S>, req: CommitR
                     .map_err(metastore_to_db),
             );
         }
-        CommitRequest::InsertRecordBlobs {
-            repo_id,
-            record_uris,
-            blob_cids,
-            tx,
-        } => {
+        CommitRequest::ReplaceRecordBlobs { repo_id, refs, tx } => {
             let _ = tx.send(
                 state
                     .commit_ops
-                    .insert_record_blobs(repo_id, &record_uris, &blob_cids)
+                    .replace_record_blobs(repo_id, &refs)
                     .map_err(metastore_to_db),
             );
         }
@@ -3173,118 +3143,82 @@ fn dispatch_backlink<S: StorageIO>(state: &HandlerState<S>, req: BacklinkRequest
 }
 
 fn dispatch_blob<S: StorageIO + 'static>(state: &HandlerState<S>, req: BlobRequest) {
+    let blobs = state.metastore.blob_ops();
     match req {
-        BlobRequest::InsertBlob {
+        BlobRequest::UpsertBlob {
             cid,
             mime_type,
             size_bytes,
-            created_by_user,
             storage_key,
             tx,
         } => {
-            let result = state
-                .metastore
-                .blob_ops()
-                .insert_blob(&cid, &mime_type, size_bytes, created_by_user, &storage_key)
-                .map_err(metastore_to_db);
-            let _ = tx.send(result);
-        }
-        BlobRequest::EnsureBlobOwnership { user_id, cid, tx } => {
-            let result = state
-                .metastore
-                .blob_ops()
-                .ensure_blob_ownership(user_id, &cid)
-                .map_err(metastore_to_db);
-            let _ = tx.send(result);
+            let _ = tx.send(
+                blobs
+                    .upsert_blob(&cid, &mime_type, size_bytes, &storage_key)
+                    .map_err(metastore_to_db),
+            );
         }
         BlobRequest::GetBlobMetadata { cid, tx } => {
-            let result = state
-                .metastore
-                .blob_ops()
-                .get_blob_metadata(&cid)
-                .map_err(metastore_to_db);
-            let _ = tx.send(result);
+            let _ = tx.send(blobs.get_blob_metadata(&cid).map_err(metastore_to_db));
         }
         BlobRequest::GetBlobWithTakedown { cid, tx } => {
-            let result = state
-                .metastore
-                .blob_ops()
-                .get_blob_with_takedown(&cid)
-                .map_err(metastore_to_db);
-            let _ = tx.send(result);
+            let _ = tx.send(blobs.get_blob_with_takedown(&cid).map_err(metastore_to_db));
         }
         BlobRequest::GetBlobStorageKey { cid, tx } => {
-            let result = state
-                .metastore
-                .blob_ops()
-                .get_blob_storage_key(&cid)
-                .map_err(metastore_to_db);
-            let _ = tx.send(result);
+            let _ = tx.send(blobs.get_blob_storage_key(&cid).map_err(metastore_to_db));
         }
-        BlobRequest::ListBlobsByUser {
-            user_id,
+        BlobRequest::GetReferencedBlob { repo_id, cid, tx } => {
+            let _ = tx.send(
+                blobs
+                    .get_referenced_blob(repo_id, &cid)
+                    .map_err(metastore_to_db),
+            );
+        }
+        BlobRequest::ListReferencedBlobs {
+            repo_id,
             cursor,
             limit,
             tx,
         } => {
-            let result = state
-                .metastore
-                .blob_ops()
-                .list_blobs_by_user(
-                    user_id,
-                    cursor.as_deref(),
-                    usize::try_from(limit).unwrap_or(0),
-                )
-                .map_err(metastore_to_db);
-            let _ = tx.send(result);
+            let _ = tx.send(
+                blobs
+                    .list_referenced_blobs(
+                        repo_id,
+                        cursor.as_deref(),
+                        usize::try_from(limit).unwrap_or(0),
+                    )
+                    .map_err(metastore_to_db),
+            );
         }
-        BlobRequest::ListBlobsSinceRev { did, since, tx } => {
-            let result = state.event_ops.get_blob_cids_since_rev(&did, &since);
-            let _ = tx.send(result);
-        }
-        BlobRequest::CountBlobsByUser { user_id, tx } => {
+        BlobRequest::ListReferencedBlobsSinceRev {
+            repo_id,
+            did,
+            since,
+            tx,
+        } => {
             let result = state
-                .metastore
-                .blob_ops()
-                .count_blobs_by_user(user_id)
-                .map_err(metastore_to_db);
+                .event_ops
+                .get_blob_cids_since_rev(&did, &since)
+                .and_then(|cids| {
+                    blobs
+                        .filter_referenced_by_user(repo_id, cids)
+                        .map_err(metastore_to_db)
+                });
             let _ = tx.send(result);
         }
         BlobRequest::SumBlobStorage { tx } => {
-            let result = state
-                .metastore
-                .blob_ops()
-                .sum_blob_storage()
-                .map_err(metastore_to_db);
-            let _ = tx.send(result);
+            let _ = tx.send(blobs.sum_blob_storage().map_err(metastore_to_db));
         }
         BlobRequest::UpdateBlobTakedown {
             cid,
             takedown_ref,
             tx,
         } => {
-            let result = state
-                .metastore
-                .blob_ops()
-                .update_blob_takedown(&cid, takedown_ref.as_deref())
-                .map_err(metastore_to_db);
-            let _ = tx.send(result);
-        }
-        BlobRequest::DeleteBlobsByUser { user_id, tx } => {
-            let result = state
-                .metastore
-                .blob_ops()
-                .delete_blobs_by_user(user_id)
-                .map_err(metastore_to_db);
-            let _ = tx.send(result);
-        }
-        BlobRequest::GetBlobStorageKeysByUser { user_id, tx } => {
-            let result = state
-                .metastore
-                .blob_ops()
-                .get_blob_storage_keys_by_user(user_id)
-                .map_err(metastore_to_db);
-            let _ = tx.send(result);
+            let _ = tx.send(
+                blobs
+                    .update_blob_takedown(&cid, takedown_ref.as_deref())
+                    .map_err(metastore_to_db),
+            );
         }
         BlobRequest::ListMissingBlobs {
             repo_id,
@@ -3292,32 +3226,32 @@ fn dispatch_blob<S: StorageIO + 'static>(state: &HandlerState<S>, req: BlobReque
             limit,
             tx,
         } => {
-            let result = state
-                .metastore
-                .blob_ops()
-                .list_missing_blobs(
-                    repo_id,
-                    cursor.as_deref(),
-                    usize::try_from(limit).unwrap_or(0),
-                )
-                .map_err(metastore_to_db);
-            let _ = tx.send(result);
+            let _ = tx.send(
+                blobs
+                    .list_missing_blobs(
+                        repo_id,
+                        cursor.as_deref(),
+                        usize::try_from(limit).unwrap_or(0),
+                    )
+                    .map_err(metastore_to_db),
+            );
         }
         BlobRequest::CountDistinctRecordBlobs { repo_id, tx } => {
-            let result = state
-                .metastore
-                .blob_ops()
-                .count_distinct_record_blobs(repo_id)
-                .map_err(metastore_to_db);
-            let _ = tx.send(result);
+            let _ = tx.send(
+                blobs
+                    .count_distinct_record_blobs(repo_id)
+                    .map_err(metastore_to_db),
+            );
+        }
+        BlobRequest::CountStoredRecordBlobs { repo_id, tx } => {
+            let _ = tx.send(
+                blobs
+                    .count_stored_record_blobs(repo_id)
+                    .map_err(metastore_to_db),
+            );
         }
         BlobRequest::GetBlobsForExport { repo_id, tx } => {
-            let result = state
-                .metastore
-                .blob_ops()
-                .get_blobs_for_export(repo_id)
-                .map_err(metastore_to_db);
-            let _ = tx.send(result);
+            let _ = tx.send(blobs.get_blobs_for_export(repo_id).map_err(metastore_to_db));
         }
     }
 }
@@ -5006,10 +4940,8 @@ fn dispatch<S: StorageIO + 'static>(state: &HandlerState<S>, request: MetastoreR
 
 fn purge_repo_side_data<S: StorageIO + 'static>(
     state: &HandlerState<S>,
-    user_id: Uuid,
     did: &Did,
 ) -> Result<(), MetastoreError> {
-    let _ = state.metastore.blob_ops().delete_blobs_by_user(user_id)?;
     let mut batch = state.metastore.database().batch();
     state
         .metastore
@@ -5687,7 +5619,7 @@ fn dispatch_user<S: StorageIO + 'static>(state: &HandlerState<S>, req: UserReque
             let _ = tx.send(user.get_user_key_by_did(&did).map_err(metastore_to_db));
         }
         UserRequest::DeleteAccountComplete { user_id, did, tx } => {
-            let result = purge_repo_side_data(state, user_id, &did)
+            let result = purge_repo_side_data(state, &did)
                 .and_then(|()| user.delete_account_complete(user_id, &did))
                 .map_err(metastore_to_db);
             let _ = tx.send(result);
@@ -5703,7 +5635,7 @@ fn dispatch_user<S: StorageIO + 'static>(state: &HandlerState<S>, req: UserReque
             );
         }
         UserRequest::AdminDeleteAccountComplete { user_id, did, tx } => {
-            let result = purge_repo_side_data(state, user_id, &did)
+            let result = purge_repo_side_data(state, &did)
                 .and_then(|()| user.admin_delete_account_complete(user_id, &did))
                 .map_err(metastore_to_db);
             let _ = tx.send(result);

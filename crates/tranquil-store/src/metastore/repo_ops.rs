@@ -630,6 +630,7 @@ pub(super) fn stage_full_repo_data_removal(
         batch,
         user_block_user_prefix(user_hash).as_slice(),
     )?;
+    super::record_blobs::stage_remove_user_record_blobs(batch, repo_data, user_hash)?;
     Ok(())
 }
 

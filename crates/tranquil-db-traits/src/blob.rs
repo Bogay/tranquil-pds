@@ -5,6 +5,8 @@ use uuid::Uuid;
 
 use crate::DbError;
 
+pub const RECORD_BLOB_REFS_COMPLETE_KEY: &str = "record_blob_refs_complete";
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BlobMetadata {
     pub storage_key: String,
@@ -33,14 +35,13 @@ pub struct MissingBlobInfo {
 
 #[async_trait]
 pub trait BlobRepository: Send + Sync {
-    async fn insert_blob(
+    async fn upsert_blob(
         &self,
         cid: &CidLink,
         mime_type: &str,
         size_bytes: i64,
-        created_by_user: Uuid,
         storage_key: &str,
-    ) -> Result<Option<CidLink>, DbError>;
+    ) -> Result<(), DbError>;
 
     async fn get_blob_metadata(&self, cid: &CidLink) -> Result<Option<BlobMetadata>, DbError>;
 
@@ -51,16 +52,25 @@ pub trait BlobRepository: Send + Sync {
 
     async fn get_blob_storage_key(&self, cid: &CidLink) -> Result<Option<String>, DbError>;
 
-    async fn list_blobs_by_user(
+    async fn get_referenced_blob(
         &self,
-        user_id: Uuid,
+        repo_id: Uuid,
+        cid: &CidLink,
+    ) -> Result<Option<BlobMetadata>, DbError>;
+
+    async fn list_referenced_blobs(
+        &self,
+        repo_id: Uuid,
         cursor: Option<&str>,
         limit: i64,
     ) -> Result<Vec<CidLink>, DbError>;
 
-    async fn list_blobs_since_rev(&self, did: &Did, since: &Tid) -> Result<Vec<CidLink>, DbError>;
-
-    async fn count_blobs_by_user(&self, user_id: Uuid) -> Result<i64, DbError>;
+    async fn list_referenced_blobs_since_rev(
+        &self,
+        repo_id: Uuid,
+        did: &Did,
+        since: &Tid,
+    ) -> Result<Vec<CidLink>, DbError>;
 
     async fn sum_blob_storage(&self) -> Result<i64, DbError>;
 
@@ -70,19 +80,6 @@ pub trait BlobRepository: Send + Sync {
         takedown_ref: Option<&str>,
     ) -> Result<bool, DbError>;
 
-    async fn delete_blobs_by_user(&self, user_id: Uuid) -> Result<u64, DbError>;
-
-    async fn get_blob_storage_keys_by_user(&self, user_id: Uuid) -> Result<Vec<String>, DbError>;
-
-    async fn ensure_blob_ownership(&self, user_id: Uuid, cid: &CidLink) -> Result<bool, DbError>;
-
-    async fn insert_record_blobs(
-        &self,
-        repo_id: Uuid,
-        record_uris: &[AtUri],
-        blob_cids: &[CidLink],
-    ) -> Result<(), DbError>;
-
     async fn list_missing_blobs(
         &self,
         repo_id: Uuid,
@@ -91,6 +88,8 @@ pub trait BlobRepository: Send + Sync {
     ) -> Result<Vec<MissingBlobInfo>, DbError>;
 
     async fn count_distinct_record_blobs(&self, repo_id: Uuid) -> Result<i64, DbError>;
+
+    async fn count_stored_record_blobs(&self, repo_id: Uuid) -> Result<i64, DbError>;
 
     async fn get_blobs_for_export(&self, repo_id: Uuid) -> Result<Vec<BlobForExport>, DbError>;
 }

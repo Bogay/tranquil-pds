@@ -13,7 +13,7 @@ use tranquil_pds::state::AppState;
 use tranquil_pds::sync::import::{ImportError, apply_import, parse_car};
 use tranquil_pds::sync::verify::CarVerifier;
 use tranquil_pds::types::Did;
-use tranquil_types::{AtUri, CidLink};
+use tranquil_types::CidLink;
 
 fn map_car_verify_error(e: tranquil_pds::sync::verify::VerifyError) -> ApiError {
     use tranquil_pds::sync::verify::VerifyError;
@@ -165,39 +165,6 @@ pub async fn import_repo(
                 import_result.records.len(),
                 did
             );
-            let blob_refs: Vec<(AtUri, CidLink)> = import_result
-                .records
-                .iter()
-                .flat_map(|record| {
-                    let record_uri = AtUri::from_parts(did, &record.collection, &record.rkey);
-                    record
-                        .blob_refs
-                        .iter()
-                        .map(move |blob_ref| (record_uri.clone(), blob_ref.cid.clone()))
-                })
-                .collect();
-
-            if !blob_refs.is_empty() {
-                let (record_uris, blob_cids): (Vec<AtUri>, Vec<CidLink>) =
-                    blob_refs.into_iter().unzip();
-
-                match state
-                    .repos
-                    .blob
-                    .insert_record_blobs(user_id, &record_uris, &blob_cids)
-                    .await
-                {
-                    Ok(()) => {
-                        info!(
-                            "Recorded {} blob references for imported repo",
-                            blob_cids.len()
-                        );
-                    }
-                    Err(e) => {
-                        warn!("Failed to insert record_blobs: {:?}", e);
-                    }
-                }
-            }
             let key_row = state
                 .repos
                 .user

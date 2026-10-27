@@ -27,7 +27,7 @@ pub async fn get_blob(
     let did = params.did;
     let cid = params.cid;
 
-    let _account =
+    let account =
         match assert_repo_availability(state.repos.repo.as_ref(), &did, RepoAccessLevel::Public)
             .await
         {
@@ -35,7 +35,11 @@ pub async fn get_blob(
             Err(e) => return e.into_response(),
         };
 
-    let blob_result = state.repos.blob.get_blob_metadata(&cid).await;
+    let blob_result = state
+        .repos
+        .blob
+        .get_referenced_blob(account.user_id, &cid)
+        .await;
     match blob_result {
         Ok(Some(metadata)) => match state.blob_store.get(&metadata.storage_key).await {
             Ok(data) => Response::builder()
@@ -96,7 +100,7 @@ pub async fn list_blobs(
         state
             .repos
             .blob
-            .list_blobs_since_rev(&did, since)
+            .list_referenced_blobs_since_rev(user_id, &did, since)
             .await
             .map(|cids| {
                 let mut cids = cids;
@@ -110,7 +114,7 @@ pub async fn list_blobs(
         state
             .repos
             .blob
-            .list_blobs_by_user(user_id, Some(cursor_cid), limit + 1)
+            .list_referenced_blobs(user_id, Some(cursor_cid), limit + 1)
             .await
     };
     match cids_result {

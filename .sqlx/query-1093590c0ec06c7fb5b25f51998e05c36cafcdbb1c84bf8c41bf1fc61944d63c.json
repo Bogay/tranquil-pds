@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO blobs (cid, mime_type, size_bytes, storage_key)\n               VALUES ($1, $2, $3, $4)\n               ON CONFLICT (cid) DO UPDATE SET created_at = NOW()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1093590c0ec06c7fb5b25f51998e05c36cafcdbb1c84bf8c41bf1fc61944d63c"
+}

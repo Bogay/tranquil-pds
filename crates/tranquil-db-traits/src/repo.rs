@@ -166,12 +166,6 @@ pub struct UserWithoutBlocks {
 }
 
 #[derive(Debug, Clone)]
-pub struct UserNeedingRecordBlobsBackfill {
-    pub user_id: Uuid,
-    pub did: Did,
-}
-
-#[derive(Debug, Clone)]
 pub struct RepoIdentity {
     pub user_id: Uuid,
     pub did: Did,
@@ -278,6 +272,7 @@ pub struct ImportRecord {
     pub collection: Nsid,
     pub rkey: Rkey,
     pub record_cid: CidLink,
+    pub blob_cids: Vec<CidLink>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -292,6 +287,7 @@ pub struct RecordUpsert {
     pub collection: Nsid,
     pub rkey: Rkey,
     pub cid: CidLink,
+    pub blob_cids: Vec<CidLink>,
 }
 
 #[derive(Debug, Clone)]
@@ -325,6 +321,7 @@ pub struct ApplyCommitResult {
 pub enum ApplyCommitError {
     RepoNotFound,
     ConcurrentModification,
+    BlobNotFound(CidLink),
     Database(String),
 }
 
@@ -554,18 +551,12 @@ pub trait RepoRepository: Send + Sync {
 
     async fn get_users_without_blocks(&self) -> Result<Vec<UserWithoutBlocks>, DbError>;
 
-    async fn get_users_needing_record_blobs_backfill(
-        &self,
-        limit: i64,
-    ) -> Result<Vec<UserNeedingRecordBlobsBackfill>, DbError>;
-
     async fn get_all_repo_identities(&self) -> Result<Vec<RepoIdentity>, DbError>;
 
-    async fn insert_record_blobs(
+    async fn replace_record_blobs(
         &self,
         repo_id: Uuid,
-        record_uris: &[AtUri],
-        blob_cids: &[CidLink],
+        refs: &[(AtUri, CidLink)],
     ) -> Result<(), DbError>;
 }
 

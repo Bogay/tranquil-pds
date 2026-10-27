@@ -1,0 +1,35 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT b.storage_key, b.mime_type, b.size_bytes\n               FROM blobs b\n               WHERE b.cid = $2\n                 AND b.takedown_ref IS NULL\n                 AND EXISTS (\n                     SELECT 1 FROM record_blobs rb\n                     WHERE rb.repo_id = $1 AND rb.blob_cid = b.cid\n                 )",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "storage_key",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "mime_type",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "size_bytes",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "2d9d1dfe06158ffb396e249a75bc8be09d3db9395189b4c63d72b7ee1dd25813"
+}

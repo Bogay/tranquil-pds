@@ -14,7 +14,10 @@ mod sso;
 mod user;
 
 pub use backlink::{Backlink, BacklinkPath, BacklinkRepository};
-pub use blob::{BlobForExport, BlobMetadata, BlobRepository, BlobWithTakedown, MissingBlobInfo};
+pub use blob::{
+    BlobForExport, BlobMetadata, BlobRepository, BlobWithTakedown, MissingBlobInfo,
+    RECORD_BLOB_REFS_COMPLETE_KEY,
+};
 pub use channel_verification::ChannelVerificationStatus;
 pub use delegation::{
     AuditLogEntry, ControllerInfo, DelegatedAccountInfo, DelegationActionType, DelegationGrant,
@@ -38,8 +41,7 @@ pub use repo::{
     EventBlockInline, EventBlocks, FullRecordInfo, ImportBlock, ImportRecord, ImportRepoError,
     PruneCount, RecordDelete, RecordInfo, RecordUpsert, RecordWithTakedown, RepoAccountInfo,
     RepoEventNotifier, RepoEventReceiver, RepoEventType, RepoIdentity, RepoInfo, RepoListItem,
-    RepoRepository, RepoSeqEvent, RepoWithoutRev, SequencedEvent, UserNeedingRecordBlobsBackfill,
-    UserWithoutBlocks,
+    RepoRepository, RepoSeqEvent, RepoWithoutRev, SequencedEvent, UserWithoutBlocks,
 };
 pub use scope::{DbScope, InvalidScopeError};
 pub use sequence::{SequenceNumber, deserialize_optional_sequence};

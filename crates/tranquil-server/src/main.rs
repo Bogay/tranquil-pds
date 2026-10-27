@@ -10,8 +10,7 @@ use tranquil_pds::comms::{CommsService, DiscordSender, EmailSender, SignalSender
 
 use tranquil_pds::crawlers::{Crawlers, start_crawlers_service};
 use tranquil_pds::scheduled::{
-    backfill_blob_ownership, backfill_record_blobs, backfill_repo_rev, backfill_user_blocks,
-    start_scheduled_tasks,
+    backfill_record_blob_refs, backfill_repo_rev, backfill_user_blocks, start_scheduled_tasks,
 };
 use tranquil_pds::state::AppState;
 
@@ -198,23 +197,19 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     tranquil_sync::listener::start_sequencer_listener(state.clone()).await;
 
+    backfill_record_blob_refs(
+        state.repos.infra.as_ref(),
+        state.repos.repo.as_ref(),
+        &state.block_store,
+    )
+    .await;
+
     let backfill_repo_repo = state.repos.repo.clone();
     let backfill_block_store = state.block_store.clone();
-    let ownership_repo_repo = state.repos.repo.clone();
-    let ownership_infra_repo = state.repos.infra.clone();
-    let ownership_blob_repo = state.repos.blob.clone();
-    let ownership_block_store = state.block_store.clone();
     tokio::spawn(async move {
         tokio::join!(
             backfill_repo_rev(backfill_repo_repo.clone(), backfill_block_store.clone()),
-            backfill_user_blocks(backfill_repo_repo.clone(), backfill_block_store.clone()),
-            backfill_record_blobs(backfill_repo_repo, backfill_block_store),
-            backfill_blob_ownership(
-                ownership_infra_repo,
-                ownership_repo_repo,
-                ownership_blob_repo,
-                ownership_block_store
-            )
+            backfill_user_blocks(backfill_repo_repo, backfill_block_store),
         );
     });
 
@@ -336,8 +331,6 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     let scheduled_handle = tokio::spawn(start_scheduled_tasks(
         state.repos.user.clone(),
-        state.repos.blob.clone(),
-        state.blob_store.clone(),
         state.repos.sso.clone(),
         state.repos.repo.clone(),
         state.block_store.clone(),

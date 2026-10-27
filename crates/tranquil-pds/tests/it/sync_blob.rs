@@ -20,6 +20,8 @@ async fn test_list_blobs_success() {
         .await
         .expect("Failed to upload blob");
     assert_eq!(blob_res.status(), StatusCode::OK);
+    let blob_body: Value = blob_res.json().await.expect("Response was not valid JSON");
+    reference_blob(&client, &did, &access_jwt, &blob_body["blob"]).await;
     let params = [("did", did.as_str())];
     let res = client
         .get(format!(
@@ -73,6 +75,7 @@ async fn test_get_blob_success() {
         .expect("Failed to upload blob");
     assert_eq!(blob_res.status(), StatusCode::OK);
     let blob_body: Value = blob_res.json().await.expect("Response was not valid JSON");
+    reference_blob(&client, &did, &access_jwt, &blob_body["blob"]).await;
     let cid = blob_body["blob"]["ref"]["$link"].as_str().expect("No CID");
     let params = [("did", did.as_str()), ("cid", cid)];
     let res = client

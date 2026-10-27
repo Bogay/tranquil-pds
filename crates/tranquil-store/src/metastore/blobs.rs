@@ -4,7 +4,8 @@ use smallvec::SmallVec;
 use super::encoding::KeyBuilder;
 use super::keys::{KeyTag, UserHash};
 
-const BLOB_META_SCHEMA_VERSION: u8 = 1;
+const BLOB_META_SCHEMA_VERSION_PER_USER: u8 = 1;
+const BLOB_META_SCHEMA_VERSION: u8 = 2;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BlobMetaValue {
@@ -27,7 +28,9 @@ impl BlobMetaValue {
     pub fn deserialize(bytes: &[u8]) -> Option<Self> {
         let (&version, payload) = bytes.split_first()?;
         match version {
-            BLOB_META_SCHEMA_VERSION => postcard::from_bytes(payload).ok(),
+            BLOB_META_SCHEMA_VERSION | BLOB_META_SCHEMA_VERSION_PER_USER => {
+                postcard::from_bytes(payload).ok()
+            }
             _ => None,
         }
     }

@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use fjall::{Database, Keyspace};
@@ -7,9 +8,10 @@ use uuid::Uuid;
 use super::MetastoreError;
 use super::backlink_ops::BacklinkOps;
 use super::backlinks::path_to_discriminant;
-use super::encoding::KeyBuilder;
+use super::blobs::blob_by_cid_key;
 use super::event_ops::EventOps;
-use super::keys::{KeyTag, UserHash};
+use super::keys::UserHash;
+use super::record_blobs::{stage_replace_record_blobs, user_record_blobs};
 use super::record_ops::{RecordDelete, RecordOps, RecordWrite};
 use super::recovery::{
     BacklinkMutation, CommitMutationSet, RecordMutationDelete, RecordMutationUpsert,
@@ -26,52 +28,9 @@ use crate::io::{RealIO, StorageIO};
 
 use tranquil_db_traits::{
     ApplyCommitError, ApplyCommitInput, ApplyCommitResult, ImportBlock, ImportRecord,
-    ImportRepoError, RepoIdentity, UserNeedingRecordBlobsBackfill, UserWithoutBlocks,
+    ImportRepoError, RepoIdentity, UserWithoutBlocks,
 };
 use tranquil_types::{AtUri, CidLink, Did, Tid};
-
-use serde::{Deserialize, Serialize};
-
-pub(crate) const RECORD_BLOBS_SCHEMA_VERSION: u8 = 1;
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct RecordBlobsValue {
-    pub(crate) blob_cid_bytes: Vec<Vec<u8>>,
-}
-
-impl RecordBlobsValue {
-    pub(crate) fn serialize(&self) -> Vec<u8> {
-        let payload =
-            postcard::to_allocvec(self).expect("RecordBlobsValue serialization cannot fail");
-        let mut buf = Vec::with_capacity(1 + payload.len());
-        buf.push(RECORD_BLOBS_SCHEMA_VERSION);
-        buf.extend_from_slice(&payload);
-        buf
-    }
-
-    pub(crate) fn deserialize(bytes: &[u8]) -> Option<Self> {
-        let (&version, payload) = bytes.split_first()?;
-        match version {
-            RECORD_BLOBS_SCHEMA_VERSION => postcard::from_bytes(payload).ok(),
-            _ => None,
-        }
-    }
-}
-
-fn record_blobs_key(user_hash: UserHash, uri: &AtUri) -> SmallVec<[u8; 128]> {
-    KeyBuilder::new()
-        .tag(KeyTag::RECORD_BLOBS)
-        .u64(user_hash.raw())
-        .string(uri.as_str())
-        .build()
-}
-
-pub(crate) fn record_blobs_user_prefix(user_hash: UserHash) -> SmallVec<[u8; 128]> {
-    KeyBuilder::new()
-        .tag(KeyTag::RECORD_BLOBS)
-        .u64(user_hash.raw())
-        .build()
-}
 
 pub struct CommitOps<S: StorageIO> {
     db: Database,
@@ -146,6 +105,19 @@ impl<S: StorageIO + 'static> CommitOps<S> {
 
         let is_active = meta.status.is_active();
 
+        input
+            .record_upserts
+            .iter()
+            .flat_map(|u| u.blob_cids.iter())
+            .try_for_each(|cid| {
+                let key = blob_by_cid_key(cid.as_str());
+                match self.repo_data.contains_key(key.as_slice()) {
+                    Ok(true) => Ok(()),
+                    Ok(false) => Err(ApplyCommitError::BlobNotFound(cid.clone())),
+                    Err(e) => Err(ApplyCommitError::Database(e.to_string())),
+                }
+            })?;
+
         let updated_meta = RepoMetaValue {
             repo_root_cid: new_cid_bytes.clone(),
             repo_rev: input.new_rev.to_string(),
@@ -184,6 +156,28 @@ impl<S: StorageIO + 'static> CommitOps<S> {
             .delete_records(&mut batch, user_hash, &deletes)
             .map_err(|e| ApplyCommitError::Database(e.to_string()))?;
 
+        input
+            .record_upserts
+            .iter()
+            .map(|u| (&u.collection, &u.rkey, u.blob_cids.as_slice()))
+            .chain(
+                input
+                    .record_deletes
+                    .iter()
+                    .map(|d| (&d.collection, &d.rkey, &[] as &[CidLink])),
+            )
+            .try_for_each(|(collection, rkey, blob_cids)| {
+                stage_replace_record_blobs(
+                    &mut batch,
+                    &self.repo_data,
+                    user_hash,
+                    collection,
+                    rkey,
+                    blob_cids,
+                )
+            })
+            .map_err(|e| ApplyCommitError::Database(e.to_string()))?;
+
         self.user_block_ops
             .insert_user_blocks(&mut batch, user_hash, &input.new_block_cids, &input.new_rev)
             .map_err(|e| ApplyCommitError::Database(e.to_string()))?;
@@ -211,10 +205,17 @@ impl<S: StorageIO + 'static> CommitOps<S> {
                 .map(|u| {
                     let cid_bytes = cid_link_to_bytes(&u.cid)
                         .map_err(|e| ApplyCommitError::Database(e.to_string()))?;
+                    let blob_cid_bytes = u
+                        .blob_cids
+                        .iter()
+                        .map(cid_link_to_bytes)
+                        .collect::<Result<Vec<_>, _>>()
+                        .map_err(|e| ApplyCommitError::Database(e.to_string()))?;
                     Ok(RecordMutationUpsert {
                         collection: u.collection.clone(),
                         rkey: u.rkey.clone(),
                         cid_bytes,
+                        blob_cid_bytes: Some(blob_cid_bytes),
                     })
                 })
                 .collect::<Result<Vec<_>, ApplyCommitError>>()?,
@@ -325,58 +326,67 @@ impl<S: StorageIO + 'static> CommitOps<S> {
             .upsert_records(&mut batch, user_hash, &upserts)
             .map_err(|e| ImportRepoError::Database(e.to_string()))?;
 
+        records
+            .iter()
+            .try_for_each(|r| {
+                stage_replace_record_blobs(
+                    &mut batch,
+                    &self.repo_data,
+                    user_hash,
+                    &r.collection,
+                    &r.rkey,
+                    &r.blob_cids,
+                )
+            })
+            .map_err(|e| ImportRepoError::Database(e.to_string()))?;
+
         batch
             .commit()
             .map_err(|e| ImportRepoError::Database(e.to_string()))
     }
 
-    pub fn insert_record_blobs(
+    pub fn replace_record_blobs(
         &self,
         repo_id: Uuid,
-        record_uris: &[AtUri],
-        blob_cids: &[CidLink],
+        refs: &[(AtUri, CidLink)],
     ) -> Result<(), MetastoreError> {
         let user_hash = self
             .user_hashes
             .get(&repo_id)
             .ok_or(MetastoreError::InvalidInput("unknown user_id"))?;
 
-        let blob_bytes: Vec<Vec<u8>> = blob_cids
-            .iter()
-            .map(cid_link_to_bytes)
-            .collect::<Result<_, _>>()?;
-
-        let serialized = RecordBlobsValue {
-            blob_cid_bytes: blob_bytes,
-        }
-        .serialize();
+        let mut next: BTreeMap<(String, String), Vec<CidLink>> = BTreeMap::new();
+        refs.iter().try_for_each(|(uri, cid)| {
+            let (collection, rkey) =
+                uri.collection()
+                    .zip(uri.rkey())
+                    .ok_or(MetastoreError::InvalidInput(
+                        "record URI missing collection or rkey",
+                    ))?;
+            next.entry((collection.to_owned(), rkey.to_owned()))
+                .or_default()
+                .push(cid.clone());
+            Ok::<_, MetastoreError>(())
+        })?;
+        let previous = user_record_blobs(&self.repo_data, user_hash)?;
 
         let mut batch = self.db.batch();
-        record_uris.iter().for_each(|uri| {
-            let key = record_blobs_key(user_hash, uri);
-            batch.insert(&self.repo_data, key.as_slice(), serialized.as_slice());
-        });
+        previous
+            .keys()
+            .filter(|record| !next.contains_key(*record))
+            .map(|record| (record, &[] as &[CidLink]))
+            .chain(next.iter().map(|(record, cids)| (record, cids.as_slice())))
+            .try_for_each(|((collection, rkey), cids)| {
+                stage_replace_record_blobs(
+                    &mut batch,
+                    &self.repo_data,
+                    user_hash,
+                    collection,
+                    rkey,
+                    cids,
+                )
+            })?;
         batch.commit().map_err(MetastoreError::Fjall)
-    }
-
-    pub fn get_users_needing_record_blobs_backfill(
-        &self,
-        limit: i64,
-    ) -> Result<Vec<UserNeedingRecordBlobsBackfill>, MetastoreError> {
-        let limit_usize = usize::try_from(limit).unwrap_or(0);
-
-        self.scan_users_missing_prefix(
-            record_blobs_user_prefix,
-            |meta, user_id| {
-                let did = match meta.did {
-                    None => Err(MetastoreError::CorruptData("repo_meta missing DID field")),
-                    Some(d) => Did::new(d)
-                        .map_err(|_| MetastoreError::CorruptData("corrupt repo_meta did")),
-                }?;
-                Ok(UserNeedingRecordBlobsBackfill { user_id, did })
-            },
-            limit_usize,
-        )
     }
 
     pub fn get_users_without_blocks(&self) -> Result<Vec<UserWithoutBlocks>, MetastoreError> {
@@ -655,6 +665,7 @@ mod tests {
                 collection: collection.clone(),
                 rkey: rkey.clone(),
                 cid: record_cid.clone(),
+                blob_cids: Vec::new(),
             }],
             record_deletes: vec![],
             backlinks_to_add: vec![],
@@ -788,6 +799,7 @@ mod tests {
                 collection: collection.clone(),
                 rkey: rkey.clone(),
                 cid: record_cid,
+                blob_cids: Vec::new(),
             }],
             record_deletes: vec![],
             backlinks_to_add: vec![],
@@ -911,6 +923,7 @@ mod tests {
                 collection: collection.clone(),
                 rkey: rkey.clone(),
                 record_cid: record_cid.clone(),
+                blob_cids: Vec::new(),
             }],
             Some(&root_cid),
         )
@@ -937,27 +950,33 @@ mod tests {
     }
 
     #[test]
-    fn insert_record_blobs_and_backfill_query() {
+    fn replace_record_blobs_replaces_previous_references() {
         let h = setup();
         let ops = make_commit_ops(&h);
-        let (user_id_a, did_a, _) = create_test_repo(&h, "teq", 60);
-        let (user_id_b, _did_b, _) = create_test_repo(&h, "nel", 61);
+        let (user_id, did, _) = create_test_repo(&h, "teq", 60);
+        let post = test_nsid("app.bsky.feed.post");
+        let uri = |rkey: &str| AtUri::from_parts(&did, &post, &test_rkey(rkey));
+        let dropped = test_cid_link(61);
+        let kept = test_cid_link(62);
+        let added = test_cid_link(63);
 
-        let needing = ops.get_users_needing_record_blobs_backfill(100).unwrap();
-        assert_eq!(needing.len(), 2);
-
-        let uri = AtUri::from_parts(
-            &did_a,
-            &"app.bsky.feed.post".parse().unwrap(),
-            &"3k2abc".parse().unwrap(),
-        );
-        let blob_cid = test_cid_link(62);
-        ops.insert_record_blobs(user_id_a, &[uri], &[blob_cid])
+        ops.replace_record_blobs(user_id, &[(uri("a"), dropped), (uri("b"), kept.clone())])
             .unwrap();
+        ops.replace_record_blobs(
+            user_id,
+            &[(uri("b"), kept.clone()), (uri("c"), added.clone())],
+        )
+        .unwrap();
 
-        let needing_after = ops.get_users_needing_record_blobs_backfill(100).unwrap();
-        assert_eq!(needing_after.len(), 1);
-        assert_eq!(needing_after[0].user_id, user_id_b);
+        let mut expected = vec![kept, added];
+        expected.sort();
+        assert_eq!(
+            h.metastore
+                .blob_ops()
+                .list_referenced_blobs(user_id, None, 100)
+                .unwrap(),
+            expected
+        );
     }
 
     #[test]
@@ -1061,6 +1080,7 @@ mod tests {
                 collection: collection.clone(),
                 rkey: rkey.clone(),
                 cid: record_cid.clone(),
+                blob_cids: Vec::new(),
             }],
             record_deletes: vec![],
             backlinks_to_add: vec![tranquil_db_traits::Backlink {
@@ -1105,6 +1125,7 @@ mod tests {
                 collection: collection.clone(),
                 rkey: rkey.clone(),
                 cid: new_record_cid.clone(),
+                blob_cids: Vec::new(),
             }],
             record_deletes: vec![],
             backlinks_to_add: vec![tranquil_db_traits::Backlink {
@@ -1203,6 +1224,7 @@ mod tests {
                     collection: collection.clone(),
                     rkey: rkey.clone(),
                     cid: record_cid.clone(),
+                    blob_cids: Vec::new(),
                 }],
                 record_deletes: vec![],
                 backlinks_to_add: vec![],
@@ -1323,6 +1345,7 @@ mod tests {
                     collection: collection.clone(),
                     rkey: rkey.clone(),
                     cid_bytes: super::cid_link_to_bytes(&record_cid).unwrap(),
+                    blob_cid_bytes: Some(Vec::new()),
                 }],
                 record_deletes: vec![],
                 block_inserts: vec![vec![0xCC, 0xDD]],
@@ -1438,11 +1461,13 @@ mod tests {
                     collection: col_like.clone(),
                     rkey: rkey.clone(),
                     cid: test_cid_link(97),
+                    blob_cids: Vec::new(),
                 },
                 tranquil_db_traits::RecordUpsert {
                     collection: col_repost.clone(),
                     rkey: rkey.clone(),
                     cid: test_cid_link(98),
+                    blob_cids: Vec::new(),
                 },
             ],
             record_deletes: vec![],

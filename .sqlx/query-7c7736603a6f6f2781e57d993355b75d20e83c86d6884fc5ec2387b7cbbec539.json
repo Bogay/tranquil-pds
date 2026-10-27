@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT COUNT(*) as \"count!\" FROM blobs WHERE created_by_user = $1",
+  "query": "SELECT COUNT(DISTINCT rb.blob_cid) as \"count!\"\n               FROM record_blobs rb\n               JOIN blobs b ON b.cid = rb.blob_cid\n               WHERE rb.repo_id = $1",
   "describe": {
     "columns": [
       {
@@ -18,5 +18,5 @@
       null
     ]
   },
-  "hash": "2b9192882885678def6fc88507f2de92abd534716a188d4c3b96355960019498"
+  "hash": "7c7736603a6f6f2781e57d993355b75d20e83c86d6884fc5ec2387b7cbbec539"
 }

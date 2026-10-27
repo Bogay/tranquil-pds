@@ -154,6 +154,7 @@ fn sim_apply_commit_crash_before_batch_commit_is_invisible() {
                             collection: collection_nsid(idx),
                             rkey: test_rkey(idx),
                             cid: test_cid_link(((idx + 10) & 0xFF) as u8),
+                            blob_cids: Vec::new(),
                         }
                     })
                     .collect();
@@ -259,6 +260,7 @@ fn sim_apply_commit_atomicity_all_or_nothing() {
                         collection: collection.clone(),
                         rkey: test_rkey(seed * 100 + i),
                         cid: test_cid_link(((seed * 100 + i + 10) & 0xFF) as u8),
+                        blob_cids: Vec::new(),
                     })
                     .collect();
 
@@ -391,6 +393,7 @@ fn sim_crash_recovery_cursor_tracks_last_durable_commit() {
                                 cid: test_cid_link(
                                     ((seed + commit_idx + 80) & 0xFF) as u8,
                                 ),
+                                blob_cids: Vec::new(),
                             }],
                             record_deletes: vec![],
                             backlinks_to_add: vec![],
@@ -517,6 +520,7 @@ fn sim_multi_commit_crash_cycle_consistency() {
                                 collection: collection.clone(),
                                 rkey: test_rkey(idx),
                                 cid: test_cid_link(((idx + 20) & 0xFF) as u8),
+                                blob_cids: Vec::new(),
                             }
                         })
                         .collect();
@@ -658,6 +662,7 @@ fn sim_handler_pool_shutdown_with_inflight_commits() {
                         collection: collection_nsid(seed + i as u64),
                         rkey: test_rkey(idx),
                         cid: test_cid_link(((seed + i as u64 + 30) & 0xFF) as u8),
+                        blob_cids: Vec::new(),
                     }],
                     record_deletes: vec![],
                     backlinks_to_add: vec![],
@@ -766,6 +771,7 @@ fn sim_record_deletes_through_crash_recovery() {
                             collection: collection.clone(),
                             rkey: test_rkey(idx),
                             cid: test_cid_link(((idx + 10) & 0xFF) as u8),
+                            blob_cids: Vec::new(),
                         }
                     })
                     .collect();
@@ -942,6 +948,7 @@ fn sim_obsolete_block_cids_through_crash_recovery() {
                         collection: collection_nsid(seed),
                         rkey: test_rkey(seed),
                         cid: test_cid_link(((seed + 10) & 0xFF) as u8),
+                        blob_cids: Vec::new(),
                     }],
                     record_deletes: vec![],
                     backlinks_to_add: vec![],

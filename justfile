@@ -28,8 +28,8 @@ fmt-check:
     cargo fmt -- --check
 lint: fmt-check clippy lint-no-bsky
 
-test-store:
-    SQLX_OFFLINE=true cargo nextest run -p tranquil-store --features tranquil-store/test-harness,tranquil-store/skip-fsync
+test-store *args:
+    SQLX_OFFLINE=true cargo nextest run -p tranquil-store --features tranquil-store/test-harness,tranquil-store/skip-fsync {{args}}
 
 test-store-sim-nightly:
     SQLX_OFFLINE=true TRANQUIL_SIM_SEEDS=10000 cargo nextest run -p tranquil-store --features tranquil-store/test-harness,tranquil-store/skip-fsync --profile sim-nightly

@@ -1144,6 +1144,30 @@ pub async fn upload_test_blob(client: &Client, data: &'static str, mime: &'stati
 }
 
 #[allow(dead_code)]
+pub async fn reference_blob(client: &Client, did: &str, jwt: &str, blob: &Value) {
+    let collection = "com.example.blob.ref";
+    let res = client
+        .post(format!(
+            "{}/xrpc/com.atproto.repo.createRecord",
+            base_url().await
+        ))
+        .bearer_auth(jwt)
+        .json(&json!({
+            "repo": did,
+            "collection": collection,
+            "record": { "$type": collection, "blob": blob }
+        }))
+        .send()
+        .await
+        .expect("Failed to send createRecord");
+    assert_eq!(
+        res.status(),
+        StatusCode::OK,
+        "Failed to create a record referencing the blob"
+    );
+}
+
+#[allow(dead_code)]
 pub async fn create_test_post(
     client: &Client,
     text: &str,

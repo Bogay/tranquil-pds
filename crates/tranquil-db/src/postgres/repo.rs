@@ -5,8 +5,7 @@ use tranquil_db_traits::{
     AccountStatus, CommitEventData, DbError, EventBlockInline, EventBlocks, FullRecordInfo,
     ImportBlock, ImportRecord, ImportRepoError, PruneCount, RecordInfo, RecordWithTakedown,
     RepoAccountInfo, RepoEventType, RepoIdentity, RepoInfo, RepoListItem, RepoRepository,
-    RepoWithoutRev, SequenceNumber, SequencedEvent, UserNeedingRecordBlobsBackfill,
-    UserWithoutBlocks,
+    RepoWithoutRev, SequenceNumber, SequencedEvent, UserWithoutBlocks,
 };
 use tranquil_types::{AtUri, CidLink, Did, Handle, Nsid, Rkey, Tid};
 use uuid::Uuid;
@@ -1367,6 +1366,24 @@ impl RepoRepository for PostgresRepoRepository {
             .map_err(|e| ImportRepoError::Database(e.to_string()))?;
         }
 
+        let did: String = sqlx::query_scalar("SELECT did FROM users WHERE id = $1")
+            .bind(user_id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|e| ImportRepoError::Database(e.to_string()))?;
+        let refs: Vec<(String, &str)> = records
+            .iter()
+            .flat_map(|r| {
+                let uri = format!("at://{did}/{}/{}", r.collection, r.rkey);
+                r.blob_cids
+                    .iter()
+                    .map(move |cid| (uri.clone(), cid.as_str()))
+            })
+            .collect();
+        replace_record_blobs_in(&mut tx, user_id, &refs)
+            .await
+            .map_err(|e| ImportRepoError::Database(e.to_string()))?;
+
         tx.commit()
             .await
             .map_err(|e| ImportRepoError::Database(e.to_string()))?;
@@ -1425,6 +1442,30 @@ impl RepoRepository for PostgresRepoRepository {
                 .map_err(|e| ApplyCommitError::Database(e.to_string()))?
                 .flatten()
                 .unwrap_or(false);
+
+        let mut referenced_blobs: Vec<&str> = input
+            .record_upserts
+            .iter()
+            .flat_map(|r| r.blob_cids.iter().map(CidLink::as_str))
+            .collect();
+        referenced_blobs.sort_unstable();
+        referenced_blobs.dedup();
+        if !referenced_blobs.is_empty() {
+            let stored: Vec<String> =
+                sqlx::query_scalar("SELECT cid FROM blobs WHERE cid = ANY($1)")
+                    .bind(&referenced_blobs)
+                    .fetch_all(&mut *tx)
+                    .await
+                    .map_err(|e| ApplyCommitError::Database(e.to_string()))?;
+            if let Some(missing) = referenced_blobs
+                .iter()
+                .find(|cid| !stored.iter().any(|s| s == *cid))
+            {
+                let missing = CidLink::new(*missing)
+                    .map_err(|e| ApplyCommitError::Database(e.to_string()))?;
+                return Err(ApplyCommitError::BlobNotFound(missing));
+            }
+        }
 
         sqlx::query("UPDATE repos SET repo_root_cid = $1, repo_rev = $2 WHERE user_id = $3")
             .bind(&input.new_root_cid)
@@ -1522,6 +1563,59 @@ impl RepoRepository for PostgresRepoRepository {
             .bind(input.user_id)
             .bind(&collections)
             .bind(&rkeys)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| ApplyCommitError::Database(e.to_string()))?;
+        }
+
+        let changed_record_uris: Vec<String> = input
+            .record_upserts
+            .iter()
+            .map(|r| (&r.collection, &r.rkey))
+            .chain(
+                input
+                    .record_deletes
+                    .iter()
+                    .map(|r| (&r.collection, &r.rkey)),
+            )
+            .map(|(collection, rkey)| {
+                AtUri::from_parts(&input.did, collection, rkey)
+                    .as_str()
+                    .to_owned()
+            })
+            .collect();
+        if !changed_record_uris.is_empty() {
+            sqlx::query("DELETE FROM record_blobs WHERE repo_id = $1 AND record_uri = ANY($2)")
+                .bind(input.user_id)
+                .bind(&changed_record_uris)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| ApplyCommitError::Database(e.to_string()))?;
+        }
+
+        let (ref_uris, ref_cids): (Vec<String>, Vec<&str>) = input
+            .record_upserts
+            .iter()
+            .flat_map(|r| {
+                let uri = AtUri::from_parts(&input.did, &r.collection, &r.rkey);
+                let uri = uri.as_str().to_owned();
+                r.blob_cids
+                    .iter()
+                    .map(move |cid| (uri.clone(), cid.as_str()))
+            })
+            .unzip();
+        if !ref_uris.is_empty() {
+            sqlx::query(
+                r#"
+                INSERT INTO record_blobs (repo_id, record_uri, blob_cid)
+                SELECT $1, record_uri, blob_cid
+                FROM UNNEST($2::text[], $3::text[]) AS t(record_uri, blob_cid)
+                ON CONFLICT (repo_id, record_uri, blob_cid) DO NOTHING
+                "#,
+            )
+            .bind(input.user_id)
+            .bind(&ref_uris)
+            .bind(&ref_cids)
             .execute(&mut *tx)
             .await
             .map_err(|e| ApplyCommitError::Database(e.to_string()))?;
@@ -1636,34 +1730,6 @@ impl RepoRepository for PostgresRepoRepository {
             .collect()
     }
 
-    async fn get_users_needing_record_blobs_backfill(
-        &self,
-        limit: i64,
-    ) -> Result<Vec<tranquil_db_traits::UserNeedingRecordBlobsBackfill>, DbError> {
-        let rows = sqlx::query!(
-            r#"
-            SELECT DISTINCT u.id as user_id, u.did
-            FROM users u
-            JOIN records r ON r.repo_id = u.id
-            WHERE NOT EXISTS (SELECT 1 FROM record_blobs rb WHERE rb.repo_id = u.id)
-            LIMIT $1
-            "#,
-            limit
-        )
-        .fetch_all(&self.pool)
-        .await
-        .map_err(map_sqlx_error)?;
-
-        rows.into_iter()
-            .map(|r| {
-                Ok(UserNeedingRecordBlobsBackfill {
-                    user_id: r.user_id,
-                    did: column(r.did, col::USERS_DID)?,
-                })
-            })
-            .collect()
-    }
-
     async fn get_all_repo_identities(&self) -> Result<Vec<RepoIdentity>, DbError> {
         let rows = sqlx::query!(
             r#"
@@ -1686,30 +1752,46 @@ impl RepoRepository for PostgresRepoRepository {
             .collect()
     }
 
-    async fn insert_record_blobs(
+    async fn replace_record_blobs(
         &self,
         repo_id: Uuid,
-        record_uris: &[AtUri],
-        blob_cids: &[CidLink],
+        refs: &[(AtUri, CidLink)],
     ) -> Result<(), DbError> {
-        let uris_str: Vec<&str> = record_uris.iter().map(|u| u.as_str()).collect();
-        let cids_str: Vec<&str> = blob_cids.iter().map(|c| c.as_str()).collect();
-
-        sqlx::query!(
-            r#"
-            INSERT INTO record_blobs (repo_id, record_uri, blob_cid)
-            SELECT $1, record_uri, blob_cid
-            FROM UNNEST($2::text[], $3::text[]) AS t(record_uri, blob_cid)
-            ON CONFLICT (repo_id, record_uri, blob_cid) DO NOTHING
-            "#,
-            repo_id,
-            &uris_str as &[&str],
-            &cids_str as &[&str]
-        )
-        .execute(&self.pool)
-        .await
-        .map_err(map_sqlx_error)?;
-
-        Ok(())
+        let refs: Vec<(String, &str)> = refs
+            .iter()
+            .map(|(uri, cid)| (uri.as_str().to_owned(), cid.as_str()))
+            .collect();
+        let mut tx = self.pool.begin().await.map_err(map_sqlx_error)?;
+        replace_record_blobs_in(&mut tx, repo_id, &refs)
+            .await
+            .map_err(map_sqlx_error)?;
+        tx.commit().await.map_err(map_sqlx_error)
     }
+}
+
+async fn replace_record_blobs_in(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    repo_id: Uuid,
+    refs: &[(String, &str)],
+) -> Result<(), sqlx::Error> {
+    sqlx::query!("DELETE FROM record_blobs WHERE repo_id = $1", repo_id)
+        .execute(&mut **tx)
+        .await?;
+
+    let (uris, cids): (Vec<&str>, Vec<&str>) =
+        refs.iter().map(|(uri, cid)| (uri.as_str(), *cid)).unzip();
+    sqlx::query!(
+        r#"
+        INSERT INTO record_blobs (repo_id, record_uri, blob_cid)
+        SELECT $1, record_uri, blob_cid
+        FROM UNNEST($2::text[], $3::text[]) AS t(record_uri, blob_cid)
+        ON CONFLICT (repo_id, record_uri, blob_cid) DO NOTHING
+        "#,
+        repo_id,
+        &uris as &[&str],
+        &cids as &[&str]
+    )
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
 }

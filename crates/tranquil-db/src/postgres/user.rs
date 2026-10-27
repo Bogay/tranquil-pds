@@ -2110,7 +2110,7 @@ impl UserRepository for PostgresUserRepository {
             .execute(&mut *tx)
             .await
             .map_err(map_sqlx_error)?;
-        sqlx::query!("DELETE FROM blobs WHERE created_by_user = $1", user_id)
+        sqlx::query!("DELETE FROM record_blobs WHERE repo_id = $1", user_id)
             .execute(&mut *tx)
             .await
             .map_err(map_sqlx_error)?;
@@ -2174,7 +2174,7 @@ impl UserRepository for PostgresUserRepository {
             .execute(&mut *tx)
             .await
             .map_err(map_sqlx_error)?;
-        sqlx::query!("DELETE FROM blobs WHERE created_by_user = $1", user_id)
+        sqlx::query!("DELETE FROM record_blobs WHERE repo_id = $1", user_id)
             .execute(&mut *tx)
             .await
             .map_err(map_sqlx_error)?;
@@ -2412,11 +2412,6 @@ impl UserRepository for PostgresUserRepository {
 
     async fn delete_account_with_firehose(&self, user_id: Uuid, did: &Did) -> Result<(), DbError> {
         let mut tx = self.pool.begin().await.map_err(map_sqlx_error)?;
-
-        sqlx::query!("DELETE FROM blobs WHERE created_by_user = $1", user_id)
-            .execute(&mut *tx)
-            .await
-            .map_err(map_sqlx_error)?;
 
         sqlx::query!("DELETE FROM record_blobs WHERE repo_id = $1", user_id)
             .execute(&mut *tx)

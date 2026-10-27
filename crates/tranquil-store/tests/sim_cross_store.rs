@@ -653,6 +653,7 @@ fn import_fixture(seed: u64) -> (Vec<ImportBlock>, Vec<ImportRecord>) {
                 collection: collection.clone(),
                 rkey: Rkey::new(format!("3kimport{i:04}")).expect("generated rkey is valid"),
                 record_cid: CidLink::from_cid(&cid),
+                blob_cids: Vec::new(),
             }
         })
         .collect();

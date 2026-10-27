@@ -7,12 +7,15 @@ use super::backlink_ops::remove_backlinks_for_record;
 use super::backlinks::{BacklinkValue, backlink_by_user_key, backlink_key, discriminant_to_path};
 use super::encoding::KeyReader;
 use super::keys::{KeyTag, UserHash};
+use super::record_blobs::stage_replace_record_blobs;
 use super::records::{RecordValue, record_by_cid_key, record_key};
 use super::repo_meta::{RepoMetaValue, repo_meta_key};
+use super::repo_ops::bytes_to_cid_link;
 use super::user_blocks::{user_block_key, user_block_user_prefix};
 use crate::metastore::MetastoreError;
 
-const MUTATION_SET_VERSION: u8 = 2;
+const MUTATION_SET_VERSION: u8 = 3;
+const MUTATION_SET_VERSION_WITHOUT_BLOBS: u8 = 2;
 const MUTATION_SET_VERSION_UNVALIDATED: u8 = 1;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,6 +35,7 @@ pub struct RecordMutationUpsert {
     pub collection: Nsid,
     pub rkey: Rkey,
     pub cid_bytes: Vec<u8>,
+    pub blob_cid_bytes: Option<Vec<Vec<u8>>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,6 +49,49 @@ pub struct BacklinkMutation {
     pub uri: AtUri,
     pub path: u8,
     pub link_to: String,
+}
+
+#[derive(Deserialize)]
+struct CommitMutationSetWithoutBlobs {
+    new_root_cid: Vec<u8>,
+    new_rev: Tid,
+    record_upserts: Vec<RecordMutationUpsertWithoutBlobs>,
+    record_deletes: Vec<RecordMutationDelete>,
+    block_inserts: Vec<Vec<u8>>,
+    block_deletes: Vec<Vec<u8>>,
+    backlink_adds: Vec<BacklinkMutation>,
+    backlink_remove_uris: Vec<AtUri>,
+}
+
+#[derive(Deserialize)]
+struct RecordMutationUpsertWithoutBlobs {
+    collection: Nsid,
+    rkey: Rkey,
+    cid_bytes: Vec<u8>,
+}
+
+impl From<CommitMutationSetWithoutBlobs> for CommitMutationSet {
+    fn from(set: CommitMutationSetWithoutBlobs) -> Self {
+        Self {
+            new_root_cid: set.new_root_cid,
+            new_rev: set.new_rev,
+            record_upserts: set
+                .record_upserts
+                .into_iter()
+                .map(|u| RecordMutationUpsert {
+                    collection: u.collection,
+                    rkey: u.rkey,
+                    cid_bytes: u.cid_bytes,
+                    blob_cid_bytes: None,
+                })
+                .collect(),
+            record_deletes: set.record_deletes,
+            block_inserts: set.block_inserts,
+            block_deletes: set.block_deletes,
+            backlink_adds: set.backlink_adds,
+            backlink_remove_uris: set.backlink_remove_uris,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -104,6 +151,7 @@ impl UnvalidatedCommitMutationSet {
                         .inspect_err(|_| warn("record_upserts.rkey", &u.rkey))
                         .ok()?,
                     cid_bytes: u.cid_bytes,
+                    blob_cid_bytes: None,
                 })
             })
             .collect::<Option<Vec<_>>>()?;
@@ -201,6 +249,15 @@ impl CommitMutationSet {
                     None
                 }
             },
+            MUTATION_SET_VERSION_WITHOUT_BLOBS => {
+                match postcard::from_bytes::<CommitMutationSetWithoutBlobs>(payload) {
+                    Ok(v) => Some(v.into()),
+                    Err(e) => {
+                        tracing::warn!(%e, "failed to deserialize version 2 CommitMutationSet payload");
+                        None
+                    }
+                }
+            }
             MUTATION_SET_VERSION_UNVALIDATED => {
                 match postcard::from_bytes::<UnvalidatedCommitMutationSet>(payload) {
                     Ok(v) => v.into_validated(),
@@ -257,7 +314,25 @@ pub fn replay_mutation_set(
         Ok::<(), MetastoreError>(())
     })?;
 
+    mutation_set.record_upserts.iter().try_for_each(|u| {
+        u.blob_cid_bytes.as_ref().map_or(Ok(()), |blob_cid_bytes| {
+            let blob_cids = blob_cid_bytes
+                .iter()
+                .map(|b| bytes_to_cid_link(b))
+                .collect::<Result<Vec<_>, _>>()?;
+            stage_replace_record_blobs(
+                batch,
+                repo_data,
+                user_hash,
+                &u.collection,
+                &u.rkey,
+                &blob_cids,
+            )
+        })
+    })?;
+
     mutation_set.record_deletes.iter().try_for_each(|d| {
+        stage_replace_record_blobs(batch, repo_data, user_hash, &d.collection, &d.rkey, &[])?;
         let key = record_key(user_hash, &d.collection, &d.rkey);
         if let Some(prev) = stored_record(repo_data, key.as_slice())? {
             let reverse = record_by_cid_key(user_hash, &prev.record_cid, &d.collection, &d.rkey);
@@ -412,6 +487,7 @@ mod tests {
                 collection: Nsid::new("app.bsky.feed.post").unwrap(),
                 rkey: Rkey::new("3k2abc").unwrap(),
                 cid_bytes: vec![0xDE, 0xAD],
+                blob_cid_bytes: Some(Vec::new()),
             }],
             record_deletes: vec![RecordMutationDelete {
                 collection: Nsid::new("app.bsky.feed.like").unwrap(),
@@ -444,6 +520,7 @@ mod tests {
                 collection: Nsid::new("app.bsky.feed.post").unwrap(),
                 rkey: Rkey::new("3k2abc").unwrap(),
                 cid_bytes: vec![0x02],
+                blob_cid_bytes: Some(Vec::new()),
             }],
             record_deletes: vec![],
             block_inserts: vec![],
@@ -564,6 +641,17 @@ mod tests {
                 .is_none(),
             "a rev that isn't a TID skips the set"
         );
+    }
+
+    #[test]
+    fn a_version_2_payload_decodes_without_blob_references() {
+        let mut payload = v1_payload("3k2abcdefghij", "app.bsky.feed.post", "3k2abc");
+        payload[0] = MUTATION_SET_VERSION_WITHOUT_BLOBS;
+        let decoded =
+            CommitMutationSet::deserialize(&payload).expect("a version 2 payload decodes");
+
+        assert_eq!(decoded.record_upserts[0].rkey.as_str(), "3k2abc");
+        assert_eq!(decoded.record_upserts[0].blob_cid_bytes, None);
     }
 
     #[test]

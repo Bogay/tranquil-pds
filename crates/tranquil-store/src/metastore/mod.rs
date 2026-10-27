@@ -14,6 +14,7 @@ pub mod keys;
 pub mod oauth_ops;
 pub mod oauth_schema;
 pub mod partitions;
+pub mod record_blobs;
 pub mod record_ops;
 pub mod records;
 pub mod recovery;
@@ -40,11 +41,16 @@ use self::keys::KeyTag;
 use self::partitions::Partition;
 use self::user_hash::UserHashMap;
 
-const CURRENT_FORMAT_VERSION: u64 = 3;
+const CURRENT_FORMAT_VERSION: u64 = 4;
 
 type UpgradeStep = fn(&Database, &Keyspace) -> Result<(), MetastoreError>;
 
-const UPGRADE_STEPS: &[(u64, UpgradeStep)] = &[(3, Metastore::migrate_blob_ownership)];
+const UPGRADE_STEPS: &[(u64, UpgradeStep)] = &[
+    (3, Metastore::migrate_blob_ownership),
+    (4, Metastore::drop_blob_ownership),
+];
+
+const UPGRADE_COMMIT_EVERY: usize = 1024;
 
 const fn ascends(steps: &[(u64, UpgradeStep)]) -> bool {
     match steps {
@@ -318,6 +324,40 @@ impl Metastore {
         Ok(())
     }
 
+    fn drop_blob_ownership(db: &Database, repo_data: &Keyspace) -> Result<(), MetastoreError> {
+        let blob_by_cid = blobs::blob_by_cid_prefix();
+        let legacy_contents = scan::prefix_entries(repo_data, blob_by_cid.as_slice()).filter_map(
+            |entry| match entry {
+                Ok((key, value)) => blobs::BlobContentValue::deserialize(&value)
+                    .map(|content| Ok((key, content.meta))),
+                Err(e) => Some(Err(e)),
+            },
+        );
+        scan::stage_in_chunks(
+            db,
+            legacy_contents,
+            UPGRADE_COMMIT_EVERY,
+            |batch, (key, meta)| {
+                batch.insert(repo_data, key.as_ref(), meta.serialize());
+                Ok(())
+            },
+        )?;
+
+        scan::delete_all_by_prefix_chunked(
+            db,
+            repo_data,
+            blobs::blobs_prefix().as_slice(),
+            UPGRADE_COMMIT_EVERY,
+        )?;
+        scan::delete_all_by_prefix_chunked(
+            db,
+            repo_data,
+            record_blobs::record_blobs_prefix().as_slice(),
+            UPGRADE_COMMIT_EVERY,
+        )?;
+        Ok(())
+    }
+
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -372,10 +412,8 @@ impl Metastore {
 
     pub fn blob_ops(&self) -> blob_ops::BlobOps {
         blob_ops::BlobOps::new(
-            self.db.clone(),
             self.partitions[Partition::RepoData.index()].clone(),
             Arc::clone(&self.user_hashes),
-            Arc::clone(&self.counter_lock),
         )
     }
 
@@ -898,6 +936,51 @@ mod tests {
                 .is_none(),
             "the upgrade drops the built marker, so the rebuild wipes the stale index an older binary wrote"
         );
+    }
+
+    fn a_skipped_version_runs_every_upgrade_step() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let cid = test_cid_link(9);
+        let user_hash = keys::UserHash::from_did("did:plc:legacy");
+        let legacy_meta = blobs::BlobMetaValue {
+            size_bytes: 7,
+            mime_type: "image/png".to_owned(),
+            storage_key: format!("blobs/{}", cid.as_str()),
+            takedown_ref: None,
+            created_at_ms: 1,
+        };
+        let legacy_record_blobs_key: Vec<u8> = record_blobs::record_blobs_prefix()
+            .iter()
+            .copied()
+            .chain([0x01, 0x02])
+            .collect();
+
+        {
+            let ms = Metastore::open(dir.path(), test_config()).unwrap();
+            let repo_data = ms.partition(Partition::RepoData);
+            let meta_key = blobs::blob_meta_key(user_hash, cid.as_str());
+            repo_data
+                .insert(meta_key.as_slice(), legacy_meta.serialize())
+                .unwrap();
+            repo_data
+                .insert(legacy_record_blobs_key.as_slice(), [0x01])
+                .unwrap();
+            repo_data
+                .insert([KeyTag::FORMAT_VERSION.raw()], 2u64.to_be_bytes())
+                .unwrap();
+            ms.persist().unwrap();
+        }
+
+        let ms = Metastore::open(dir.path(), test_config()).unwrap();
+        assert_eq!(stored_format_version(&ms), CURRENT_FORMAT_VERSION);
+        let meta = ms.blob_ops().get_blob_metadata(&cid).unwrap().unwrap();
+        assert_eq!(meta.storage_key, legacy_meta.storage_key);
+        assert_eq!(meta.size_bytes, 7);
+        let repo_data = ms.partition(Partition::RepoData);
+        let mut legacy_blobs = repo_data.prefix(blobs::blobs_prefix().as_slice());
+        assert!(legacy_blobs.next().is_none());
+        let legacy_record_blobs = repo_data.get(legacy_record_blobs_key.as_slice()).unwrap();
+        assert!(legacy_record_blobs.is_none());
     }
 
     #[test]

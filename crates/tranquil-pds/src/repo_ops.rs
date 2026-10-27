@@ -6,6 +6,7 @@ use crate::types::{Did, Handle, Nsid, Rkey};
 use backon::{ExponentialBuilder, Retryable};
 use bytes::Bytes;
 use cid::Cid;
+use ipld_core::ipld::Ipld;
 use jacquard_common::smol_str::SmolStr;
 use jacquard_common::types::{integer::LimitedU32, string::Tid};
 use jacquard_repo::commit::Commit;
@@ -41,6 +42,7 @@ pub enum CommitError {
     InvalidCid(String),
     RecordAlreadyExists(String),
     CommitTooLarge(usize),
+    BlobNotFound(crate::types::CidLink),
 }
 
 impl std::fmt::Display for CommitError {
@@ -70,6 +72,7 @@ impl std::fmt::Display for CommitError {
                 f,
                 "Commit blocks total {size} bytes; maximum size is {MAX_COMMIT_BLOCK_BYTES} bytes"
             ),
+            Self::BlobNotFound(cid) => write!(f, "Could not find blob: {cid}"),
         }
     }
 }
@@ -88,6 +91,7 @@ impl From<CommitError> for ApiError {
                 ApiError::InvalidRequest(format!("Record already exists at {key}"))
             }
             err @ CommitError::CommitTooLarge(_) => ApiError::InvalidRequest(err.to_string()),
+            err @ CommitError::BlobNotFound(_) => ApiError::BlobNotFound(Some(err.to_string())),
             other => {
                 error!("Commit failed: {}", other);
                 ApiError::InternalError(Some("Failed to commit changes".into()))
@@ -1009,14 +1013,18 @@ pub async fn commit_and_log(
                 rkey,
                 cid,
                 ..
-            } => Some(RecordUpsert {
+            } => Some((collection, rkey, cid)),
+            RecordOp::Delete { .. } => None,
+        })
+        .map(|(collection, rkey, cid)| {
+            Ok(RecordUpsert {
                 collection: collection.clone(),
                 rkey: rkey.clone(),
                 cid: crate::types::CidLink::from(cid.as_cid()),
-            }),
-            RecordOp::Delete { .. } => None,
+                blob_cids: record_blob_cids(&block_bytes, cid.as_cid())?,
+            })
         })
-        .collect();
+        .collect::<Result<_, CommitError>>()?;
 
     let record_deletes: Vec<RecordDelete> = final_ops
         .values()
@@ -1124,6 +1132,7 @@ pub async fn commit_and_log(
         .map_err(|e| match e {
             ApplyCommitError::RepoNotFound => CommitError::RepoNotFound,
             ApplyCommitError::ConcurrentModification => CommitError::ConcurrentModification,
+            ApplyCommitError::BlobNotFound(cid) => CommitError::BlobNotFound(cid),
             ApplyCommitError::Database(msg) => CommitError::DatabaseError(msg),
         })?;
 
@@ -1157,6 +1166,22 @@ pub async fn commit_and_log(
         rev: repo_rev,
     })
 }
+
+fn record_blob_cids(
+    block_bytes: &HashMap<Cid, Bytes>,
+    record_cid: &Cid,
+) -> Result<Vec<crate::types::CidLink>, CommitError> {
+    let bytes = block_bytes.get(record_cid).ok_or_else(|| {
+        CommitError::BlockStoreFailed(format!("record block {record_cid} missing from commit"))
+    })?;
+    let record: Ipld = serde_ipld_dagcbor::from_slice(bytes)
+        .map_err(|e| CommitError::RecordSerializationFailed(e.to_string()))?;
+    Ok(crate::sync::import::find_blob_refs_ipld(&record, 0)
+        .into_iter()
+        .map(|b| b.cid)
+        .collect())
+}
+
 pub async fn create_record_internal(
     state: &AppState,
     did: &Did,

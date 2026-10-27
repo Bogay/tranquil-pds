@@ -59,13 +59,7 @@ fn sim_blob_lifecycle_survives_restart() {
             let blob_ops = ms.blob_ops();
             cids.iter().enumerate().for_each(|(i, cid)| {
                 blob_ops
-                    .insert_blob(
-                        cid,
-                        "image/png",
-                        100 + i as i64,
-                        user_id,
-                        &format!("blobs/{i}"),
-                    )
+                    .upsert_blob(cid, "image/png", 100 + i as i64, &format!("blobs/{i}"))
                     .unwrap();
             });
             blob_ops
@@ -369,7 +363,7 @@ fn sim_major_compact_preserves_data() {
                 .unwrap();
             batch.commit().unwrap();
             ms.blob_ops()
-                .insert_blob(&blob_cid, "image/png", 4096, user_id, "blobs/c")
+                .upsert_blob(&blob_cid, "image/png", 4096, "blobs/c")
                 .unwrap();
             ms.persist().unwrap();
 

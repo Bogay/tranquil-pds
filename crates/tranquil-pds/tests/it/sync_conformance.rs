@@ -247,6 +247,7 @@ async fn test_get_blob_has_security_headers() {
         .await
         .expect("Failed to upload blob");
     let blob_body: Value = blob_res.json().await.unwrap();
+    reference_blob(&client, &did, &jwt, &blob_body["blob"]).await;
     let cid = blob_body["blob"]["ref"]["$link"].as_str().unwrap();
 
     let res = client

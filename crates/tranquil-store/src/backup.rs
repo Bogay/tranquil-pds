@@ -861,6 +861,10 @@ pub fn recover_to_sequence(
     let events_replayed =
         replay_mutations_bounded(&eventlog, &metastore, backup_max_seq, target_seq)?;
 
+    metastore
+        .infra_ops()
+        .delete_server_config(tranquil_db_traits::RECORD_BLOB_REFS_COMPLETE_KEY)?;
+
     metastore.persist()?;
     let _ = eventlog.shutdown();
 

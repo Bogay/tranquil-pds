@@ -1,9 +1,9 @@
 use anyhow::Context;
 use cid::Cid;
+use futures::StreamExt;
 use ipld_core::ipld::Ipld;
 use jacquard_repo::commit::Commit;
 use jacquard_repo::storage::BlockStore;
-use std::collections::BTreeSet;
 use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -11,14 +11,13 @@ use tokio::time::interval;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, error, info, warn};
 use tranquil_db_traits::{
-    BlobRepository, InfraRepository, RepoRepository, SsoRepository, UserRepository,
+    InfraRepository, RECORD_BLOB_REFS_COMPLETE_KEY, RepoRepository, SsoRepository, UserRepository,
 };
 use tranquil_store::blockstore::CidBytes;
 use tranquil_store::bloom::BloomFilter;
 use tranquil_types::{AtUri, CidLink, Did};
 
 use crate::repo::AnyBlockStore;
-use crate::storage::BlobStorage;
 use crate::sync::car::encode_car_header;
 
 async fn process_repo_rev(
@@ -259,195 +258,59 @@ pub async fn collect_current_repo_blocks(
     })
 }
 
-async fn process_record_blobs(
+const BACKFILL_REPO_CONCURRENCY: usize = 16;
+const BACKFILL_RECORD_CHUNK_SIZE: usize = 500;
+
+async fn repo_blob_refs(
     repo_repo: &dyn RepoRepository,
     block_store: &AnyBlockStore,
     user_id: uuid::Uuid,
-    did: Did,
-) -> Result<(uuid::Uuid, Did, usize), (uuid::Uuid, &'static str)> {
+    did: &Did,
+) -> anyhow::Result<Vec<(AtUri, CidLink)>> {
     let records = repo_repo
         .get_all_records(user_id)
         .await
-        .map_err(|_| (user_id, "failed to fetch records"))?;
+        .context("failed to fetch records")?;
 
-    let mut batch_record_uris: Vec<AtUri> = Vec::new();
-    let mut batch_blob_cids: Vec<CidLink> = Vec::new();
-
-    futures::future::join_all(records.into_iter().map(|record| {
-        let did = did.clone();
-        async move {
-            let cid = Cid::from_str(&record.record_cid).ok()?;
-            let block_bytes = block_store.get(&cid).await.ok()??;
-            let record_ipld: Ipld = serde_ipld_dagcbor::from_slice(&block_bytes).ok()?;
-            let blob_refs = crate::sync::import::find_blob_refs_ipld(&record_ipld, 0);
-            Some(
-                blob_refs
-                    .into_iter()
-                    .map(|blob_ref| {
-                        let record_uri = AtUri::from_parts(&did, &record.collection, &record.rkey);
-                        (record_uri, blob_ref.cid)
-                    })
-                    .collect::<Vec<_>>(),
-            )
-        }
-    }))
-    .await
-    .into_iter()
-    .flatten()
-    .flatten()
-    .for_each(|(uri, cid)| {
-        batch_record_uris.push(uri);
-        batch_blob_cids.push(cid);
-    });
-
-    let blob_refs_found = batch_record_uris.len();
-    if !batch_record_uris.is_empty() {
-        repo_repo
-            .insert_record_blobs(user_id, &batch_record_uris, &batch_blob_cids)
-            .await
-            .map_err(|_| (user_id, "failed to insert"))?;
-    }
-    Ok((user_id, did, blob_refs_found))
-}
-
-const OWNERSHIP_CHUNK_SIZE: usize = 500;
-
-async fn process_blob_ownership(
-    repo_repo: &dyn RepoRepository,
-    blob_repo: &dyn BlobRepository,
-    block_store: &AnyBlockStore,
-    user_id: uuid::Uuid,
-    did: Did,
-) -> Result<(uuid::Uuid, Did, u64), (uuid::Uuid, &'static str)> {
-    let records = repo_repo
-        .get_all_records(user_id)
-        .await
-        .map_err(|_| (user_id, "failed to fetch records"))?;
-
-    let mut cids: BTreeSet<CidLink> = BTreeSet::new();
-
-    for chunk in records.chunks(OWNERSHIP_CHUNK_SIZE) {
-        futures::future::join_all(chunk.iter().map(|record| async move {
-            let uri = format!("{}/{}", record.collection.as_str(), record.rkey.as_str());
-            let cid = match Cid::from_str(record.record_cid.as_str()) {
-                Ok(c) => c,
-                Err(e) => {
-                    warn!(user_id = %user_id, record = %uri, error = %e, "skipping record with unparseable CID");
-                    return None;
-                }
-            };
-
-            let block_bytes = match block_store.get(&cid).await {
-                Ok(Some(b)) => b,
-                Ok(None) => {
-                    warn!(user_id = %user_id, record = %uri, "skipping record where block is missing in the block store");
-                    return None;
-                }
-                Err(e) => {
-                    warn!(user_id = %user_id, record = %uri, error = %e, "skipping record because block couldn't be read");
-                    return None;
-                }
-            };
-
-            let record_ipld: Ipld = match serde_ipld_dagcbor::from_slice(&block_bytes) {
-                Ok(v) => v,
-                Err(e) => {
-                    warn!(user_id = %user_id, record = %uri, error = %e, "skipping record because block couldn't be decoded");
-                    return None;
-                }
-            };
-
-            Some(
+    let mut refs = Vec::new();
+    for chunk in records.chunks(BACKFILL_RECORD_CHUNK_SIZE) {
+        let chunk_refs = futures::future::try_join_all(chunk.iter().map(|record| async move {
+            let uri = AtUri::from_parts(did, &record.collection, &record.rkey);
+            let cid = Cid::from_str(record.record_cid.as_str())
+                .with_context(|| format!("unparseable record CID for {uri}"))?;
+            let block = block_store
+                .get(&cid)
+                .await
+                .with_context(|| format!("failed to read block for {uri}"))?
+                .with_context(|| format!("block {cid} for {uri} is missing"))?;
+            let record_ipld: Ipld = serde_ipld_dagcbor::from_slice(&block)
+                .with_context(|| format!("failed to decode block for {uri}"))?;
+            Ok::<_, anyhow::Error>(
                 crate::sync::import::find_blob_refs_ipld(&record_ipld, 0)
                     .into_iter()
-                    .map(|blob_ref| blob_ref.cid)
+                    .map(|blob_ref| (uri.clone(), blob_ref.cid))
                     .collect::<Vec<_>>(),
             )
         }))
-        .await
-        .into_iter()
-        .flatten()
-        .flatten()
-        .for_each(|cid| {
-            cids.insert(cid);
-        });
+        .await?;
+        refs.extend(chunk_refs.into_iter().flatten());
     }
-
-    let mut granted = 0u64;
-    for cid in &cids {
-        if blob_repo
-            .ensure_blob_ownership(user_id, cid)
-            .await
-            .map_err(|_| (user_id, "failed to grant ownership"))?
-        {
-            granted += 1;
-        }
-    }
-
-    Ok((user_id, did, granted))
+    Ok(refs)
 }
 
-pub async fn backfill_record_blobs(repo_repo: Arc<dyn RepoRepository>, block_store: AnyBlockStore) {
-    let users_needing_backfill = match repo_repo.get_users_needing_record_blobs_backfill(100).await
-    {
-        Ok(rows) => rows,
-        Err(e) => {
-            error!("Failed to query users for record_blobs backfill: {:?}", e);
-            return;
-        }
-    };
-
-    if users_needing_backfill.is_empty() {
-        debug!("No users need record_blobs backfill");
-        return;
-    }
-
-    info!(
-        count = users_needing_backfill.len(),
-        "Backfilling record_blobs for existing repos"
-    );
-
-    let results = futures::future::join_all(users_needing_backfill.into_iter().map(|user| {
-        let repo_repo = repo_repo.clone();
-        let block_store = block_store.clone();
-        async move {
-            process_record_blobs(repo_repo.as_ref(), &block_store, user.user_id, user.did).await
-        }
-    }))
-    .await;
-
-    let (success, failed) = results.iter().fold((0, 0), |(s, f), r| match r {
-        Ok((user_id, did, blob_refs)) => {
-            if *blob_refs > 0 {
-                info!(user_id = %user_id, did = %did, blob_refs = blob_refs, "Backfilled record_blobs");
-            }
-            (s + 1, f)
-        }
-        Err((user_id, reason)) => {
-            warn!(user_id = %user_id, reason = reason, "Failed to backfill record_blobs");
-            (s, f + 1)
-        }
-    });
-
-    info!(success, failed, "Completed record_blobs backfill");
-}
-
-const BLOB_OWNERSHIP_BACKFILL_KEY: &str = "blob_ownership_backfilled";
-
-pub async fn backfill_blob_ownership(
-    infra_repo: Arc<dyn InfraRepository>,
-    repo_repo: Arc<dyn RepoRepository>,
-    blob_repo: Arc<dyn BlobRepository>,
-    block_store: AnyBlockStore,
+pub async fn backfill_record_blob_refs(
+    infra_repo: &dyn InfraRepository,
+    repo_repo: &dyn RepoRepository,
+    block_store: &AnyBlockStore,
 ) {
     match infra_repo
-        .get_server_config(BLOB_OWNERSHIP_BACKFILL_KEY)
+        .get_server_config(RECORD_BLOB_REFS_COMPLETE_KEY)
         .await
     {
         Ok(Some(_)) => return,
         Ok(None) => {}
         Err(e) => {
-            error!("Failed to read blob ownership backfill marker: {:?}", e);
+            error!(error = ?e, "Failed to read record blob refs marker, skipping backfill");
             return;
         }
     }
@@ -455,72 +318,60 @@ pub async fn backfill_blob_ownership(
     let repos = match repo_repo.get_all_repo_identities().await {
         Ok(rows) => rows,
         Err(e) => {
-            error!("Failed to query repos for blob ownership backfill: {:?}", e);
+            error!(error = ?e, "Failed to list repos for record blob refs backfill");
             return;
         }
     };
 
-    if repos.is_empty() {
-        debug!("No repos need blob ownership backfill",);
-        return;
-    }
+    info!(count = repos.len(), "Backfilling record blob references");
 
-    info!(
-        count = repos.len(),
-        "Backfilling blob ownership for existing repos"
-    );
-
-    let mut success = 0;
-    let mut failed = 0;
-
-    for chunk in repos.chunks(OWNERSHIP_CHUNK_SIZE) {
-        let results = futures::future::join_all(chunk.iter().map(|repo| {
-            let repo_repo = repo_repo.clone();
-            let blob_repo = blob_repo.clone();
-            let block_store = block_store.clone();
-
-            async move {
-                process_blob_ownership(
-                    repo_repo.as_ref(),
-                    blob_repo.as_ref(),
-                    &block_store,
-                    repo.user_id,
-                    repo.did.clone(),
-                )
-                .await
+    let failed = futures::stream::iter(repos)
+        .map(|repo| async move {
+            let result = match repo_blob_refs(repo_repo, block_store, repo.user_id, &repo.did).await
+            {
+                Ok(refs) => repo_repo
+                    .replace_record_blobs(repo.user_id, &refs)
+                    .await
+                    .context("failed to write record blob refs"),
+                Err(e) => Err(e),
+            };
+            (repo, result)
+        })
+        .buffer_unordered(BACKFILL_REPO_CONCURRENCY)
+        .fold(0usize, |failed, (repo, result)| async move {
+            match result {
+                Ok(()) => failed,
+                Err(e) => {
+                    error!(
+                        user_id = %repo.user_id,
+                        did = %repo.did,
+                        error = format!("{e:#}"),
+                        "Failed to backfill record blob refs"
+                    );
+                    failed + 1
+                }
             }
-        }))
+        })
         .await;
 
-        results.iter().for_each(|r| match r {
-            Ok((user_id, did, granted)) => {
-                if *granted > 0 {
-                    info!(user_id = %user_id, did = %did, granted = granted, "Granted blob ownership");
-                }
-                success += 1;
-            }
-            Err((user_id, reason)) => {
-                warn!(user_id = %user_id, reason = reason, "Failed to backfill blob ownership");
-                failed += 1;
-            }
-        });
+    match failed {
+        0 => match infra_repo
+            .upsert_server_config(RECORD_BLOB_REFS_COMPLETE_KEY, "1")
+            .await
+        {
+            Ok(()) => info!("Completed record blob refs backfill"),
+            Err(e) => error!(error = ?e, "Failed to set record blob refs marker"),
+        },
+        _ => error!(
+            failed,
+            "Record blob refs backfill incomplete; it reruns on next start"
+        ),
     }
-
-    if let Err(e) = infra_repo
-        .upsert_server_config(BLOB_OWNERSHIP_BACKFILL_KEY, "1")
-        .await
-    {
-        error!("Failed to set blob ownership backfill marker: {:?}", e);
-    }
-
-    info!(success, failed, "Completed blob ownership backfill");
 }
 
 #[allow(clippy::too_many_arguments)]
 pub async fn start_scheduled_tasks(
     user_repo: Arc<dyn UserRepository>,
-    blob_repo: Arc<dyn BlobRepository>,
-    blob_store: Arc<dyn BlobStorage>,
     sso_repo: Arc<dyn SsoRepository>,
     repo_repo: Arc<dyn RepoRepository>,
     block_store: AnyBlockStore,
@@ -621,11 +472,7 @@ pub async fn start_scheduled_tasks(
                 break;
             }
             _ = ticker.tick() => {
-                if let Err(e) = process_scheduled_deletions(
-                    user_repo.as_ref(),
-                    blob_repo.as_ref(),
-                    blob_store.as_ref(),
-                ).await {
+                if let Err(e) = process_scheduled_deletions(user_repo.as_ref()).await {
                     error!("Error processing scheduled deletions: {}", e);
                 }
 
@@ -851,11 +698,7 @@ fn run_compaction_pass(
     }
 }
 
-async fn process_scheduled_deletions(
-    user_repo: &dyn UserRepository,
-    blob_repo: &dyn BlobRepository,
-    blob_store: &dyn BlobStorage,
-) -> anyhow::Result<()> {
+async fn process_scheduled_deletions(user_repo: &dyn UserRepository) -> anyhow::Result<()> {
     let accounts_to_delete = user_repo
         .get_accounts_scheduled_for_deletion(100)
         .await
@@ -872,8 +715,7 @@ async fn process_scheduled_deletions(
     );
 
     futures::future::join_all(accounts_to_delete.into_iter().map(|account| async move {
-        let result =
-            delete_account_data(user_repo, blob_repo, blob_store, account.id, &account.did).await;
+        let result = delete_account_data(user_repo, account.id, &account.did).await;
         (account.did, account.handle, result)
     }))
     .await
@@ -890,36 +732,15 @@ async fn process_scheduled_deletions(
 
 async fn delete_account_data(
     user_repo: &dyn UserRepository,
-    blob_repo: &dyn BlobRepository,
-    blob_store: &dyn BlobStorage,
     user_id: uuid::Uuid,
     did: &Did,
 ) -> anyhow::Result<()> {
-    let blob_storage_keys = blob_repo
-        .get_blob_storage_keys_by_user(user_id)
-        .await
-        .context("DB error fetching blob keys")?;
-
-    futures::future::join_all(blob_storage_keys.iter().map(|storage_key| async move {
-        (storage_key, blob_store.delete(storage_key).await)
-    }))
-    .await
-    .into_iter()
-    .filter_map(|(key, result)| result.err().map(|e| (key, e)))
-    .for_each(|(key, e)| {
-        warn!(storage_key = %key, error = %e, "Failed to delete blob from storage (continuing anyway)");
-    });
-
     user_repo
         .delete_account_with_firehose(user_id, did)
         .await
         .context("Failed to delete account")?;
 
-    info!(
-        did = %did,
-        blob_count = blob_storage_keys.len(),
-        "Deleted account data including blobs from storage"
-    );
+    info!(did = %did, "Deleted account data");
 
     Ok(())
 }

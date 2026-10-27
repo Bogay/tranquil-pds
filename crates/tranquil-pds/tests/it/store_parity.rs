@@ -786,56 +786,51 @@ async fn parity_backlink_remove_by_repo() {
     assert_eq!(store_after.len(), 0);
 }
 
-#[tokio::test(flavor = "multi_thread")]
+async fn store_blob(repos: &PostgresRepositories, cid: &CidLink, mime: &str, size: i64, key: &str) {
+    repos.blob.upsert_blob(cid, mime, size, key).await.unwrap();
+}
+
+async fn reference_blobs(repos: &PostgresRepositories, uid: Uuid, did: &Did, cids: &[CidLink]) {
+    let refs: Vec<(AtUri, CidLink)> = cids
+        .iter()
+        .enumerate()
+        .map(|(i, cid)| {
+            let rkey = test_rkey(&format!("3kblob{i}"));
+            (test_at_uri(did, &test_nsid("post"), &rkey), cid.clone())
+        })
+        .collect();
+    repos.repo.replace_record_blobs(uid, &refs).await.unwrap();
+}
+
+#[tokio::test]
 async fn parity_blob_metadata() {
     let f = ParityFixture::new().await;
     let did = test_did("blob");
-    let handle = test_handle("blob");
-
-    let (pg_uid, store_uid) = seed_repos(&f, &did, &handle).await;
-
-    let blob_cid1 = test_cid(101);
-    let blob_cid2 = test_cid(102);
-    let blob_cid3 = test_cid(103);
+    let (pg_uid, store_uid) = seed_repos(&f, &did, &test_handle("blob")).await;
 
     let blobs = [
-        (&blob_cid1, "image/png", 1024i64, "blobs/a.png"),
-        (&blob_cid2, "image/jpeg", 2048, "blobs/b.jpg"),
-        (&blob_cid3, "application/pdf", 4096, "blobs/c.pdf"),
+        (test_cid(101), "image/png", 1024i64, "blobs/a.png"),
+        (test_cid(102), "image/jpeg", 2048, "blobs/b.jpg"),
+        (test_cid(103), "application/pdf", 4096, "blobs/c.pdf"),
     ];
-
-    blobs.iter().for_each(|(cid, mime, size, key)| {
-        let pg = Arc::clone(&f.pg);
-        let store = Arc::clone(&f.store);
-        let cid = (*cid).clone();
-        let size = *size;
-        let mime = mime.to_string();
-        let key = key.to_string();
-        tokio::task::block_in_place(|| {
-            tokio::runtime::Handle::current().block_on(async {
-                pg.blob
-                    .insert_blob(&cid, &mime, size, pg_uid, &key)
-                    .await
-                    .unwrap();
-                store
-                    .blob
-                    .insert_blob(&cid, &mime, size, store_uid, &key)
-                    .await
-                    .unwrap();
-            });
-        });
-    });
+    for (cid, mime, size, key) in &blobs {
+        store_blob(&f.pg, cid, mime, *size, key).await;
+        store_blob(&f.store, cid, mime, *size, key).await;
+    }
+    let cids: Vec<CidLink> = blobs.iter().map(|(cid, ..)| cid.clone()).collect();
+    reference_blobs(&f.pg, pg_uid, &did, &cids).await;
+    reference_blobs(&f.store, store_uid, &did, &cids).await;
 
     let pg_meta =
         f.pg.blob
-            .get_blob_metadata(&blob_cid1)
+            .get_blob_metadata(&cids[0])
             .await
             .unwrap()
             .unwrap();
     let store_meta = f
         .store
         .blob
-        .get_blob_metadata(&blob_cid1)
+        .get_blob_metadata(&cids[0])
         .await
         .unwrap()
         .unwrap();
@@ -843,299 +838,144 @@ async fn parity_blob_metadata() {
     assert_eq!(pg_meta.size_bytes, store_meta.size_bytes);
     assert_eq!(pg_meta.storage_key, store_meta.storage_key);
 
-    let pg_key = f.pg.blob.get_blob_storage_key(&blob_cid2).await.unwrap();
-    let store_key = f.store.blob.get_blob_storage_key(&blob_cid2).await.unwrap();
-    assert_eq!(pg_key, store_key);
-
-    let pg_count = f.pg.blob.count_blobs_by_user(pg_uid).await.unwrap();
-    let store_count = f.store.blob.count_blobs_by_user(store_uid).await.unwrap();
-    assert_eq!(pg_count, store_count);
-    assert_eq!(pg_count, 3);
-
-    let pg_list =
-        f.pg.blob
-            .list_blobs_by_user(pg_uid, None, 100)
+    let mut expected = cids.clone();
+    expected.sort();
+    for (repos, uid) in [(&f.pg, pg_uid), (&f.store, store_uid)] {
+        assert_eq!(
+            repos.blob.count_distinct_record_blobs(uid).await.unwrap(),
+            3
+        );
+        assert_eq!(repos.blob.count_stored_record_blobs(uid).await.unwrap(), 3);
+        let listed = repos
+            .blob
+            .list_referenced_blobs(uid, None, 100)
             .await
             .unwrap();
-    let store_list = f
-        .store
-        .blob
-        .list_blobs_by_user(store_uid, None, 100)
-        .await
-        .unwrap();
-    assert_eq!(pg_list.len(), store_list.len());
+        assert_eq!(listed, expected);
+    }
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn parity_blob_pagination() {
     let f = ParityFixture::new().await;
     let did = test_did("blobpg");
-    let handle = test_handle("blobpg");
+    let (pg_uid, store_uid) = seed_repos(&f, &did, &test_handle("blobpg")).await;
 
-    let (pg_uid, store_uid) = seed_repos(&f, &did, &handle).await;
-
-    (0u8..8).for_each(|i| {
-        let cid = test_cid(200 + i);
+    let cids: Vec<CidLink> = (0u8..8).map(|i| test_cid(200 + i)).collect();
+    for (i, cid) in cids.iter().enumerate() {
         let key = format!("blobs/pg_{i}.bin");
-        let pg = Arc::clone(&f.pg);
-        let store = Arc::clone(&f.store);
-        tokio::task::block_in_place(|| {
-            tokio::runtime::Handle::current().block_on(async {
-                pg.blob
-                    .insert_blob(
-                        &cid,
-                        "application/octet-stream",
-                        512 * (i as i64 + 1),
-                        pg_uid,
-                        &key,
-                    )
-                    .await
-                    .unwrap();
-                store
-                    .blob
-                    .insert_blob(
-                        &cid,
-                        "application/octet-stream",
-                        512 * (i as i64 + 1),
-                        store_uid,
-                        &key,
-                    )
-                    .await
-                    .unwrap();
-            });
-        });
-    });
+        store_blob(&f.pg, cid, "application/octet-stream", 512, &key).await;
+        store_blob(&f.store, cid, "application/octet-stream", 512, &key).await;
+    }
+    reference_blobs(&f.pg, pg_uid, &did, &cids).await;
+    reference_blobs(&f.store, store_uid, &did, &cids).await;
 
     let mut pg_all = Vec::new();
     let mut store_all = Vec::new();
-    let mut pg_cursor: Option<String> = None;
-    let mut store_cursor: Option<String> = None;
-    let limit = 3i64;
-
+    let mut cursor: Option<String> = None;
     loop {
         let pg_page =
             f.pg.blob
-                .list_blobs_by_user(pg_uid, pg_cursor.as_deref(), limit)
+                .list_referenced_blobs(pg_uid, cursor.as_deref(), 3)
                 .await
                 .unwrap();
         let store_page = f
             .store
             .blob
-            .list_blobs_by_user(store_uid, store_cursor.as_deref(), limit)
+            .list_referenced_blobs(store_uid, cursor.as_deref(), 3)
             .await
             .unwrap();
-
-        assert_eq!(pg_page.len(), store_page.len(), "blob page size mismatch");
-
-        let pg_cids: Vec<&str> = pg_page.iter().map(|c| c.as_str()).collect();
-        let store_cids: Vec<&str> = store_page.iter().map(|c| c.as_str()).collect();
-        assert_eq!(pg_cids, store_cids, "blob page content mismatch");
-
-        pg_all.extend(pg_page.iter().map(|c| c.as_str().to_owned()));
-        store_all.extend(store_page.iter().map(|c| c.as_str().to_owned()));
-
-        if pg_page.len() < limit as usize {
+        assert_eq!(pg_page, store_page, "blob page mismatch");
+        pg_all.extend(pg_page.iter().cloned());
+        store_all.extend(store_page.iter().cloned());
+        if pg_page.len() < 3 {
             break;
         }
-
-        pg_cursor = pg_page.last().map(|c| c.as_str().to_owned());
-        store_cursor = store_page.last().map(|c| c.as_str().to_owned());
+        cursor = pg_page.last().map(|c| c.as_str().to_owned());
     }
-
     assert_eq!(pg_all.len(), 8);
     assert_eq!(store_all.len(), 8);
 }
 
 #[tokio::test]
-async fn parity_blob_duplicate_insert() {
+async fn parity_blob_reupload_keeps_first_metadata() {
     let f = ParityFixture::new().await;
-    let did = test_did("blobdup");
-    let handle = test_handle("blobdup");
-
-    let (pg_uid, store_uid) = seed_repos(&f, &did, &handle).await;
-
     let cid = test_cid(150);
 
-    let pg_first =
-        f.pg.blob
-            .insert_blob(&cid, "image/png", 1024, pg_uid, "blobs/dup.png")
-            .await
-            .unwrap();
-    let store_first = f
-        .store
-        .blob
-        .insert_blob(&cid, "image/png", 1024, store_uid, "blobs/dup.png")
-        .await
-        .unwrap();
-    assert_eq!(pg_first, store_first);
-
-    let pg_dup =
-        f.pg.blob
-            .insert_blob(&cid, "image/png", 1024, pg_uid, "blobs/dup.png")
-            .await
-            .unwrap();
-    let store_dup = f
-        .store
-        .blob
-        .insert_blob(&cid, "image/png", 1024, store_uid, "blobs/dup.png")
-        .await
-        .unwrap();
-    assert_eq!(pg_dup, store_dup);
+    for repos in [&f.pg, &f.store] {
+        store_blob(repos, &cid, "image/png", 1024, "blobs/dup.png").await;
+        store_blob(repos, &cid, "application/octet-stream", 1024, "blobs/other").await;
+        let meta = repos.blob.get_blob_metadata(&cid).await.unwrap().unwrap();
+        assert_eq!(meta.mime_type, "image/png");
+        assert_eq!(meta.storage_key, "blobs/dup.png");
+    }
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn parity_blob_shared_between_repos() {
     let f = ParityFixture::new().await;
 
     let did_a = test_did("shareda");
     let did_b = test_did("sharedb");
+    let did_c = test_did("sharedc");
     let (pg_a, store_a) = seed_repos(&f, &did_a, &test_handle("shareda")).await;
     let (pg_b, store_b) = seed_repos(&f, &did_b, &test_handle("sharedb")).await;
+    let (pg_c, store_c) = seed_repos(&f, &did_c, &test_handle("sharedc")).await;
 
     let cid = test_cid(210);
+    let shared = std::slice::from_ref(&cid);
+    store_blob(&f.pg, &cid, "image/png", 100, "blobs/shared.png").await;
+    store_blob(&f.store, &cid, "image/png", 100, "blobs/shared.png").await;
+    reference_blobs(&f.pg, pg_a, &did_a, shared).await;
+    reference_blobs(&f.pg, pg_b, &did_b, shared).await;
+    reference_blobs(&f.store, store_a, &did_a, shared).await;
+    reference_blobs(&f.store, store_b, &did_b, shared).await;
 
-    let pg_first =
-        f.pg.blob
-            .insert_blob(&cid, "image/png", 100, pg_a, "blobs/shared.png")
-            .await
-            .unwrap();
-    let store_first = f
-        .store
-        .blob
-        .insert_blob(&cid, "image/png", 100, store_a, "blobs/shared.png")
-        .await
-        .unwrap();
-    assert_eq!(pg_first, store_first);
-
-    let pg_second =
-        f.pg.blob
-            .insert_blob(&cid, "image/png", 100, pg_b, "blobs/shared.png")
-            .await
-            .unwrap();
-    let store_second = f
-        .store
-        .blob
-        .insert_blob(&cid, "image/png", 100, store_b, "blobs/shared.png")
-        .await
-        .unwrap();
-    assert_eq!(pg_second, store_second);
-    assert!(pg_second.is_some());
-
-    for (pg_uid, store_uid) in [(pg_a, store_a), (pg_b, store_b)] {
-        assert_eq!(f.pg.blob.count_blobs_by_user(pg_uid).await.unwrap(), 1);
-        assert_eq!(
-            f.store.blob.count_blobs_by_user(store_uid).await.unwrap(),
-            1
-        );
-        assert_eq!(
-            f.pg.blob
-                .list_blobs_by_user(pg_uid, None, 100)
-                .await
-                .unwrap(),
-            vec![cid.clone()]
-        );
-        assert_eq!(
-            f.store
+    let backends = [
+        (&f.pg, [pg_a, pg_b], pg_c),
+        (&f.store, [store_a, store_b], store_c),
+    ];
+    for (repos, referencing, other) in backends {
+        for uid in referencing {
+            let listed = repos
                 .blob
-                .list_blobs_by_user(store_uid, None, 100)
+                .list_referenced_blobs(uid, None, 100)
                 .await
-                .unwrap(),
-            vec![cid.clone()]
-        );
-        assert!(
-            f.pg.blob
-                .get_blob_storage_keys_by_user(pg_uid)
-                .await
-                .unwrap()
-                .is_empty()
-        );
-        assert!(
-            f.store
-                .blob
-                .get_blob_storage_keys_by_user(store_uid)
-                .await
-                .unwrap()
-                .is_empty()
-        );
+                .unwrap();
+            assert_eq!(listed, vec![cid.clone()]);
+            let blob = repos.blob.get_referenced_blob(uid, &cid).await.unwrap();
+            assert!(blob.is_some());
+        }
+        let blob = repos.blob.get_referenced_blob(other, &cid).await.unwrap();
+        assert!(blob.is_none());
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn parity_ensure_blob_ownership() {
+#[tokio::test]
+async fn parity_missing_blobs() {
     let f = ParityFixture::new().await;
-
-    let did_a = test_did("ensurea");
-    let did_b = test_did("ensureb");
-    let (pg_a, store_a) = seed_repos(&f, &did_a, &test_handle("ensurea")).await;
-    let (pg_b, store_b) = seed_repos(&f, &did_b, &test_handle("ensureb")).await;
-
+    let did = test_did("missing");
+    let (pg_uid, store_uid) = seed_repos(&f, &did, &test_handle("missing")).await;
     let cid = test_cid(211);
+    let expected_uri = test_at_uri(&did, &test_nsid("post"), &test_rkey("3kblob0"));
 
-    f.pg.blob
-        .insert_blob(&cid, "image/png", 100, pg_a, "blobs/ensure.png")
-        .await
-        .unwrap();
-    f.store
-        .blob
-        .insert_blob(&cid, "image/png", 100, store_a, "blobs/ensure.png")
-        .await
-        .unwrap();
+    for (repos, uid) in [(&f.pg, pg_uid), (&f.store, store_uid)] {
+        reference_blobs(repos, uid, &did, std::slice::from_ref(&cid)).await;
 
-    assert!(f.pg.blob.ensure_blob_ownership(pg_b, &cid).await.unwrap());
-    assert!(
-        f.store
-            .blob
-            .ensure_blob_ownership(store_b, &cid)
-            .await
-            .unwrap()
-    );
-
-    assert!(!f.pg.blob.ensure_blob_ownership(pg_b, &cid).await.unwrap());
-    assert!(
-        !f.store
-            .blob
-            .ensure_blob_ownership(store_b, &cid)
-            .await
-            .unwrap()
-    );
-
-    let absent = test_cid(212);
-    assert!(
-        !f.pg
-            .blob
-            .ensure_blob_ownership(pg_b, &absent)
-            .await
-            .unwrap()
-    );
-    assert!(
-        !f.store
-            .blob
-            .ensure_blob_ownership(store_b, &absent)
-            .await
-            .unwrap()
-    );
-
-    for (pg_uid, store_uid) in [(pg_a, store_a), (pg_b, store_b)] {
-        assert_eq!(f.pg.blob.count_blobs_by_user(pg_uid).await.unwrap(), 1);
+        let missing = repos.blob.list_missing_blobs(uid, None, 100).await.unwrap();
+        assert_eq!(missing.len(), 1);
+        assert_eq!(missing[0].blob_cid, cid);
+        assert_eq!(missing[0].record_uri, expected_uri);
         assert_eq!(
-            f.store.blob.count_blobs_by_user(store_uid).await.unwrap(),
+            repos.blob.count_distinct_record_blobs(uid).await.unwrap(),
             1
         );
-        assert!(
-            f.pg.blob
-                .get_blob_storage_keys_by_user(pg_uid)
-                .await
-                .unwrap()
-                .is_empty()
-        );
-        assert!(
-            f.store
-                .blob
-                .get_blob_storage_keys_by_user(store_uid)
-                .await
-                .unwrap()
-                .is_empty()
-        );
+        assert_eq!(repos.blob.count_stored_record_blobs(uid).await.unwrap(), 0);
+
+        store_blob(repos, &cid, "image/png", 100, "blobs/missing.png").await;
+        let missing = repos.blob.list_missing_blobs(uid, None, 100).await.unwrap();
+        assert!(missing.is_empty());
+        assert_eq!(repos.blob.count_stored_record_blobs(uid).await.unwrap(), 1);
     }
 }
 
@@ -1430,13 +1270,13 @@ async fn parity_empty_queries() {
 
     let pg_blobs =
         f.pg.blob
-            .list_blobs_by_user(pg_uid, None, 100)
+            .list_referenced_blobs(pg_uid, None, 100)
             .await
             .unwrap();
     let store_blobs = f
         .store
         .blob
-        .list_blobs_by_user(store_uid, None, 100)
+        .list_referenced_blobs(store_uid, None, 100)
         .await
         .unwrap();
     assert_eq!(pg_blobs.len(), 0);
@@ -1723,18 +1563,11 @@ async fn parity_blob_takedown() {
     let did = test_did("blobdel");
     let handle = test_handle("blobdel");
 
-    let (pg_uid, store_uid) = seed_repos(&f, &did, &handle).await;
+    seed_repos(&f, &did, &handle).await;
 
     let cid = test_cid(180);
-    f.pg.blob
-        .insert_blob(&cid, "image/png", 1024, pg_uid, "blobs/td.png")
-        .await
-        .unwrap();
-    f.store
-        .blob
-        .insert_blob(&cid, "image/png", 1024, store_uid, "blobs/td.png")
-        .await
-        .unwrap();
+    store_blob(&f.pg, &cid, "image/png", 1024, "blobs/td.png").await;
+    store_blob(&f.store, &cid, "image/png", 1024, "blobs/td.png").await;
 
     let pg_td =
         f.pg.blob

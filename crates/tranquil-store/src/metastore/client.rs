@@ -22,10 +22,9 @@ use tranquil_db_traits::{
     UserForDidDoc, UserForDidDocBuild, UserForPasskeyRecovery, UserForPasskeySetup,
     UserForRecovery, UserForVerification, UserIdAndHandle, UserIdAndPasswordHash,
     UserIdHandleEmail, UserInfoForAuth, UserKeyInfo, UserKeyWithId, UserLegacyLoginPref,
-    UserLoginCheck, UserLoginFull, UserLoginInfo, UserNeedingRecordBlobsBackfill, UserPasswordInfo,
-    UserResendVerification, UserResetCodeInfo, UserRow, UserSessionInfo, UserStatus,
-    UserVerificationInfo, UserWithKey, UserWithoutBlocks, ValidatedInviteCode,
-    WebauthnChallengeType,
+    UserLoginCheck, UserLoginFull, UserLoginInfo, UserPasswordInfo, UserResendVerification,
+    UserResetCodeInfo, UserRow, UserSessionInfo, UserStatus, UserVerificationInfo, UserWithKey,
+    UserWithoutBlocks, ValidatedInviteCode, WebauthnChallengeType,
 };
 use tranquil_oauth::{AuthStage, AuthorizedClientData, DeviceData, RequestData, TokenData};
 use tranquil_types::{
@@ -772,17 +771,6 @@ impl<S: StorageIO + 'static> tranquil_db_traits::RepoRepository for MetastoreCli
         recv(rx).await
     }
 
-    async fn get_users_needing_record_blobs_backfill(
-        &self,
-        limit: i64,
-    ) -> Result<Vec<UserNeedingRecordBlobsBackfill>, DbError> {
-        let (tx, rx) = oneshot::channel();
-        self.pool.send(MetastoreRequest::Commit(Box::new(
-            CommitRequest::GetUsersNeedingRecordBlobsBackfill { limit, tx },
-        )))?;
-        recv(rx).await
-    }
-
     async fn get_all_repo_identities(&self) -> Result<Vec<RepoIdentity>, DbError> {
         let (tx, rx) = oneshot::channel();
         self.pool.send(MetastoreRequest::Commit(Box::new(
@@ -791,18 +779,16 @@ impl<S: StorageIO + 'static> tranquil_db_traits::RepoRepository for MetastoreCli
         recv(rx).await
     }
 
-    async fn insert_record_blobs(
+    async fn replace_record_blobs(
         &self,
         repo_id: Uuid,
-        record_uris: &[AtUri],
-        blob_cids: &[CidLink],
+        refs: &[(AtUri, CidLink)],
     ) -> Result<(), DbError> {
         let (tx, rx) = oneshot::channel();
         self.pool.send(MetastoreRequest::Commit(Box::new(
-            CommitRequest::InsertRecordBlobs {
+            CommitRequest::ReplaceRecordBlobs {
                 repo_id,
-                record_uris: record_uris.to_vec(),
-                blob_cids: blob_cids.to_vec(),
+                refs: refs.to_vec(),
                 tx,
             },
         )))?;
@@ -863,33 +849,20 @@ impl<S: StorageIO + 'static> tranquil_db_traits::BacklinkRepository for Metastor
 
 #[async_trait]
 impl<S: StorageIO + 'static> tranquil_db_traits::BlobRepository for MetastoreClient<S> {
-    async fn insert_blob(
+    async fn upsert_blob(
         &self,
         cid: &CidLink,
         mime_type: &str,
         size_bytes: i64,
-        created_by_user: Uuid,
         storage_key: &str,
-    ) -> Result<Option<CidLink>, DbError> {
+    ) -> Result<(), DbError> {
         let (tx, rx) = oneshot::channel();
         self.pool
-            .send(MetastoreRequest::Blob(BlobRequest::InsertBlob {
+            .send(MetastoreRequest::Blob(BlobRequest::UpsertBlob {
                 cid: cid.clone(),
                 mime_type: mime_type.to_owned(),
                 size_bytes,
-                created_by_user,
                 storage_key: storage_key.to_owned(),
-                tx,
-            }))?;
-        recv(rx).await
-    }
-
-    async fn ensure_blob_ownership(&self, user_id: Uuid, cid: &CidLink) -> Result<bool, DbError> {
-        let (tx, rx) = oneshot::channel();
-        self.pool
-            .send(MetastoreRequest::Blob(BlobRequest::EnsureBlobOwnership {
-                user_id,
-                cid: cid.clone(),
                 tx,
             }))?;
         recv(rx).await
@@ -931,16 +904,31 @@ impl<S: StorageIO + 'static> tranquil_db_traits::BlobRepository for MetastoreCli
         recv(rx).await
     }
 
-    async fn list_blobs_by_user(
+    async fn get_referenced_blob(
         &self,
-        user_id: Uuid,
+        repo_id: Uuid,
+        cid: &CidLink,
+    ) -> Result<Option<tranquil_db_traits::BlobMetadata>, DbError> {
+        let (tx, rx) = oneshot::channel();
+        self.pool
+            .send(MetastoreRequest::Blob(BlobRequest::GetReferencedBlob {
+                repo_id,
+                cid: cid.clone(),
+                tx,
+            }))?;
+        recv(rx).await
+    }
+
+    async fn list_referenced_blobs(
+        &self,
+        repo_id: Uuid,
         cursor: Option<&str>,
         limit: i64,
     ) -> Result<Vec<CidLink>, DbError> {
         let (tx, rx) = oneshot::channel();
         self.pool
-            .send(MetastoreRequest::Blob(BlobRequest::ListBlobsByUser {
-                user_id,
+            .send(MetastoreRequest::Blob(BlobRequest::ListReferencedBlobs {
+                repo_id,
                 cursor: cursor.map(str::to_owned),
                 limit,
                 tx,
@@ -948,28 +936,21 @@ impl<S: StorageIO + 'static> tranquil_db_traits::BlobRepository for MetastoreCli
         recv(rx).await
     }
 
-    async fn list_blobs_since_rev(
+    async fn list_referenced_blobs_since_rev(
         &self,
+        repo_id: Uuid,
         did: &tranquil_types::Did,
         since: &Tid,
     ) -> Result<Vec<CidLink>, DbError> {
         let (tx, rx) = oneshot::channel();
-        self.pool
-            .send(MetastoreRequest::Blob(BlobRequest::ListBlobsSinceRev {
+        self.pool.send(MetastoreRequest::Blob(
+            BlobRequest::ListReferencedBlobsSinceRev {
+                repo_id,
                 did: did.clone(),
                 since: since.clone(),
                 tx,
-            }))?;
-        recv(rx).await
-    }
-
-    async fn count_blobs_by_user(&self, user_id: Uuid) -> Result<i64, DbError> {
-        let (tx, rx) = oneshot::channel();
-        self.pool
-            .send(MetastoreRequest::Blob(BlobRequest::CountBlobsByUser {
-                user_id,
-                tx,
-            }))?;
+            },
+        ))?;
         recv(rx).await
     }
 
@@ -995,42 +976,6 @@ impl<S: StorageIO + 'static> tranquil_db_traits::BlobRepository for MetastoreCli
         recv(rx).await
     }
 
-    async fn delete_blobs_by_user(&self, user_id: Uuid) -> Result<u64, DbError> {
-        let (tx, rx) = oneshot::channel();
-        self.pool
-            .send(MetastoreRequest::Blob(BlobRequest::DeleteBlobsByUser {
-                user_id,
-                tx,
-            }))?;
-        recv(rx).await
-    }
-
-    async fn get_blob_storage_keys_by_user(&self, user_id: Uuid) -> Result<Vec<String>, DbError> {
-        let (tx, rx) = oneshot::channel();
-        self.pool.send(MetastoreRequest::Blob(
-            BlobRequest::GetBlobStorageKeysByUser { user_id, tx },
-        ))?;
-        recv(rx).await
-    }
-
-    async fn insert_record_blobs(
-        &self,
-        repo_id: Uuid,
-        record_uris: &[AtUri],
-        blob_cids: &[CidLink],
-    ) -> Result<(), DbError> {
-        let (tx, rx) = oneshot::channel();
-        self.pool.send(MetastoreRequest::Commit(Box::new(
-            CommitRequest::InsertRecordBlobs {
-                repo_id,
-                record_uris: record_uris.to_vec(),
-                blob_cids: blob_cids.to_vec(),
-                tx,
-            },
-        )))?;
-        recv(rx).await
-    }
-
     async fn list_missing_blobs(
         &self,
         repo_id: Uuid,
@@ -1052,6 +997,14 @@ impl<S: StorageIO + 'static> tranquil_db_traits::BlobRepository for MetastoreCli
         let (tx, rx) = oneshot::channel();
         self.pool.send(MetastoreRequest::Blob(
             BlobRequest::CountDistinctRecordBlobs { repo_id, tx },
+        ))?;
+        recv(rx).await
+    }
+
+    async fn count_stored_record_blobs(&self, repo_id: Uuid) -> Result<i64, DbError> {
+        let (tx, rx) = oneshot::channel();
+        self.pool.send(MetastoreRequest::Blob(
+            BlobRequest::CountStoredRecordBlobs { repo_id, tx },
         ))?;
         recv(rx).await
     }

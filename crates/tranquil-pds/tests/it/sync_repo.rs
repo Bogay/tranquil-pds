@@ -593,6 +593,7 @@ async fn test_sync_repo_export_lifecycle() {
         .expect("Failed to upload blob");
     assert_eq!(upload_res.status(), StatusCode::OK);
     let blob_body: Value = upload_res.json().await.unwrap();
+    reference_blob(&client, &did, &jwt, &blob_body["blob"]).await;
     let blob_cid = blob_body["blob"]["ref"]["$link"]
         .as_str()
         .unwrap()

@@ -344,6 +344,7 @@ pub async fn apply_import(
                 collection,
                 rkey,
                 record_cid,
+                blob_cids: r.blob_refs.iter().map(|b| b.cid.clone()).collect(),
             })
         })
         .collect();

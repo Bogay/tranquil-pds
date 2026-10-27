@@ -62,6 +62,7 @@ fn arb_mutation_set() -> impl Strategy<Value = CommitMutationSet> {
             collection: Nsid::new(collection).expect("generated NSID is valid"),
             rkey: Rkey::new(rkey).expect("generated rkey is valid"),
             cid_bytes,
+            blob_cid_bytes: Some(Vec::new()),
         });
 
     let arb_delete =
