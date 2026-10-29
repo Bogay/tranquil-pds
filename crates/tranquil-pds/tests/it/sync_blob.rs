@@ -1,7 +1,7 @@
 use crate::common::*;
 use reqwest::StatusCode;
 use reqwest::header;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 #[tokio::test]
 async fn test_list_blobs_success() {
@@ -118,6 +118,61 @@ async fn test_get_blob_not_found() {
         .send()
         .await
         .expect("Failed to send request");
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    let body: Value = res.json().await.expect("Response was not valid JSON");
+    assert_eq!(body["error"], "BlobNotFound");
+}
+
+#[tokio::test]
+async fn test_create_record_rejects_taken_down_blob() {
+    let client = client();
+    let (access_jwt, did) = create_account_and_login(&client).await;
+    let blob_res = client
+        .post(format!(
+            "{}/xrpc/com.atproto.repo.uploadBlob",
+            base_url().await
+        ))
+        .header(header::CONTENT_TYPE, "text/plain")
+        .bearer_auth(&access_jwt)
+        .body(format!("taken down blob {}", uuid::Uuid::new_v4()))
+        .send()
+        .await
+        .expect("Failed to upload blob");
+    assert_eq!(blob_res.status(), StatusCode::OK);
+    let blob_body: Value = blob_res.json().await.expect("Response was not valid JSON");
+    let (admin_jwt, _) = create_admin_account_and_login(&client).await;
+    let takedown_res = client
+        .post(format!(
+            "{}/xrpc/com.atproto.admin.updateSubjectStatus",
+            base_url().await
+        ))
+        .bearer_auth(&admin_jwt)
+        .json(&json!({
+            "subject": {
+                "$type": "com.atproto.admin.defs#repoBlobRef",
+                "did": did,
+                "cid": blob_body["blob"]["ref"]["$link"]
+            },
+            "takedown": { "applied": true, "ref": "mod-1" }
+        }))
+        .send()
+        .await
+        .expect("Failed to send takedown request");
+    assert_eq!(takedown_res.status(), StatusCode::OK);
+    let res = client
+        .post(format!(
+            "{}/xrpc/com.atproto.repo.createRecord",
+            base_url().await
+        ))
+        .bearer_auth(&access_jwt)
+        .json(&json!({
+            "repo": did,
+            "collection": "com.example.blob.ref",
+            "record": { "$type": "com.example.blob.ref", "blob": blob_body["blob"] }
+        }))
+        .send()
+        .await
+        .expect("Failed to send createRecord");
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
     let body: Value = res.json().await.expect("Response was not valid JSON");
     assert_eq!(body["error"], "BlobNotFound");

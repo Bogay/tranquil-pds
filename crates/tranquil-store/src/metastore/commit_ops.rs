@@ -8,7 +8,7 @@ use uuid::Uuid;
 use super::MetastoreError;
 use super::backlink_ops::BacklinkOps;
 use super::backlinks::path_to_discriminant;
-use super::blobs::blob_by_cid_key;
+use super::blobs::{BlobMetaValue, blob_by_cid_key};
 use super::event_ops::EventOps;
 use super::keys::UserHash;
 use super::record_blobs::{stage_replace_record_blobs, user_record_blobs};
@@ -18,6 +18,7 @@ use super::recovery::{
 };
 use super::repo_meta::{RepoMetaValue, repo_meta_key, repo_meta_prefix};
 use super::repo_ops::{RepoOps, bytes_to_cid_link, cid_link_to_bytes};
+use super::scan::point_lookup;
 use super::user_block_ops::UserBlockOps;
 use super::user_blocks::user_block_user_prefix;
 use super::user_hash::UserHashMap;
@@ -111,9 +112,14 @@ impl<S: StorageIO + 'static> CommitOps<S> {
             .flat_map(|u| u.blob_cids.iter())
             .try_for_each(|cid| {
                 let key = blob_by_cid_key(cid.as_str());
-                match self.repo_data.contains_key(key.as_slice()) {
-                    Ok(true) => Ok(()),
-                    Ok(false) => Err(ApplyCommitError::BlobNotFound(cid.clone())),
+                match point_lookup(
+                    &self.repo_data,
+                    key.as_slice(),
+                    BlobMetaValue::deserialize,
+                    "corrupt blob value",
+                ) {
+                    Ok(Some(meta)) if meta.takedown_ref.is_none() => Ok(()),
+                    Ok(_) => Err(ApplyCommitError::BlobNotFound(cid.clone())),
                     Err(e) => Err(ApplyCommitError::Database(e.to_string())),
                 }
             })?;
