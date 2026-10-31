@@ -202,7 +202,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         state.repos.repo.as_ref(),
         &state.block_store,
     )
-    .await;
+    .await?;
 
     let backfill_repo_repo = state.repos.repo.clone();
     let backfill_block_store = state.block_store.clone();

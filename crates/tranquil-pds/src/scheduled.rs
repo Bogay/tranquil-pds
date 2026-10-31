@@ -1,6 +1,6 @@
 use anyhow::Context;
 use cid::Cid;
-use futures::StreamExt;
+use futures::{StreamExt, TryStreamExt};
 use ipld_core::ipld::Ipld;
 use jacquard_repo::commit::Commit;
 use jacquard_repo::storage::BlockStore;
@@ -278,19 +278,34 @@ async fn repo_blob_refs(
             let uri = AtUri::from_parts(did, &record.collection, &record.rkey);
             let cid = Cid::from_str(record.record_cid.as_str())
                 .with_context(|| format!("unparseable record CID for {uri}"))?;
-            let block = block_store
-                .get(&cid)
-                .await
-                .with_context(|| format!("failed to read block for {uri}"))?
-                .with_context(|| format!("block {cid} for {uri} is missing"))?;
-            let record_ipld: Ipld = serde_ipld_dagcbor::from_slice(&block)
-                .with_context(|| format!("failed to decode block for {uri}"))?;
-            Ok::<_, anyhow::Error>(
-                crate::sync::import::find_blob_refs_ipld(&record_ipld, 0)
+
+            let block = match block_store.get(&cid).await {
+                Ok(block) => block,
+                Err(e)
+                    if crate::api::error::ApiError::detail_is_repo_corruption(&format!(
+                        "{e:#}"
+                    )) =>
+                {
+                    None
+                }
+                Err(e) => {
+                    return Err(e).with_context(|| format!("failed to read block for {uri}"));
+                }
+            };
+
+            let record_ipld = block
+                .as_deref()
+                .and_then(|b| serde_ipld_dagcbor::from_slice::<Ipld>(b).ok());
+            Ok::<_, anyhow::Error>(match record_ipld {
+                Some(ipld) => crate::sync::import::find_blob_refs_ipld(&ipld, 0)
                     .into_iter()
                     .map(|blob_ref| (uri.clone(), blob_ref.cid))
                     .collect::<Vec<_>>(),
-            )
+                None => {
+                    warn!(uri = %uri, "skipping unreadable record during blob refs backfill");
+                    Vec::new()
+                }
+            })
         }))
         .await?;
         refs.extend(chunk_refs.into_iter().flatten());
@@ -302,71 +317,42 @@ pub async fn backfill_record_blob_refs(
     infra_repo: &dyn InfraRepository,
     repo_repo: &dyn RepoRepository,
     block_store: &AnyBlockStore,
-) {
-    match infra_repo
+) -> anyhow::Result<()> {
+    if infra_repo
         .get_server_config(RECORD_BLOB_REFS_COMPLETE_KEY)
         .await
+        .context("failed to read record blob refs marker")?
+        .is_some()
     {
-        Ok(Some(_)) => return,
-        Ok(None) => {}
-        Err(e) => {
-            error!(error = ?e, "Failed to read record blob refs marker, skipping backfill");
-            return;
-        }
+        return Ok(());
     }
 
-    let repos = match repo_repo.get_all_repo_identities().await {
-        Ok(rows) => rows,
-        Err(e) => {
-            error!(error = ?e, "Failed to list repos for record blob refs backfill");
-            return;
-        }
-    };
+    let repos = repo_repo
+        .get_all_repo_identities()
+        .await
+        .context("failed to list repos")?;
 
     info!(count = repos.len(), "Backfilling record blob references");
 
-    let failed = futures::stream::iter(repos)
-        .map(|repo| async move {
-            let result = match repo_blob_refs(repo_repo, block_store, repo.user_id, &repo.did).await
-            {
-                Ok(refs) => repo_repo
-                    .replace_record_blobs(repo.user_id, &refs)
-                    .await
-                    .context("failed to write record blob refs"),
-                Err(e) => Err(e),
-            };
-            (repo, result)
+    futures::stream::iter(repos)
+        .map(Ok)
+        .try_for_each_concurrent(BACKFILL_REPO_CONCURRENCY, |repo| async move {
+            let refs = repo_blob_refs(repo_repo, block_store, repo.user_id, &repo.did)
+                .await
+                .with_context(|| format!("failed to read record blob refs {}", repo.did))?;
+            repo_repo
+                .replace_record_blobs(repo.user_id, &refs)
+                .await
+                .with_context(|| format!("failed to write record blob refs of {}", repo.did))
         })
-        .buffer_unordered(BACKFILL_REPO_CONCURRENCY)
-        .fold(0usize, |failed, (repo, result)| async move {
-            match result {
-                Ok(()) => failed,
-                Err(e) => {
-                    error!(
-                        user_id = %repo.user_id,
-                        did = %repo.did,
-                        error = format!("{e:#}"),
-                        "Failed to backfill record blob refs"
-                    );
-                    failed + 1
-                }
-            }
-        })
-        .await;
+        .await?;
 
-    match failed {
-        0 => match infra_repo
-            .upsert_server_config(RECORD_BLOB_REFS_COMPLETE_KEY, "1")
-            .await
-        {
-            Ok(()) => info!("Completed record blob refs backfill"),
-            Err(e) => error!(error = ?e, "Failed to set record blob refs marker"),
-        },
-        _ => error!(
-            failed,
-            "Record blob refs backfill incomplete; it reruns on next start"
-        ),
-    }
+    infra_repo
+        .upsert_server_config(RECORD_BLOB_REFS_COMPLETE_KEY, "1")
+        .await
+        .context("failed to set record blob refs marker")?;
+    info!("Completed record blob refs backfill");
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
