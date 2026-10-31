@@ -82,6 +82,17 @@ pub async fn upload_blob(
     let client_mime_hint =
         get_header_str(&headers, http::header::CONTENT_TYPE).unwrap_or("application/octet-stream");
 
+    if state
+        .repos
+        .user
+        .get_id_by_did(&did)
+        .await
+        .log_db_err("fetching user id for blob upload")
+        .is_none()
+    {
+        return Err(ApiError::RepoNotFound(None));
+    }
+
     let temp_key = format!("temp/{}", uuid::Uuid::new_v4());
     let max_size = tranquil_config::get().server.max_blob_size;
 
