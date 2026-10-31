@@ -1,4 +1,5 @@
 use anyhow::Context;
+use bytes::Bytes;
 use cid::Cid;
 use futures::{StreamExt, TryStreamExt};
 use ipld_core::ipld::Ipld;
@@ -261,6 +262,35 @@ pub async fn collect_current_repo_blocks(
 const BACKFILL_REPO_CONCURRENCY: usize = 16;
 const BACKFILL_RECORD_CHUNK_SIZE: usize = 500;
 
+async fn read_record_block(
+    block_store: &AnyBlockStore,
+    cid: &Cid,
+) -> anyhow::Result<Option<Bytes>> {
+    match block_store.get(cid).await {
+        Ok(block) => Ok(block),
+        Err(e) if crate::api::error::ApiError::detail_is_repo_corruption(&format!("{e:#}")) => {
+            Ok(None)
+        }
+        Err(e) => Err(e).with_context(|| format!("failed to read block {cid}")),
+    }
+}
+
+async fn read_record_blocks(
+    block_store: &AnyBlockStore,
+    cids: &[Cid],
+) -> anyhow::Result<Vec<Option<Bytes>>> {
+    match block_store.get_many(cids).await {
+        Ok(blocks) => Ok(blocks),
+        Err(e) if crate::api::error::ApiError::detail_is_repo_corruption(&format!("{e:#}")) => {
+            futures::future::try_join_all(
+                cids.iter().map(|cid| read_record_block(block_store, cid)),
+            )
+            .await
+        }
+        Err(e) => Err(e).context("failed to read record blocks"),
+    }
+}
+
 async fn repo_blob_refs(
     repo_repo: &dyn RepoRepository,
     block_store: &AnyBlockStore,
@@ -274,41 +304,27 @@ async fn repo_blob_refs(
 
     let mut refs = Vec::new();
     for chunk in records.chunks(BACKFILL_RECORD_CHUNK_SIZE) {
-        let chunk_refs = futures::future::try_join_all(chunk.iter().map(|record| async move {
+        let cids = chunk
+            .iter()
+            .map(|record| Cid::from_str(record.record_cid.as_str()))
+            .collect::<Result<Vec<_>, _>>()
+            .context("unparseable record CID")?;
+        let blocks = read_record_blocks(block_store, &cids).await?;
+
+        chunk.iter().zip(blocks).for_each(|(record, block)| {
             let uri = AtUri::from_parts(did, &record.collection, &record.rkey);
-            let cid = Cid::from_str(record.record_cid.as_str())
-                .with_context(|| format!("unparseable record CID for {uri}"))?;
-
-            let block = match block_store.get(&cid).await {
-                Ok(block) => block,
-                Err(e)
-                    if crate::api::error::ApiError::detail_is_repo_corruption(&format!(
-                        "{e:#}"
-                    )) =>
-                {
-                    None
-                }
-                Err(e) => {
-                    return Err(e).with_context(|| format!("failed to read block for {uri}"));
-                }
-            };
-
             let record_ipld = block
                 .as_deref()
                 .and_then(|b| serde_ipld_dagcbor::from_slice::<Ipld>(b).ok());
-            Ok::<_, anyhow::Error>(match record_ipld {
-                Some(ipld) => crate::sync::import::find_blob_refs_ipld(&ipld, 0)
-                    .into_iter()
-                    .map(|blob_ref| (uri.clone(), blob_ref.cid))
-                    .collect::<Vec<_>>(),
-                None => {
-                    warn!(uri = %uri, "skipping unreadable record during blob refs backfill");
-                    Vec::new()
-                }
-            })
-        }))
-        .await?;
-        refs.extend(chunk_refs.into_iter().flatten());
+            match record_ipld {
+                Some(ipld) => refs.extend(
+                    crate::sync::import::find_blob_refs_ipld(&ipld, 0)
+                        .into_iter()
+                        .map(|blob_ref| (uri.clone(), blob_ref.cid)),
+                ),
+                None => warn!(uri = %uri, "skipping unreadable record during blob refs backfill"),
+            }
+        });
     }
     Ok(refs)
 }
