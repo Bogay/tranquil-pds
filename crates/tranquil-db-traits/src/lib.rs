@@ -15,8 +15,7 @@ mod user;
 
 pub use backlink::{Backlink, BacklinkPath, BacklinkRepository};
 pub use blob::{
-    BlobForExport, BlobMetadata, BlobRepository, BlobWithTakedown, MissingBlobInfo,
-    RECORD_BLOB_REFS_COMPLETE_KEY,
+    BlobMetadata, BlobRepository, BlobWithTakedown, MissingBlobInfo, RECORD_BLOB_REFS_COMPLETE_KEY,
 };
 pub use channel_verification::ChannelVerificationStatus;
 pub use delegation::{

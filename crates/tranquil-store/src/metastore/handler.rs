@@ -572,10 +572,6 @@ pub enum BlobRequest {
         cid: CidLink,
         tx: Tx<Option<tranquil_db_traits::BlobWithTakedown>>,
     },
-    GetBlobStorageKey {
-        cid: CidLink,
-        tx: Tx<Option<String>>,
-    },
     GetReferencedBlob {
         repo_id: Uuid,
         cid: CidLink,
@@ -615,10 +611,6 @@ pub enum BlobRequest {
         repo_id: Uuid,
         tx: Tx<i64>,
     },
-    GetBlobsForExport {
-        repo_id: Uuid,
-        tx: Tx<Vec<tranquil_db_traits::BlobForExport>>,
-    },
 }
 
 impl BlobRequest {
@@ -630,15 +622,13 @@ impl BlobRequest {
 
             Self::GetBlobMetadata { .. }
             | Self::GetBlobWithTakedown { .. }
-            | Self::GetBlobStorageKey { .. }
             | Self::SumBlobStorage { .. } => Routing::Global,
 
             Self::GetReferencedBlob { repo_id, .. }
             | Self::ListReferencedBlobs { repo_id, .. }
             | Self::ListMissingBlobs { repo_id, .. }
             | Self::CountDistinctRecordBlobs { repo_id, .. }
-            | Self::CountStoredRecordBlobs { repo_id, .. }
-            | Self::GetBlobsForExport { repo_id, .. } => uuid_to_routing(user_hashes, repo_id),
+            | Self::CountStoredRecordBlobs { repo_id, .. } => uuid_to_routing(user_hashes, repo_id),
             Self::ListReferencedBlobsSinceRev { did, .. } => did_to_routing(did),
         }
     }
@@ -3164,9 +3154,6 @@ fn dispatch_blob<S: StorageIO + 'static>(state: &HandlerState<S>, req: BlobReque
         BlobRequest::GetBlobWithTakedown { cid, tx } => {
             let _ = tx.send(blobs.get_blob_with_takedown(&cid).map_err(metastore_to_db));
         }
-        BlobRequest::GetBlobStorageKey { cid, tx } => {
-            let _ = tx.send(blobs.get_blob_storage_key(&cid).map_err(metastore_to_db));
-        }
         BlobRequest::GetReferencedBlob { repo_id, cid, tx } => {
             let _ = tx.send(
                 blobs
@@ -3249,9 +3236,6 @@ fn dispatch_blob<S: StorageIO + 'static>(state: &HandlerState<S>, req: BlobReque
                     .count_stored_record_blobs(repo_id)
                     .map_err(metastore_to_db),
             );
-        }
-        BlobRequest::GetBlobsForExport { repo_id, tx } => {
-            let _ = tx.send(blobs.get_blobs_for_export(repo_id).map_err(metastore_to_db));
         }
     }
 }

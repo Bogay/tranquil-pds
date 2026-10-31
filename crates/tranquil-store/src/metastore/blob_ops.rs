@@ -90,10 +90,6 @@ impl BlobOps {
             }))
     }
 
-    pub fn get_blob_storage_key(&self, cid: &CidLink) -> Result<Option<String>, MetastoreError> {
-        Ok(self.get_blob_value(cid)?.map(|v| v.storage_key))
-    }
-
     pub fn get_referenced_blob(
         &self,
         repo_id: Uuid,
@@ -220,25 +216,6 @@ impl BlobOps {
                 let stored = self.get_blob_value(&cid)?.is_some();
                 Ok(acc.saturating_add(i64::from(stored)))
             })
-    }
-
-    pub fn get_blobs_for_export(
-        &self,
-        repo_id: Uuid,
-    ) -> Result<Vec<tranquil_db_traits::BlobForExport>, MetastoreError> {
-        let user_hash = self.resolve_user_hash(repo_id)?;
-        user_blob_references(&self.repo_data, user_hash)?
-            .into_keys()
-            .filter_map(|cid| match self.get_blob_value(&cid) {
-                Ok(Some(v)) => Some(Ok(tranquil_db_traits::BlobForExport {
-                    cid,
-                    storage_key: v.storage_key,
-                    mime_type: v.mime_type,
-                })),
-                Ok(None) => None,
-                Err(e) => Some(Err(e)),
-            })
-            .collect()
     }
 }
 

@@ -894,16 +894,6 @@ impl<S: StorageIO + 'static> tranquil_db_traits::BlobRepository for MetastoreCli
         recv(rx).await
     }
 
-    async fn get_blob_storage_key(&self, cid: &CidLink) -> Result<Option<String>, DbError> {
-        let (tx, rx) = oneshot::channel();
-        self.pool
-            .send(MetastoreRequest::Blob(BlobRequest::GetBlobStorageKey {
-                cid: cid.clone(),
-                tx,
-            }))?;
-        recv(rx).await
-    }
-
     async fn get_referenced_blob(
         &self,
         repo_id: Uuid,
@@ -1006,19 +996,6 @@ impl<S: StorageIO + 'static> tranquil_db_traits::BlobRepository for MetastoreCli
         self.pool.send(MetastoreRequest::Blob(
             BlobRequest::CountStoredRecordBlobs { repo_id, tx },
         ))?;
-        recv(rx).await
-    }
-
-    async fn get_blobs_for_export(
-        &self,
-        repo_id: Uuid,
-    ) -> Result<Vec<tranquil_db_traits::BlobForExport>, DbError> {
-        let (tx, rx) = oneshot::channel();
-        self.pool
-            .send(MetastoreRequest::Blob(BlobRequest::GetBlobsForExport {
-                repo_id,
-                tx,
-            }))?;
         recv(rx).await
     }
 }

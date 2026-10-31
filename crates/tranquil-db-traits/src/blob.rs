@@ -21,13 +21,6 @@ pub struct BlobWithTakedown {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct BlobForExport {
-    pub cid: CidLink,
-    pub storage_key: String,
-    pub mime_type: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MissingBlobInfo {
     pub blob_cid: CidLink,
     pub record_uri: AtUri,
@@ -49,8 +42,6 @@ pub trait BlobRepository: Send + Sync {
         &self,
         cid: &CidLink,
     ) -> Result<Option<BlobWithTakedown>, DbError>;
-
-    async fn get_blob_storage_key(&self, cid: &CidLink) -> Result<Option<String>, DbError>;
 
     async fn get_referenced_blob(
         &self,
@@ -90,6 +81,4 @@ pub trait BlobRepository: Send + Sync {
     async fn count_distinct_record_blobs(&self, repo_id: Uuid) -> Result<i64, DbError>;
 
     async fn count_stored_record_blobs(&self, repo_id: Uuid) -> Result<i64, DbError>;
-
-    async fn get_blobs_for_export(&self, repo_id: Uuid) -> Result<Vec<BlobForExport>, DbError>;
 }

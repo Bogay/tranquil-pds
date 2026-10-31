@@ -71,13 +71,6 @@ pub fn blob_meta_key(user_hash: UserHash, cid_str: &str) -> SmallVec<[u8; 128]> 
         .build()
 }
 
-pub fn blob_user_prefix(user_hash: UserHash) -> SmallVec<[u8; 128]> {
-    KeyBuilder::new()
-        .tag(KeyTag::BLOBS)
-        .u64(user_hash.raw())
-        .build()
-}
-
 pub fn blobs_prefix() -> SmallVec<[u8; 128]> {
     KeyBuilder::new().tag(KeyTag::BLOBS).build()
 }
@@ -135,14 +128,6 @@ mod tests {
         assert_eq!(reader.u64(), Some(uh.raw()));
         assert_eq!(reader.string(), Some("bafyreiabc".to_owned()));
         assert!(reader.is_empty());
-    }
-
-    #[test]
-    fn blob_user_prefix_is_prefix_of_key() {
-        let uh = UserHash::from_did("did:plc:test");
-        let prefix = blob_user_prefix(uh);
-        let key = blob_meta_key(uh, "bafyreiabc");
-        assert!(key.starts_with(prefix.as_slice()));
     }
 
     #[test]

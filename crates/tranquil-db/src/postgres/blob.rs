@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use sqlx::PgPool;
 use tranquil_db_traits::{
-    BlobForExport, BlobMetadata, BlobRepository, BlobWithTakedown, DbError, MissingBlobInfo,
+    BlobMetadata, BlobRepository, BlobWithTakedown, DbError, MissingBlobInfo,
 };
 use tranquil_types::{CidLink, Did, Tid};
 use uuid::Uuid;
@@ -81,16 +81,6 @@ impl BlobRepository for PostgresBlobRepository {
                 })
             })
             .transpose()
-    }
-
-    async fn get_blob_storage_key(&self, cid: &CidLink) -> Result<Option<String>, DbError> {
-        let result =
-            sqlx::query_scalar!("SELECT storage_key FROM blobs WHERE cid = $1", cid.as_str())
-                .fetch_optional(&self.pool)
-                .await
-                .map_err(map_sqlx_error)?;
-
-        Ok(result)
     }
 
     async fn get_referenced_blob(
@@ -259,29 +249,5 @@ impl BlobRepository for PostgresBlobRepository {
         .map_err(map_sqlx_error)?;
 
         Ok(result)
-    }
-
-    async fn get_blobs_for_export(&self, repo_id: Uuid) -> Result<Vec<BlobForExport>, DbError> {
-        let results = sqlx::query!(
-            r#"SELECT DISTINCT b.cid, b.storage_key, b.mime_type
-               FROM blobs b
-               JOIN record_blobs rb ON rb.blob_cid = b.cid
-               WHERE rb.repo_id = $1"#,
-            repo_id
-        )
-        .fetch_all(&self.pool)
-        .await
-        .map_err(map_sqlx_error)?;
-
-        results
-            .into_iter()
-            .map(|r| {
-                Ok(BlobForExport {
-                    cid: column(r.cid, col::BLOBS_CID)?,
-                    storage_key: r.storage_key,
-                    mime_type: r.mime_type,
-                })
-            })
-            .collect()
     }
 }
