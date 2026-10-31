@@ -91,7 +91,7 @@ impl From<CommitError> for ApiError {
                 ApiError::InvalidRequest(format!("Record already exists at {key}"))
             }
             err @ CommitError::CommitTooLarge(_) => ApiError::InvalidRequest(err.to_string()),
-            err @ CommitError::BlobNotFound(_) => ApiError::BlobNotFound(Some(err.to_string())),
+            err @ CommitError::BlobNotFound(_) => ApiError::BlobRefNotFound(err.to_string()),
             other => {
                 error!("Commit failed: {}", other);
                 ApiError::InternalError(Some("Failed to commit changes".into()))

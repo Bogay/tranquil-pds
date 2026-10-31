@@ -173,7 +173,7 @@ async fn test_create_record_rejects_taken_down_blob() {
         .send()
         .await
         .expect("Failed to send createRecord");
-    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
     let body: Value = res.json().await.expect("Response was not valid JSON");
     assert_eq!(body["error"], "BlobNotFound");
 }

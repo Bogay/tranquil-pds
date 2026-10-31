@@ -33,6 +33,7 @@ pub enum ApiError {
     RepoDeactivated,
     RecordNotFound,
     BlobNotFound(Option<String>),
+    BlobRefNotFound(String),
     InvalidHandle(Option<String>),
     HandleNotAvailable(Option<String>),
     HandleTaken,
@@ -194,9 +195,10 @@ impl ApiError {
             | Self::SubjectNotFound
             | Self::BlobNotFound(_)
             | Self::NotFoundMsg(_) => StatusCode::NOT_FOUND,
-            Self::RepoTakendown | Self::RepoDeactivated | Self::RepoNotFound(_) => {
-                StatusCode::BAD_REQUEST
-            }
+            Self::RepoTakendown
+            | Self::RepoDeactivated
+            | Self::RepoNotFound(_)
+            | Self::BlobRefNotFound(_) => StatusCode::BAD_REQUEST,
             Self::TotpAlreadyEnabled => StatusCode::CONFLICT,
             Self::InvalidSwap(_) => StatusCode::BAD_REQUEST,
             Self::InvalidRequest(_)
@@ -284,6 +286,7 @@ impl ApiError {
             Self::RepoDeactivated => Cow::Borrowed("RepoDeactivated"),
             Self::RecordNotFound => Cow::Borrowed("RecordNotFound"),
             Self::BlobNotFound(_) => Cow::Borrowed("BlobNotFound"),
+            Self::BlobRefNotFound(_) => Cow::Borrowed("BlobNotFound"),
             Self::AppPasswordNotFound => Cow::Borrowed("AppPasswordNotFound"),
             Self::SessionNotFound => Cow::Borrowed("SessionNotFound"),
             Self::InvalidRequest(_) => Cow::Borrowed("InvalidRequest"),
@@ -380,6 +383,7 @@ impl ApiError {
             Self::BlobNotFound(msg) => {
                 msg.clone().unwrap_or_else(|| "Blob not found".into())
             }
+            Self::BlobRefNotFound(msg) => msg.clone(),
             Self::InvalidHandle(msg) => {
                 msg.clone().unwrap_or_else(|| "Invalid handle".into())
             }
