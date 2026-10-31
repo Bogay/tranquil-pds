@@ -938,6 +938,7 @@ mod tests {
         );
     }
 
+    #[test]
     fn a_skipped_version_runs_every_upgrade_step() {
         let dir = tempfile::TempDir::new().unwrap();
         let cid = test_cid_link(9);
@@ -959,9 +960,9 @@ mod tests {
             let ms = Metastore::open(dir.path(), test_config()).unwrap();
             let repo_data = ms.partition(Partition::RepoData);
             let meta_key = blobs::blob_meta_key(user_hash, cid.as_str());
-            repo_data
-                .insert(meta_key.as_slice(), legacy_meta.serialize())
-                .unwrap();
+            let mut legacy_value = legacy_meta.serialize();
+            legacy_value[0] = 1;
+            repo_data.insert(meta_key.as_slice(), legacy_value).unwrap();
             repo_data
                 .insert(legacy_record_blobs_key.as_slice(), [0x01])
                 .unwrap();

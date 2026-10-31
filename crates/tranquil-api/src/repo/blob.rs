@@ -87,7 +87,7 @@ pub async fn upload_blob(
         .user
         .get_id_by_did(&did)
         .await
-        .log_db_err("fetching user id for blob upload")
+        .log_db_err("fetching user id for blob upload")?
         .is_none()
     {
         return Err(ApiError::RepoNotFound(None));
