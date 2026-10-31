@@ -56,6 +56,7 @@ impl KeyTag {
     pub const RECORD_BY_CID: Self = Self(0x32);
     pub const RECORD_BY_CID_BUILT: Self = Self(0x33);
     pub const RECORD_BLOBS_BY_CID: Self = Self(0x34);
+    pub const RECORD_BLOBS_BY_USER_CID: Self = Self(0x35);
 
     pub const USER_PRIMARY: Self = Self(0x40);
     pub const USER_BY_HANDLE: Self = Self(0x41);
@@ -191,6 +192,7 @@ mod tests {
             KeyTag::RECORD_BY_CID,
             KeyTag::RECORD_BY_CID_BUILT,
             KeyTag::RECORD_BLOBS_BY_CID,
+            KeyTag::RECORD_BLOBS_BY_USER_CID,
             KeyTag::USER_PRIMARY,
             KeyTag::USER_BY_HANDLE,
             KeyTag::USER_BY_EMAIL,

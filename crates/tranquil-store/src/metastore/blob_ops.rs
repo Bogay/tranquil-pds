@@ -6,7 +6,7 @@ use uuid::Uuid;
 use super::MetastoreError;
 use super::blobs::{BlobMetaValue, blob_by_cid_key, blob_by_cid_prefix};
 use super::keys::UserHash;
-use super::record_blobs::{is_blob_referenced_by_user, user_blob_references};
+use super::record_blobs::{is_blob_referenced_by_user, list_user_blob_cids, user_blob_references};
 use super::repo_meta::{RepoMetaValue, repo_meta_key};
 use super::scan::{point_lookup, prefix_entries};
 use super::user_hash::UserHashMap;
@@ -116,11 +116,7 @@ impl BlobOps {
         limit: usize,
     ) -> Result<Vec<CidLink>, MetastoreError> {
         let user_hash = self.resolve_user_hash(repo_id)?;
-        Ok(user_blob_references(&self.repo_data, user_hash)?
-            .into_keys()
-            .filter(|cid| cursor.is_none_or(|c| cid.as_str() > c))
-            .take(limit)
-            .collect())
+        list_user_blob_cids(&self.repo_data, user_hash, cursor, limit)
     }
 
     pub fn filter_referenced_by_user(
@@ -316,6 +312,31 @@ mod tests {
         let meta = ops.get_blob_metadata(&cid).unwrap().unwrap();
         assert_eq!(meta.mime_type, "image/png");
         assert_eq!(meta.storage_key, "k1");
+    }
+
+    #[test]
+    fn referenced_blobs_list_once_per_cid_across_pages() {
+        let (_dir, ms) = open_fresh();
+        let ops = ms.blob_ops();
+        let (user, hash) = setup_user(&ms, "a");
+        let mut cids: Vec<CidLink> = (0..3).map(test_cid_link).collect();
+        cids.sort();
+
+        reference(&ms, hash, "r1", &cids);
+        reference(&ms, hash, "r2", &cids[..1]);
+
+        let first = ops.list_referenced_blobs(user, None, 2).unwrap();
+        assert_eq!(first, cids[..2]);
+        let rest = ops
+            .list_referenced_blobs(user, Some(first[1].as_str()), 2)
+            .unwrap();
+        assert_eq!(rest, cids[2..]);
+
+        reference(&ms, hash, "r1", &[]);
+        assert_eq!(
+            ops.list_referenced_blobs(user, None, 10).unwrap(),
+            cids[..1]
+        );
     }
 
     #[test]

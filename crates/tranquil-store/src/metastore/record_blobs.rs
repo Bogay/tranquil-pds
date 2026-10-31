@@ -6,7 +6,7 @@ use smallvec::SmallVec;
 use tranquil_types::CidLink;
 
 use super::MetastoreError;
-use super::encoding::{KeyBuilder, KeyReader};
+use super::encoding::{KeyBuilder, KeyReader, exclusive_upper_bound};
 use super::keys::{KeyTag, UserHash};
 use super::repo_ops::{bytes_to_cid_link, cid_link_to_bytes};
 use super::scan::{point_lookup, prefix_entries};
@@ -80,6 +80,36 @@ fn record_blobs_by_cid_user_prefix(cid_str: &str, user_hash: UserHash) -> SmallV
         .build()
 }
 
+fn record_blobs_by_user_cid_key(
+    user_hash: UserHash,
+    cid_str: &str,
+    collection: &str,
+    rkey: &str,
+) -> SmallVec<[u8; 128]> {
+    KeyBuilder::new()
+        .tag(KeyTag::RECORD_BLOBS_BY_USER_CID)
+        .u64(user_hash.raw())
+        .string(cid_str)
+        .string(collection)
+        .string(rkey)
+        .build()
+}
+
+fn record_blobs_by_user_prefix(user_hash: UserHash) -> SmallVec<[u8; 128]> {
+    KeyBuilder::new()
+        .tag(KeyTag::RECORD_BLOBS_BY_USER_CID)
+        .u64(user_hash.raw())
+        .build()
+}
+
+fn record_blobs_by_user_cid_prefix(user_hash: UserHash, cid_str: &str) -> SmallVec<[u8; 128]> {
+    KeyBuilder::new()
+        .tag(KeyTag::RECORD_BLOBS_BY_USER_CID)
+        .u64(user_hash.raw())
+        .string(cid_str)
+        .build()
+}
+
 fn stored_cids(repo_data: &Keyspace, key: &[u8]) -> Result<BTreeSet<CidLink>, MetastoreError> {
     point_lookup(
         repo_data,
@@ -108,12 +138,16 @@ pub(super) fn stage_replace_record_blobs(
     let next: BTreeSet<CidLink> = blob_cids.iter().cloned().collect();
 
     previous.difference(&next).for_each(|cid| {
-        let reverse = record_blobs_by_cid_key(cid.as_str(), user_hash, collection, rkey);
-        batch.remove(repo_data, reverse.as_slice());
+        let by_cid = record_blobs_by_cid_key(cid.as_str(), user_hash, collection, rkey);
+        let by_user = record_blobs_by_user_cid_key(user_hash, cid.as_str(), collection, rkey);
+        batch.remove(repo_data, by_cid.as_slice());
+        batch.remove(repo_data, by_user.as_slice());
     });
     next.difference(&previous).for_each(|cid| {
-        let reverse = record_blobs_by_cid_key(cid.as_str(), user_hash, collection, rkey);
-        batch.insert(repo_data, reverse.as_slice(), []);
+        let by_cid = record_blobs_by_cid_key(cid.as_str(), user_hash, collection, rkey);
+        let by_user = record_blobs_by_user_cid_key(user_hash, cid.as_str(), collection, rkey);
+        batch.insert(repo_data, by_cid.as_slice(), []);
+        batch.insert(repo_data, by_user.as_slice(), []);
     });
 
     match next.is_empty() {
@@ -140,8 +174,11 @@ pub(super) fn stage_remove_user_record_blobs(
         .into_iter()
         .for_each(|((collection, rkey), cids)| {
             cids.iter().for_each(|cid| {
-                let reverse = record_blobs_by_cid_key(cid.as_str(), user_hash, &collection, &rkey);
-                batch.remove(repo_data, reverse.as_slice());
+                let by_cid = record_blobs_by_cid_key(cid.as_str(), user_hash, &collection, &rkey);
+                let by_user =
+                    record_blobs_by_user_cid_key(user_hash, cid.as_str(), &collection, &rkey);
+                batch.remove(repo_data, by_cid.as_slice());
+                batch.remove(repo_data, by_user.as_slice());
             });
             let key = record_blobs_key(user_hash, &collection, &rkey);
             batch.remove(repo_data, key.as_slice());
@@ -184,6 +221,49 @@ pub(super) fn user_blob_references(
             acc.entry(cid).or_insert(record);
             acc
         }))
+}
+
+pub(super) fn list_user_blob_cids(
+    repo_data: &Keyspace,
+    user_hash: UserHash,
+    cursor: Option<&str>,
+    limit: usize,
+) -> Result<Vec<CidLink>, MetastoreError> {
+    let prefix = record_blobs_by_user_prefix(user_hash);
+    let upper = exclusive_upper_bound(prefix.as_slice())
+        .expect("record blobs user prefix always contain non-0xFF bytes");
+    let start = match cursor {
+        Some(c) => exclusive_upper_bound(record_blobs_by_user_cid_prefix(user_hash, c).as_slice())
+            .expect("record blobs cid prefix always contains non-0xFF bytes"),
+        None => prefix,
+    };
+
+    let mut previous: Option<String> = None;
+    repo_data
+        .range(start.as_slice()..upper.as_slice())
+        .map(|guard| {
+            let (key_bytes, _) = guard.into_inner().map_err(MetastoreError::Fjall)?;
+            let mut reader = KeyReader::new(&key_bytes);
+            reader
+                .tag()
+                .and_then(|_| reader.u64())
+                .and_then(|_| reader.string())
+                .ok_or(MetastoreError::CorruptData("corrupt record_blobs key"))
+        })
+        .filter(|cid| match cid {
+            Ok(cid) if previous.as_ref() == Some(cid) => false,
+            Ok(cid) => {
+                previous = Some(cid.clone());
+                true
+            }
+            Err(_) => true,
+        })
+        .take(limit)
+        .map(|cid| {
+            CidLink::new(cid?.as_str())
+                .map_err(|_| MetastoreError::CorruptData("corrupt record_blobs cid"))
+        })
+        .collect()
 }
 
 pub(super) fn is_blob_referenced_by_user(
