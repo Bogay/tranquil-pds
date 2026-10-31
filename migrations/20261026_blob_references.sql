@@ -1,3 +1,4 @@
+-- collapse blob rows as we're switching from user+cid to just cid (again)
 WITH merged AS (
     SELECT
         cid,
@@ -23,3 +24,6 @@ ALTER TABLE blobs DROP CONSTRAINT blobs_pkey;
 DROP INDEX IF EXISTS idx_blobs_created_by_user;
 ALTER TABLE blobs DROP COLUMN created_by_user;
 ALTER TABLE blobs ADD PRIMARY KEY (cid);
+
+CREATE INDEX idx_record_blobs_repo_blob ON record_blobs (repo_id, blob_cid);
+DROP INDEX idx_record_blobs_repo_id;
