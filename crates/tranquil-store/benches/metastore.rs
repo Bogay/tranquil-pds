@@ -184,6 +184,7 @@ fn make_commit_input(
             collection: collection.clone(),
             rkey: Rkey::new(format!("r{rev_n:010}")).expect("generated rkey is valid"),
             cid: test_cid(cid_seed),
+            blob_cids: Vec::new(),
         }],
         record_deletes: vec![],
         backlinks_to_add: vec![],
@@ -230,6 +231,7 @@ async fn seed_records(
                         collection: collection.clone(),
                         rkey: Rkey::new(format!("rec{i:08}")).expect("generated rkey is valid"),
                         cid: test_cid(((i * 7 + 3) & 0xFF) as u8),
+                        blob_cids: Vec::new(),
                     })
                     .collect();
 

@@ -240,6 +240,7 @@ async fn seed_records_for_user(pool: &HandlerPool, user: &UserInfo, record_count
             collection: collection.clone(),
             rkey: Rkey::new(format!("rec{i:08}")).expect("generated rkey is valid"),
             cid: test_cid(((i * 7 + 3) & 0xFF) as u8),
+            blob_cids: Vec::new(),
         })
         .collect();
 
@@ -347,6 +348,7 @@ async fn bench_single_user_commit(pool: &Arc<HandlerPool>, user: &UserInfo, ops:
                         rkey: Rkey::new(format!("new{rev_n:010}"))
                             .expect("generated rkey is valid"),
                         cid: test_cid(cid_seed),
+                        blob_cids: Vec::new(),
                     }],
                     record_deletes: vec![],
                     backlinks_to_add: vec![],
@@ -424,6 +426,7 @@ async fn bench_multi_user_commit(
                                     rkey: Rkey::new(format!("mu{rev_n:010}"))
                                         .expect("generated rkey is valid"),
                                     cid: test_cid(cid_seed),
+                                    blob_cids: Vec::new(),
                                 }],
                                 record_deletes: vec![],
                                 backlinks_to_add: vec![],

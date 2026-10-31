@@ -124,6 +124,7 @@ async fn seed_records(pool: &Arc<HandlerPool>, users: &[UserInfo], records_per_u
                                     rkey: Rkey::new(format!("rec{i:08}"))
                                         .expect("generated rkey is valid"),
                                     cid: test_cid(((i * 7 + 3) & 0xFF) as u8),
+                                    blob_cids: Vec::new(),
                                 })
                                 .collect();
                             let new_block_cids: Vec<Vec<u8>> = (0..records_per_user)
