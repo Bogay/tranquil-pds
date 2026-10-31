@@ -177,3 +177,75 @@ async fn test_create_record_rejects_taken_down_blob() {
     let body: Value = res.json().await.expect("Response was not valid JSON");
     assert_eq!(body["error"], "BlobNotFound");
 }
+
+#[tokio::test]
+async fn test_get_blob_not_found_after_record_deleted() {
+    let client = client();
+    let (access_jwt, did) = create_account_and_login(&client).await;
+    let base = base_url().await;
+    let collection = "com.example.blob.ref";
+
+    let blob_res = client
+        .post(format!("{}/xrpc/com.atproto.repo.uploadBlob", base))
+        .header(header::CONTENT_TYPE, "text/plain")
+        .bearer_auth(&access_jwt)
+        .body(format!("deleted reference {}", uuid::Uuid::new_v4()))
+        .send()
+        .await
+        .expect("Failed to upload blob");
+    assert_eq!(blob_res.status(), StatusCode::OK);
+    let blob_body: Value = blob_res.json().await.expect("Response was not valid JSON");
+    let cid = blob_body["blob"]["ref"]["$link"].as_str().unwrap();
+
+    let create_res = client
+        .post(format!("{}/xrpc/com.atproto.repo.createRecord", base))
+        .bearer_auth(&access_jwt)
+        .json(&json!({
+            "repo": did,
+            "collection": collection,
+            "record": { "$type": collection, "blob": blob_body["blob"] }
+        }))
+        .send()
+        .await
+        .expect("Failed to send createRecord");
+    assert_eq!(create_res.status(), StatusCode::OK);
+    let create_body: Value = create_res
+        .json()
+        .await
+        .expect("Response was not valid JSON");
+    let rkey = create_body["uri"]
+        .as_str()
+        .unwrap()
+        .rsplit('/')
+        .next()
+        .unwrap();
+
+    let params = [("did", did.as_str()), ("cid", cid)];
+    let get_blob_url = format!("{}/xrpc/com.atproto.sync.getBlob", base);
+    let before = client
+        .get(&get_blob_url)
+        .query(&params)
+        .send()
+        .await
+        .expect("Failed to send getBlob");
+    assert_eq!(before.status(), StatusCode::OK);
+
+    let delete_res = client
+        .post(format!("{}/xrpc/com.atproto.repo.deleteRecord", base))
+        .bearer_auth(&access_jwt)
+        .json(&json!({ "repo": did, "collection": collection, "rkey": rkey }))
+        .send()
+        .await
+        .expect("Failed to send deleteRecord");
+    assert_eq!(delete_res.status(), StatusCode::OK);
+
+    let after = client
+        .get(&get_blob_url)
+        .query(&params)
+        .send()
+        .await
+        .expect("Failed to send getBlob");
+    assert_eq!(after.status(), StatusCode::NOT_FOUND);
+    let body: Value = after.json().await.expect("Response was not valid JSON");
+    assert_eq!(body["error"], "BlobNotFound");
+}
