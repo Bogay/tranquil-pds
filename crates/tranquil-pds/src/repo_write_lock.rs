@@ -1,4 +1,7 @@
+use crate::types::CidLink;
+use futures::StreamExt;
 use std::collections::HashMap;
+use std::hash::Hash;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{Mutex, OwnedMutexGuard, RwLock};
@@ -6,17 +9,22 @@ use uuid::Uuid;
 
 const SWEEP_INTERVAL: Duration = Duration::from_secs(300);
 
-pub struct RepoWriteLocks {
-    locks: Arc<RwLock<HashMap<Uuid, Arc<Mutex<()>>>>>,
+type LockMap<K> = Arc<RwLock<HashMap<K, Arc<Mutex<()>>>>>;
+
+pub struct KeyedLocks<K> {
+    locks: LockMap<K>,
 }
 
-impl Default for RepoWriteLocks {
+impl<K: Eq + Hash + Ord + Clone + Send + Sync + 'static> Default for KeyedLocks<K> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl RepoWriteLocks {
+pub type RepoWriteLocks = KeyedLocks<Uuid>;
+pub type BlobLocks = KeyedLocks<CidLink>;
+
+impl<K: Eq + Hash + Ord + Clone + Send + Sync + 'static> KeyedLocks<K> {
     pub fn new() -> Self {
         let locks = Arc::new(RwLock::new(HashMap::new()));
         let sweep_locks = Arc::clone(&locks);
@@ -26,10 +34,10 @@ impl RepoWriteLocks {
         Self { locks }
     }
 
-    pub async fn lock(&self, user_id: Uuid) -> OwnedMutexGuard<()> {
+    pub async fn lock(&self, key: K) -> OwnedMutexGuard<()> {
         let mutex = {
             let read_guard = self.locks.read().await;
-            read_guard.get(&user_id).cloned()
+            read_guard.get(&key).cloned()
         };
 
         match mutex {
@@ -37,7 +45,7 @@ impl RepoWriteLocks {
             None => {
                 let mut write_guard = self.locks.write().await;
                 let mutex = write_guard
-                    .entry(user_id)
+                    .entry(key)
                     .or_insert_with(|| Arc::new(Mutex::new(())))
                     .clone();
                 drop(write_guard);
@@ -45,20 +53,26 @@ impl RepoWriteLocks {
             }
         }
     }
+
+    pub async fn lock_all(&self, keys: impl IntoIterator<Item = K>) -> Vec<OwnedMutexGuard<()>> {
+        let mut keys: Vec<K> = keys.into_iter().collect();
+        keys.sort_unstable();
+        keys.dedup();
+        futures::stream::iter(keys)
+            .then(|key| self.lock(key))
+            .collect()
+            .await
+    }
 }
 
-async fn sweep_loop(locks: Arc<RwLock<HashMap<Uuid, Arc<Mutex<()>>>>>) {
+async fn sweep_loop<K: Eq + Hash>(locks: LockMap<K>) {
     tokio::time::sleep(SWEEP_INTERVAL).await;
     let mut write_guard = locks.write().await;
     let before = write_guard.len();
     write_guard.retain(|_, mutex| Arc::strong_count(mutex) > 1);
     let evicted = before - write_guard.len();
     if evicted > 0 {
-        tracing::debug!(
-            evicted,
-            remaining = write_guard.len(),
-            "repo write lock sweep"
-        );
+        tracing::debug!(evicted, remaining = write_guard.len(), "keyed lock sweep");
     }
     drop(write_guard);
     Box::pin(sweep_loop(locks)).await;
@@ -142,6 +156,14 @@ mod tests {
             2,
             "Different users should be able to run concurrently"
         );
+    }
+
+    #[tokio::test]
+    async fn test_locks_all_take_a_repeated_key_once() {
+        let locks = RepoWriteLocks::new();
+        let user_id = Uuid::new_v4();
+        let guards = locks.lock_all([user_id, user_id]).await;
+        assert_eq!(guards.len(), 1);
     }
 
     #[tokio::test]

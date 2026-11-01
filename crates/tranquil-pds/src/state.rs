@@ -7,7 +7,7 @@ use crate::oauth::client::CrossPdsOAuthClient;
 use crate::plc::PlcClient;
 use crate::rate_limit::RateLimiters;
 use crate::repo::PostgresBlockStore;
-use crate::repo_write_lock::RepoWriteLocks;
+use crate::repo_write_lock::{BlobLocks, RepoWriteLocks};
 use crate::sso::{SsoConfig, SsoManager};
 use crate::storage::{BlobStorage, create_blob_storage};
 use sqlx::PgPool;
@@ -44,6 +44,7 @@ pub struct AppState {
     pub firehose_tx: broadcast::Sender<SequencedEvent>,
     pub rate_limiters: Arc<RateLimiters>,
     pub repo_write_locks: Arc<RepoWriteLocks>,
+    pub blob_locks: Arc<BlobLocks>,
     pub circuit_breakers: Arc<CircuitBreakers>,
     pub cache: Arc<dyn Cache>,
     pub distributed_rate_limiter: Arc<dyn DistributedRateLimiter>,
@@ -401,6 +402,7 @@ impl AppState {
         let (firehose_tx, _) = broadcast::channel(firehose_buffer_size);
         let rate_limiters = Arc::new(RateLimiters::new());
         let repo_write_locks = Arc::new(RepoWriteLocks::new());
+        let blob_locks = Arc::new(BlobLocks::new());
         let circuit_breakers = Arc::new(CircuitBreakers::new());
         let (cache, distributed_rate_limiter) = create_cache(shutdown.clone())
             .await
@@ -418,6 +420,7 @@ impl AppState {
             firehose_tx,
             rate_limiters,
             repo_write_locks,
+            blob_locks,
             circuit_breakers,
             cache,
             distributed_rate_limiter,
