@@ -49,6 +49,9 @@ pub enum DbError {
     #[error("Ambiguous: {0}")]
     Ambiguous(String),
 
+    #[error("Blob storage error: {0}")]
+    BlobStorage(String),
+
     #[error("Resource busy, try again")]
     LockContention,
 

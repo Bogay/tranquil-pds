@@ -1,11 +1,18 @@
 use async_trait::async_trait;
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use std::future::Future;
+use std::pin::Pin;
 use tranquil_types::{AtUri, CidLink, Did, Tid};
 use uuid::Uuid;
 
 use crate::DbError;
 
 pub const RECORD_BLOB_REFS_COMPLETE_KEY: &str = "record_blob_refs_complete";
+
+pub type BlobStorageFuture<'a> = Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>>;
+
+pub type BlobBytesDeleter = dyn Fn(String) -> BlobStorageFuture<'static> + Send + Sync;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BlobMetadata {
@@ -34,6 +41,7 @@ pub trait BlobRepository: Send + Sync {
         mime_type: &str,
         size_bytes: i64,
         storage_key: &str,
+        store_bytes: BlobStorageFuture<'_>,
     ) -> Result<(), DbError>;
 
     async fn get_blob_metadata(&self, cid: &CidLink) -> Result<Option<BlobMetadata>, DbError>;
@@ -81,4 +89,18 @@ pub trait BlobRepository: Send + Sync {
     async fn count_distinct_record_blobs(&self, repo_id: Uuid) -> Result<i64, DbError>;
 
     async fn count_stored_record_blobs(&self, repo_id: Uuid) -> Result<i64, DbError>;
+
+    async fn list_unreferenced_blobs(
+        &self,
+        uploaded_before: DateTime<Utc>,
+        after: Option<&CidLink>,
+        limit: i64,
+    ) -> Result<Vec<CidLink>, DbError>;
+
+    async fn delete_unreferenced_blob(
+        &self,
+        cid: &CidLink,
+        uploaded_before: DateTime<Utc>,
+        delete_bytes: &BlobBytesDeleter,
+    ) -> Result<bool, DbError>;
 }
