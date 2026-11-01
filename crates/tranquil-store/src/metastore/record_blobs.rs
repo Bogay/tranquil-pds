@@ -80,6 +80,13 @@ fn record_blobs_by_cid_user_prefix(cid_str: &str, user_hash: UserHash) -> SmallV
         .build()
 }
 
+fn record_blobs_by_cid_prefix(cid_str: &str) -> SmallVec<[u8; 128]> {
+    KeyBuilder::new()
+        .tag(KeyTag::RECORD_BLOBS_BY_CID)
+        .string(cid_str)
+        .build()
+}
+
 fn record_blobs_by_user_cid_key(
     user_hash: UserHash,
     cid_str: &str,
@@ -274,6 +281,19 @@ pub(super) fn is_blob_referenced_by_user(
     prefix_entries(
         repo_data,
         record_blobs_by_cid_user_prefix(cid.as_str(), user_hash).as_slice(),
+    )
+    .next()
+    .transpose()
+    .map(|entry| entry.is_some())
+}
+
+pub(super) fn is_blob_referenced(
+    repo_data: &Keyspace,
+    cid: &CidLink,
+) -> Result<bool, MetastoreError> {
+    prefix_entries(
+        repo_data,
+        record_blobs_by_cid_prefix(cid.as_str()).as_slice(),
     )
     .next()
     .transpose()

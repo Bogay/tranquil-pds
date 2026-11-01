@@ -1000,6 +1000,57 @@ impl<S: StorageIO + 'static> tranquil_db_traits::BlobRepository for MetastoreCli
         ))?;
         recv(rx).await
     }
+
+    async fn list_unreferenced_blobs(
+        &self,
+        uploaded_before: chrono::DateTime<chrono::Utc>,
+        after: Option<&CidLink>,
+        limit: i64,
+    ) -> Result<Vec<CidLink>, DbError> {
+        let (tx, rx) = oneshot::channel();
+        self.pool
+            .send(MetastoreRequest::Blob(BlobRequest::ListUnreferencedBlobs {
+                uploaded_before_ms: uploaded_before.timestamp_millis(),
+                after: after.cloned(),
+                limit: usize::try_from(limit).unwrap_or(0),
+                tx,
+            }))?;
+        recv(rx).await
+    }
+
+    async fn delete_unreferenced_blob(
+        &self,
+        cid: &CidLink,
+        uploaded_before: chrono::DateTime<chrono::Utc>,
+        delete_bytes: &tranquil_db_traits::BlobBytesDeleter,
+    ) -> Result<bool, DbError> {
+        let uploaded_before_ms = uploaded_before.timestamp_millis();
+        let (tx, rx) = oneshot::channel();
+        self.pool.send(MetastoreRequest::Blob(
+            BlobRequest::UnreferencedBlobStorageKey {
+                cid: cid.clone(),
+                uploaded_before_ms,
+                tx,
+            },
+        ))?;
+        let Some(storage_key) = recv(rx).await? else {
+            return Ok(false);
+        };
+
+        delete_bytes(storage_key)
+            .await
+            .map_err(DbError::BlobStorage)?;
+
+        let (tx, rx) = oneshot::channel();
+        self.pool.send(MetastoreRequest::Blob(
+            BlobRequest::RemoveUnreferencedBlob {
+                cid: cid.clone(),
+                uploaded_before_ms,
+                tx,
+            },
+        ))?;
+        recv(rx).await
+    }
 }
 
 #[async_trait]

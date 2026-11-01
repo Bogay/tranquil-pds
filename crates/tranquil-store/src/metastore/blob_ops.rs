@@ -5,8 +5,11 @@ use uuid::Uuid;
 
 use super::MetastoreError;
 use super::blobs::{BlobMetaValue, blob_by_cid_key, blob_by_cid_prefix};
+use super::encoding::{KeyReader, exclusive_upper_bound};
 use super::keys::UserHash;
-use super::record_blobs::{is_blob_referenced_by_user, list_user_blob_cids, user_blob_references};
+use super::record_blobs::{
+    is_blob_referenced, is_blob_referenced_by_user, list_user_blob_cids, user_blob_references,
+};
 use super::repo_meta::{RepoMetaValue, repo_meta_key};
 use super::scan::{point_lookup, prefix_entries};
 use super::user_hash::UserHashMap;
@@ -216,6 +219,87 @@ impl BlobOps {
                 let stored = self.get_blob_value(&cid)?.is_some();
                 Ok(acc.saturating_add(i64::from(stored)))
             })
+    }
+
+    fn is_collectable(
+        &self,
+        cid: &CidLink,
+        value: &BlobMetaValue,
+        uploaded_before_ms: i64,
+    ) -> Result<bool, MetastoreError> {
+        Ok(value.created_at_ms < uploaded_before_ms
+            && value.takedown_ref.is_none()
+            && !is_blob_referenced(&self.repo_data, cid)?)
+    }
+
+    pub fn list_unreferenced_blobs(
+        &self,
+        uploaded_before_ms: i64,
+        after: Option<&CidLink>,
+        limit: usize,
+    ) -> Result<Vec<CidLink>, MetastoreError> {
+        let prefix = blob_by_cid_prefix();
+        let upper = exclusive_upper_bound(prefix.as_slice())
+            .expect("blob prefix always contains non-0xFF bytes");
+        let start = match after {
+            Some(cid) => exclusive_upper_bound(blob_by_cid_key(cid.as_str()).as_slice())
+                .expect("blob key always contains non-0xFF bytes"),
+            None => prefix,
+        };
+
+        self.repo_data
+            .range(start.as_slice()..upper.as_slice())
+            .map(|guard| {
+                let (key_bytes, val_bytes) = guard.into_inner().map_err(MetastoreError::Fjall)?;
+                let mut reader = KeyReader::new(&key_bytes);
+                let cid = reader
+                    .tag()
+                    .and_then(|_| reader.string())
+                    .and_then(|c| CidLink::new(&c).ok())
+                    .ok_or(MetastoreError::CorruptData("corrupt blob key"))?;
+                let value = BlobMetaValue::deserialize(&val_bytes)
+                    .ok_or(MetastoreError::CorruptData("corrupt blob value"))?;
+                Ok((cid, value))
+            })
+            .filter_map(|entry| {
+                entry
+                    .and_then(|(cid, value)| {
+                        self.is_collectable(&cid, &value, uploaded_before_ms)
+                            .map(|collectable| collectable.then_some(cid))
+                    })
+                    .transpose()
+            })
+            .take(limit)
+            .collect()
+    }
+
+    pub fn unreferenced_blob_storage_key(
+        &self,
+        cid: &CidLink,
+        uploaded_before_ms: i64,
+    ) -> Result<Option<String>, MetastoreError> {
+        match self.get_blob_value(cid)? {
+            Some(value) if self.is_collectable(cid, &value, uploaded_before_ms)? => {
+                Ok(Some(value.storage_key))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    pub fn remove_unreferenced_blob(
+        &self,
+        cid: &CidLink,
+        uploaded_before_ms: i64,
+    ) -> Result<bool, MetastoreError> {
+        match self.unreferenced_blob_storage_key(cid, uploaded_before_ms)? {
+            Some(_) => {
+                self.repo_data
+                    .remove(blob_by_cid_key(cid.as_str()).as_slice())
+                    .map_err(MetastoreError::Fjall)?;
+                Ok(true)
+            }
+            None => Ok(false),
+        }
     }
 }
 

@@ -611,18 +611,36 @@ pub enum BlobRequest {
         repo_id: Uuid,
         tx: Tx<i64>,
     },
+    ListUnreferencedBlobs {
+        uploaded_before_ms: i64,
+        after: Option<CidLink>,
+        limit: usize,
+        tx: Tx<Vec<CidLink>>,
+    },
+    UnreferencedBlobStorageKey {
+        cid: CidLink,
+        uploaded_before_ms: i64,
+        tx: Tx<Option<String>>,
+    },
+    RemoveUnreferencedBlob {
+        cid: CidLink,
+        uploaded_before_ms: i64,
+        tx: Tx<bool>,
+    },
 }
 
 impl BlobRequest {
     fn routing(&self, user_hashes: &UserHashMap) -> Routing {
         match self {
-            Self::UpsertBlob { cid, .. } | Self::UpdateBlobTakedown { cid, .. } => {
-                key_to_routing(cid)
-            }
+            Self::UpsertBlob { cid, .. }
+            | Self::UpdateBlobTakedown { cid, .. }
+            | Self::UnreferencedBlobStorageKey { cid, .. }
+            | Self::RemoveUnreferencedBlob { cid, .. } => key_to_routing(cid),
 
             Self::GetBlobMetadata { .. }
             | Self::GetBlobWithTakedown { .. }
-            | Self::SumBlobStorage { .. } => Routing::Global,
+            | Self::SumBlobStorage { .. }
+            | Self::ListUnreferencedBlobs { .. } => Routing::Global,
 
             Self::GetReferencedBlob { repo_id, .. }
             | Self::ListReferencedBlobs { repo_id, .. }
@@ -3234,6 +3252,41 @@ fn dispatch_blob<S: StorageIO + 'static>(state: &HandlerState<S>, req: BlobReque
             let _ = tx.send(
                 blobs
                     .count_stored_record_blobs(repo_id)
+                    .map_err(metastore_to_db),
+            );
+        }
+
+        BlobRequest::ListUnreferencedBlobs {
+            uploaded_before_ms,
+            after,
+            limit,
+            tx,
+        } => {
+            let _ = tx.send(
+                blobs
+                    .list_unreferenced_blobs(uploaded_before_ms, after.as_ref(), limit)
+                    .map_err(metastore_to_db),
+            );
+        }
+        BlobRequest::UnreferencedBlobStorageKey {
+            cid,
+            uploaded_before_ms,
+            tx,
+        } => {
+            let _ = tx.send(
+                blobs
+                    .unreferenced_blob_storage_key(&cid, uploaded_before_ms)
+                    .map_err(metastore_to_db),
+            );
+        }
+        BlobRequest::RemoveUnreferencedBlob {
+            cid,
+            uploaded_before_ms,
+            tx,
+        } => {
+            let _ = tx.send(
+                blobs
+                    .remove_unreferenced_blob(&cid, uploaded_before_ms)
                     .map_err(metastore_to_db),
             );
         }
