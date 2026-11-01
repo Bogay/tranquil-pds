@@ -1,6 +1,12 @@
 use std::sync::Arc;
 use tranquil_db::PostgresRepositories;
-use tranquil_db_traits::{Backlink, BacklinkPath, CommsChannel, CommsMessageType, OutboundMessage};
+use tranquil_db_traits::{
+    Backlink, BacklinkPath, BlobStorageFuture, CommsChannel, CommsMessageType, OutboundMessage,
+    RECORD_BLOB_REFS_COMPLETE_KEY,
+};
+use tranquil_pds::repo_write_lock::BlobLocks;
+use tranquil_pds::scheduled::collect_unreferenced_blobs;
+use tranquil_storage::{BlobStorage, FilesystemBlobStorage};
 use tranquil_types::{AtUri, CidLink, Did, Handle, Nsid, Recipient, Rkey, Tid};
 use uuid::Uuid;
 
@@ -787,7 +793,11 @@ async fn parity_backlink_remove_by_repo() {
 }
 
 async fn store_blob(repos: &PostgresRepositories, cid: &CidLink, mime: &str, size: i64, key: &str) {
-    repos.blob.upsert_blob(cid, mime, size, key).await.unwrap();
+    repos
+        .blob
+        .upsert_blob(cid, mime, size, key, Box::pin(async { Ok(()) }))
+        .await
+        .unwrap();
 }
 
 async fn reference_blobs(repos: &PostgresRepositories, uid: Uuid, did: &Did, cids: &[CidLink]) {
@@ -948,6 +958,153 @@ async fn parity_blob_shared_between_repos() {
         }
         let blob = repos.blob.get_referenced_blob(other, &cid).await.unwrap();
         assert!(blob.is_none());
+    }
+}
+
+#[tokio::test]
+async fn parity_unreferenced_blob_collection() {
+    let f = ParityFixture::new().await;
+    let did = test_did("gc");
+    let (pg_uid, store_uid) = seed_repos(&f, &did, &test_handle("gc")).await;
+    let referenced = test_cid(213);
+    let unreferenced = test_cid(214);
+    let taken_down = test_cid(215);
+    let after_upload = chrono::Utc::now() + chrono::Duration::hours(1);
+    let before_upload = chrono::Utc::now() - chrono::Duration::hours(1);
+    let deleted_keys = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let recorder = Arc::clone(&deleted_keys);
+    let delete_bytes = move |key: String| -> BlobStorageFuture<'static> {
+        recorder.lock().unwrap().push(key);
+        Box::pin(async { Ok(()) })
+    };
+    let failing_delete = |_: String| -> BlobStorageFuture<'static> {
+        Box::pin(async { Err("storage unavailable".to_owned()) })
+    };
+
+    for (repos, uid) in [(&f.pg, pg_uid), (&f.store, store_uid)] {
+        store_blob(repos, &referenced, "image/png", 100, "blobs/kept.png").await;
+        store_blob(
+            repos,
+            &unreferenced,
+            "image/png",
+            100,
+            unreferenced.as_str(),
+        )
+        .await;
+        store_blob(repos, &taken_down, "image/png", 100, taken_down.as_str()).await;
+        reference_blobs(repos, uid, &did, std::slice::from_ref(&referenced)).await;
+        repos
+            .blob
+            .update_blob_takedown(&taken_down, Some("mod"))
+            .await
+            .unwrap();
+
+        let candidates = repos
+            .blob
+            .list_unreferenced_blobs(after_upload, None, 1000)
+            .await
+            .unwrap();
+        assert!(candidates.contains(&unreferenced));
+        assert!(!candidates.contains(&referenced));
+        assert!(!candidates.contains(&taken_down));
+
+        for (cid, uploaded_before) in [
+            (&referenced, after_upload),
+            (&taken_down, after_upload),
+            (&unreferenced, before_upload),
+        ] {
+            assert!(
+                !repos
+                    .blob
+                    .delete_unreferenced_blob(cid, uploaded_before, &delete_bytes)
+                    .await
+                    .unwrap()
+            );
+        }
+
+        assert!(
+            repos
+                .blob
+                .delete_unreferenced_blob(&unreferenced, after_upload, &failing_delete)
+                .await
+                .is_err()
+        );
+        assert!(
+            repos
+                .blob
+                .get_blob_metadata(&unreferenced)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            repos
+                .blob
+                .delete_unreferenced_blob(&unreferenced, after_upload, &delete_bytes)
+                .await
+                .unwrap()
+        );
+        assert!(
+            repos
+                .blob
+                .get_blob_metadata(&unreferenced)
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    let key = unreferenced.as_str().to_owned();
+    assert_eq!(*deleted_keys.lock().unwrap(), [key.clone(), key]);
+}
+
+#[tokio::test]
+async fn blob_gc_pass_collects_only_unused_blobs() {
+    let repos = create_store_repos().await;
+    let did = test_did("gcpass");
+    let dir = tempfile::tempdir().unwrap();
+    let blob_store: Arc<dyn BlobStorage> =
+        Arc::new(FilesystemBlobStorage::new(dir.path()).await.unwrap());
+    let locks = BlobLocks::new();
+    let shutdown = tokio_util::sync::CancellationToken::new();
+    let uid = seed_user(&repos, &did, &test_handle("gcpass")).await;
+    let referenced = test_cid(216);
+    let unreferenced = test_cid(217);
+    let logo = test_cid(218);
+    for cid in [&referenced, &unreferenced, &logo] {
+        store_blob(&repos, cid, "image/png", 5, cid.as_str()).await;
+        blob_store.put(cid.as_str(), b"bytes").await.unwrap();
+    }
+    reference_blobs(&repos, uid, &did, std::slice::from_ref(&referenced)).await;
+    repos
+        .infra
+        .upsert_server_config("logo_cid", logo.as_str())
+        .await
+        .unwrap();
+    let after_upload = chrono::Utc::now() + chrono::Duration::hours(1);
+    let collect = || {
+        collect_unreferenced_blobs(
+            repos.infra.as_ref(),
+            repos.blob.as_ref(),
+            Arc::clone(&blob_store),
+            &locks,
+            after_upload,
+            &shutdown,
+        )
+    };
+
+    assert_eq!(collect().await.unwrap(), 0, "waits for the backfill marker");
+
+    repos
+        .infra
+        .upsert_server_config(RECORD_BLOB_REFS_COMPLETE_KEY, "1")
+        .await
+        .unwrap();
+    assert_eq!(collect().await.unwrap(), 1);
+
+    assert!(blob_store.get(unreferenced.as_str()).await.is_err());
+    for cid in [&referenced, &logo] {
+        assert!(blob_store.get(cid.as_str()).await.is_ok());
     }
 }
 

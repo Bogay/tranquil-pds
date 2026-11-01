@@ -401,6 +401,63 @@ mod tests {
     }
 
     #[test]
+    fn only_old_unreferenced_blobs_without_takedowns_are_collectable() {
+        let (_dir, ms) = open_fresh();
+        let ops = ms.blob_ops();
+        let (_, hash) = setup_user(&ms, "a");
+        let referenced = test_cid_link(10);
+        let taken_down = test_cid_link(11);
+        let unreferenced = test_cid_link(12);
+        [&referenced, &taken_down, &unreferenced]
+            .iter()
+            .for_each(|cid| ops.upsert_blob(cid, "image/png", 10, "k").unwrap());
+        reference(&ms, hash, "r1", std::slice::from_ref(&referenced));
+        let later = chrono::Utc::now().timestamp_millis() + 1000;
+
+        assert!(ops.list_unreferenced_blobs(0, None, 10).unwrap().is_empty());
+        assert_eq!(
+            ops.list_unreferenced_blobs(later, None, 10).unwrap(),
+            vec![unreferenced.clone()]
+        );
+        assert!(
+            ops.list_unreferenced_blobs(later, Some(&unreferenced), 10)
+                .unwrap()
+                .is_empty()
+        );
+
+        assert!(!ops.remove_unreferenced_blob(&referenced, later).unwrap());
+        assert!(!ops.remove_unreferenced_blob(&taken_down, later).unwrap());
+        assert!(ops.remove_unreferenced_blob(&unreferenced, later).unwrap());
+        assert!(ops.get_blob_metadata(&unreferenced).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_blob_is_collectable_after_its_last_reference_goes() {
+        let (_dir, ms) = open_fresh();
+        let ops = ms.blob_ops();
+        let (_, hash_a) = setup_user(&ms, "a");
+        let (_, hash_b) = setup_user(&ms, "b");
+        let cid = test_cid_link(13);
+        ops.upsert_blob(&cid, "image/png", 10, "k").unwrap();
+        reference(&ms, hash_a, "r1", std::slice::from_ref(&cid));
+        reference(&ms, hash_b, "r1", std::slice::from_ref(&cid));
+        let later = chrono::Utc::now().timestamp_millis() + 1000;
+
+        reference(&ms, hash_a, "r1", &[]);
+        assert!(
+            ops.list_unreferenced_blobs(later, None, 10)
+                .unwrap()
+                .is_empty()
+        );
+
+        reference(&ms, hash_b, "r1", &[]);
+        assert_eq!(
+            ops.list_unreferenced_blobs(later, None, 10).unwrap(),
+            vec![cid]
+        );
+    }
+
+    #[test]
     fn referenced_blob_is_served_only_for_referencing_repos() {
         let (_dir, ms) = open_fresh();
         let ops = ms.blob_ops();
