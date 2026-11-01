@@ -321,7 +321,7 @@ async fn repo_blob_refs(
                 .and_then(|b| serde_ipld_dagcbor::from_slice::<Ipld>(b).ok());
             match record_ipld {
                 Some(ipld) => refs.extend(
-                    crate::sync::import::find_blob_refs_ipld(&ipld, 0)
+                    crate::sync::import::find_blob_refs_ipld(&ipld)
                         .into_iter()
                         .map(|blob_ref| (uri.clone(), blob_ref.cid)),
                 ),

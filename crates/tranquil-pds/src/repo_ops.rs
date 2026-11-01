@@ -116,7 +116,7 @@ pub async fn get_current_root_cid(state: &AppState, user_id: Uuid) -> Result<Com
 }
 
 pub fn extract_blob_cids(record: &Value) -> Vec<crate::types::CidLink> {
-    crate::sync::import::find_blob_refs(record, 0)
+    crate::sync::import::find_blob_refs(record)
         .into_iter()
         .map(|b| b.cid)
         .collect()
@@ -1185,7 +1185,7 @@ fn record_blob_cids(
     })?;
     let record: Ipld = serde_ipld_dagcbor::from_slice(bytes)
         .map_err(|e| CommitError::RecordSerializationFailed(e.to_string()))?;
-    Ok(crate::sync::import::find_blob_refs_ipld(&record, 0)
+    Ok(crate::sync::import::find_blob_refs_ipld(&record)
         .into_iter()
         .map(|b| b.cid)
         .collect())

@@ -77,15 +77,9 @@ pub async fn parse_car(data: &[u8]) -> Result<(Cid, HashMap<Cid, Bytes>), Import
     Ok((root, blocks))
 }
 
-pub fn find_blob_refs_ipld(value: &Ipld, depth: usize) -> Vec<BlobRef> {
-    if depth > 32 {
-        return vec![];
-    }
+pub fn find_blob_refs_ipld(value: &Ipld) -> Vec<BlobRef> {
     match value {
-        Ipld::List(arr) => arr
-            .iter()
-            .flat_map(|v| find_blob_refs_ipld(v, depth + 1))
-            .collect(),
+        Ipld::List(arr) => arr.iter().flat_map(find_blob_refs_ipld).collect(),
         Ipld::Map(obj) => {
             if let Some(Ipld::String(type_str)) = obj.get("$type")
                 && type_str == "blob"
@@ -114,23 +108,15 @@ pub fn find_blob_refs_ipld(value: &Ipld, depth: usize) -> Vec<BlobRef> {
                     }];
                 }
             }
-            obj.values()
-                .flat_map(|v| find_blob_refs_ipld(v, depth + 1))
-                .collect()
+            obj.values().flat_map(find_blob_refs_ipld).collect()
         }
         _ => vec![],
     }
 }
 
-pub fn find_blob_refs(value: &JsonValue, depth: usize) -> Vec<BlobRef> {
-    if depth > 32 {
-        return vec![];
-    }
+pub fn find_blob_refs(value: &JsonValue) -> Vec<BlobRef> {
     match value {
-        JsonValue::Array(arr) => arr
-            .iter()
-            .flat_map(|v| find_blob_refs(v, depth + 1))
-            .collect(),
+        JsonValue::Array(arr) => arr.iter().flat_map(find_blob_refs).collect(),
         JsonValue::Object(obj) => {
             if let Some(JsonValue::String(type_str)) = obj.get("$type")
                 && type_str == "blob"
@@ -147,9 +133,7 @@ pub fn find_blob_refs(value: &JsonValue, depth: usize) -> Vec<BlobRef> {
                     mime_type: mime,
                 }];
             }
-            obj.values()
-                .flat_map(|v| find_blob_refs(v, depth + 1))
-                .collect()
+            obj.values().flat_map(find_blob_refs).collect()
         }
         _ => vec![],
     }
@@ -225,7 +209,7 @@ fn walk_mst_node(
                     && let Some(record_block) = blocks.get(&record_cid)
                     && let Ok(record_value) = serde_ipld_dagcbor::from_slice::<Ipld>(record_block)
                 {
-                    let blob_refs = find_blob_refs_ipld(&record_value, 0);
+                    let blob_refs = find_blob_refs_ipld(&record_value);
                     let parts: Vec<&str> = full_key.split('/').collect();
                     let parsed = match parts.len() >= 2 {
                         true => Nsid::new(parts[..parts.len() - 1].join("/"))
@@ -387,7 +371,7 @@ mod tests {
                 ]
             }
         });
-        let blob_refs = find_blob_refs(&record, 0);
+        let blob_refs = find_blob_refs(&record);
         assert_eq!(blob_refs.len(), 1);
         assert_eq!(
             blob_refs[0].cid,
@@ -402,25 +386,21 @@ mod tests {
             "$type": "app.bsky.feed.post",
             "text": "Hello world"
         });
-        let blob_refs = find_blob_refs(&record, 0);
+        let blob_refs = find_blob_refs(&record);
         assert!(blob_refs.is_empty());
     }
 
     #[test]
-    fn test_find_blob_refs_depth_limit() {
-        fn deeply_nested(depth: usize) -> JsonValue {
-            if depth == 0 {
-                serde_json::json!({
-                    "$type": "blob",
-                    "ref": { "$link": "bafkreitest" },
-                    "mimeType": "image/png"
-                })
-            } else {
-                serde_json::json!({ "nested": deeply_nested(depth - 1) })
-            }
-        }
-        let deep = deeply_nested(40);
-        let blob_refs = find_blob_refs(&deep, 0);
-        assert!(blob_refs.is_empty());
+    fn test_find_blob_refs_in_deeply_nested_record() {
+        let blob = serde_json::json!({
+            "$type": "blob",
+            "ref": { "$link": "bafkreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku" },
+            "mimeType": "image/png"
+        });
+        let deep = (0..40).fold(blob, |inner, _| serde_json::json!({ "nested": inner }));
+        assert_eq!(find_blob_refs(&deep).len(), 1);
+
+        let deep_ipld: Ipld = serde_json::from_value(deep).unwrap();
+        assert_eq!(find_blob_refs_ipld(&deep_ipld).len(), 1);
     }
 }
