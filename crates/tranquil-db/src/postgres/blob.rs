@@ -1,7 +1,9 @@
 use async_trait::async_trait;
+use chrono::{DateTime, Utc};
 use sqlx::PgPool;
 use tranquil_db_traits::{
-    BlobMetadata, BlobRepository, BlobStorageFuture, BlobWithTakedown, DbError, MissingBlobInfo,
+    BlobBytesDeleter, BlobMetadata, BlobRepository, BlobStorageFuture, BlobWithTakedown, DbError,
+    MissingBlobInfo,
 };
 use tranquil_types::{CidLink, Did, Tid};
 use uuid::Uuid;
@@ -253,5 +255,70 @@ impl BlobRepository for PostgresBlobRepository {
         .map_err(map_sqlx_error)?;
 
         Ok(result)
+    }
+
+    async fn list_unreferenced_blobs(
+        &self,
+        uploaded_before: DateTime<Utc>,
+        after: Option<&CidLink>,
+        limit: i64,
+    ) -> Result<Vec<CidLink>, DbError> {
+        let after_val = after.map_or("", CidLink::as_str);
+        let results = sqlx::query_scalar!(
+            r#"SELECT b.cid FROM blobs b
+                    WHERE b.created_at < $1
+                      AND b.cid > $2
+                      AND b.takedown_ref IS NULL
+                      AND NOT EXISTS (SELECT 1 FROM record_blobs rb WHERE rb.blob_cid = b.cid)
+                    ORDER BY b.cid ASC
+                    LIMIT $3"#,
+            uploaded_before,
+            after_val,
+            limit
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(map_sqlx_error)?;
+
+        column_vec(results, col::BLOBS_CID)
+    }
+
+    async fn delete_unreferenced_blob(
+        &self,
+        cid: &CidLink,
+        uploaded_before: DateTime<Utc>,
+        delete_bytes: &BlobBytesDeleter,
+    ) -> Result<bool, DbError> {
+        let mut tx = self.pool.begin().await.map_err(map_sqlx_error)?;
+
+        let storage_key = sqlx::query_scalar!(
+            r#"SELECT b.storage_key FROM blobs b
+                    WHERE b.cid = $1
+                      AND b.created_at < $2
+                      AND b.takedown_ref IS NULL
+                      AND NOT EXISTS (SELECT 1 FROM record_blobs rb WHERE rb.blob_cid = b.cid)
+                    FOR UPDATE SKIP LOCKED"#,
+            cid.as_str(),
+            uploaded_before
+        )
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(map_sqlx_error)?;
+
+        let Some(storage_key) = storage_key else {
+            return Ok(false);
+        };
+
+        delete_bytes(storage_key)
+            .await
+            .map_err(DbError::BlobStorage)?;
+
+        sqlx::query!("DELETE FROM blobs WHERE cid = $1", cid.as_str())
+            .execute(&mut *tx)
+            .await
+            .map_err(map_sqlx_error)?;
+
+        tx.commit().await.map_err(map_sqlx_error)?;
+        Ok(true)
     }
 }
