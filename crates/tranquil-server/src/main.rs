@@ -331,6 +331,10 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     let scheduled_handle = tokio::spawn(start_scheduled_tasks(
         state.repos.user.clone(),
+        state.repos.infra.clone(),
+        state.repos.blob.clone(),
+        state.blob_store.clone(),
+        state.blob_locks.clone(),
         state.repos.sso.clone(),
         state.repos.repo.clone(),
         state.block_store.clone(),

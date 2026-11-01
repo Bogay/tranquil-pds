@@ -785,6 +785,14 @@
 # Default value: 3600
 #delete_check_interval_secs = 3600
 
+# Interval in seconds between blob GC runs, deleting unreferenced blobs.
+# Set to 0 to disable.
+#
+# Can also be specified via environment variable `BLOB_GC_INTERVAL_SECS`.
+#
+# Default value: 3600
+#blob_gc_interval_secs = 3600
+
 # Interval in seconds between data file compaction scans (tranquil-store only).
 # Set to 0 to disable.
 #

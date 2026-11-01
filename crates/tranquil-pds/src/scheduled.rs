@@ -12,13 +12,16 @@ use tokio::time::interval;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, error, info, warn};
 use tranquil_db_traits::{
-    InfraRepository, RECORD_BLOB_REFS_COMPLETE_KEY, RepoRepository, SsoRepository, UserRepository,
+    BlobRepository, BlobStorageFuture, InfraRepository, RECORD_BLOB_REFS_COMPLETE_KEY,
+    RepoRepository, SsoRepository, UserRepository,
 };
+use tranquil_storage::BlobStorage;
 use tranquil_store::blockstore::CidBytes;
 use tranquil_store::bloom::BloomFilter;
 use tranquil_types::{AtUri, CidLink, Did};
 
 use crate::repo::AnyBlockStore;
+use crate::repo_write_lock::BlobLocks;
 use crate::sync::car::encode_car_header;
 
 async fn process_repo_rev(
@@ -371,9 +374,72 @@ pub async fn backfill_record_blob_refs(
     Ok(())
 }
 
+const BLOB_GC_GRACE_HOURS: i64 = 6;
+const BLOB_GC_BATCH_SIZE: i64 = 500;
+
+pub async fn collect_unreferenced_blobs(
+    infra_repo: &dyn InfraRepository,
+    blob_repo: &dyn BlobRepository,
+    blob_store: Arc<dyn BlobStorage>,
+    blob_locks: &BlobLocks,
+    uploaded_before: chrono::DateTime<chrono::Utc>,
+    shutdown: &CancellationToken,
+) -> anyhow::Result<u64> {
+    if infra_repo
+        .get_server_config(RECORD_BLOB_REFS_COMPLETE_KEY)
+        .await
+        .context("failed to read record blob refs marker")?
+        .is_none()
+    {
+        debug!("Record blob refs are not complete, skipping blob GC");
+        return Ok(0);
+    }
+
+    let logo_cid = infra_repo
+        .get_server_config("logo_cid")
+        .await
+        .context("failed to read logo_cid")?;
+    let delete_bytes = move |key: String| -> BlobStorageFuture<'static> {
+        let blob_store = Arc::clone(&blob_store);
+        Box::pin(async move { blob_store.delete(&key).await.map_err(|e| e.to_string()) })
+    };
+
+    let mut deleted = 0u64;
+    let mut after: Option<CidLink> = None;
+    while !shutdown.is_cancelled() {
+        let candidates = blob_repo
+            .list_unreferenced_blobs(uploaded_before, after.as_ref(), BLOB_GC_BATCH_SIZE)
+            .await
+            .context("failed to list unreferenced blobs")?;
+        let Some(last) = candidates.last().cloned() else {
+            break;
+        };
+        for cid in candidates
+            .iter()
+            .filter(|cid| logo_cid.as_deref() != Some(cid.as_str()))
+        {
+            let _guard = blob_locks.lock(cid.clone()).await;
+            match blob_repo
+                .delete_unreferenced_blob(cid, uploaded_before, &delete_bytes)
+                .await
+            {
+                Ok(true) => deleted += 1,
+                Ok(false) => {}
+                Err(e) => warn!(cid = %cid, error = %e, "Failed to collect blob"),
+            }
+        }
+        after = Some(last);
+    }
+    Ok(deleted)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn start_scheduled_tasks(
     user_repo: Arc<dyn UserRepository>,
+    infra_repo: Arc<dyn InfraRepository>,
+    blob_repo: Arc<dyn BlobRepository>,
+    blob_store: Arc<dyn BlobStorage>,
+    blob_locks: Arc<BlobLocks>,
     sso_repo: Arc<dyn SsoRepository>,
     repo_repo: Arc<dyn RepoRepository>,
     block_store: AnyBlockStore,
@@ -382,6 +448,8 @@ pub async fn start_scheduled_tasks(
 ) {
     let cfg = tranquil_config::get();
     let check_interval = Duration::from_secs(cfg.scheduled.delete_check_interval_secs);
+    let blob_gc_enabled = cfg.scheduled.blob_gc_interval_secs > 0;
+    let blob_gc_interval = Duration::from_secs(cfg.scheduled.blob_gc_interval_secs.max(60));
     let compaction_enabled = cfg.scheduled.compaction_interval_secs > 0;
     let reachability_enabled = cfg.scheduled.reachability_walk_interval_secs > 0;
     let archival_enabled_secs = cfg.scheduled.archival_interval_secs > 0;
@@ -431,6 +499,8 @@ pub async fn start_scheduled_tasks(
 
     info!(
         check_interval_secs = check_interval.as_secs(),
+        blob_gc_enabled,
+        blob_gc_interval_secs = cfg.scheduled.blob_gc_interval_secs,
         compaction_enabled,
         compaction_interval_secs = cfg.scheduled.compaction_interval_secs,
         reachability_enabled,
@@ -444,6 +514,9 @@ pub async fn start_scheduled_tasks(
 
     let mut ticker = interval(check_interval);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
+    let mut blob_gc_ticker = interval(blob_gc_interval);
+    blob_gc_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
     let mut compaction_ticker = interval(compaction_interval);
     compaction_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -508,6 +581,23 @@ pub async fn start_scheduled_tasks(
                     }
                 }
             }
+
+            _ = blob_gc_ticker.tick(), if blob_gc_enabled => {
+                let uploaded_before = chrono::Utc::now() - chrono::Duration::hours(BLOB_GC_GRACE_HOURS);
+                match collect_unreferenced_blobs(
+                    infra_repo.as_ref(),
+                    blob_repo.as_ref(),
+                    Arc::clone(&blob_store),
+                    &blob_locks,
+                    uploaded_before,
+                    &shutdown,
+                ).await {
+                    Ok(deleted) if deleted > 0 => info!(deleted, "Blob GC pass complete"),
+                    Ok(_) => {},
+                    Err(e) => error!("Blob GC error: {e:#}"),
+                }
+            }
+
             _ = compaction_ticker.tick(), if compaction_enabled => {
                 if let Some(store) = block_store.as_tranquil_store() {
                     let store = store.clone();
