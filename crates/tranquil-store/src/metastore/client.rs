@@ -855,7 +855,9 @@ impl<S: StorageIO + 'static> tranquil_db_traits::BlobRepository for MetastoreCli
         mime_type: &str,
         size_bytes: i64,
         storage_key: &str,
+        store_bytes: tranquil_db_traits::BlobStorageFuture<'_>,
     ) -> Result<(), DbError> {
+        store_bytes.await.map_err(DbError::BlobStorage)?;
         let (tx, rx) = oneshot::channel();
         self.pool
             .send(MetastoreRequest::Blob(BlobRequest::UpsertBlob {

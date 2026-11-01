@@ -13,6 +13,7 @@ use serde_json::json;
 use std::pin::Pin;
 use std::sync::LazyLock;
 use tracing::{debug, error, info, warn};
+use tranquil_db_traits::BlobStorageFuture;
 use tranquil_pds::api::error::{ApiError, DbResultExt};
 use tranquil_pds::auth::{Auth, AuthAny, NotTakendown, Permissive, VerifyScope};
 use tranquil_pds::delegation::DelegationActionType;
@@ -151,11 +152,14 @@ pub async fn upload_blob(
         size, cid_str
     );
 
-    if let Err(e) = state.blob_store.copy(&temp_key, &storage_key).await {
-        let _ = state.blob_store.delete(&temp_key).await;
-        error!("Failed to copy blob to final location: {:?}", e);
-        return Err(ApiError::InternalError(Some("Failed to store blob".into())));
-    }
+    let _blob_guard = state.blob_locks.lock(cid_link.clone()).await;
+    let store_bytes: BlobStorageFuture<'_> = Box::pin(async {
+        state
+            .blob_store
+            .copy(&temp_key, &storage_key)
+            .await
+            .map_err(|e| e.to_string())
+    });
 
     if let Err(e) = state
         .repos
@@ -165,12 +169,15 @@ pub async fn upload_blob(
             &mime_type,
             i64::try_from(size).unwrap_or(i64::MAX),
             &storage_key,
+            store_bytes,
         )
         .await
     {
         let _ = state.blob_store.delete(&temp_key).await;
-        error!("Failed to insert blob record: {:?}", e);
-        return Err(ApiError::InternalError(None));
+        error!("Failed to insert blob: {:?}", e);
+        return Err(ApiError::InternalError(Some(
+            "Failed to insert blob".into(),
+        )));
     }
 
     let _ = state.blob_store.delete(&temp_key).await;

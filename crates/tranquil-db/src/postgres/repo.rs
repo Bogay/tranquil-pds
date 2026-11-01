@@ -1452,7 +1452,7 @@ impl RepoRepository for PostgresRepoRepository {
         referenced_blobs.dedup();
         if !referenced_blobs.is_empty() {
             let stored: Vec<String> = sqlx::query_scalar(
-                "SELECT cid FROM blobs WHERE cid = ANY($1) AND takedown_ref IS NULL",
+                "SELECT cid FROM blobs WHERE cid = ANY($1) AND takedown_ref IS NULL FOR SHARE",
             )
             .bind(&referenced_blobs)
             .fetch_all(&mut *tx)

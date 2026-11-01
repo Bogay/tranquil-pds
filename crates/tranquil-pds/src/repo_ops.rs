@@ -1026,6 +1026,15 @@ pub async fn commit_and_log(
         })
         .collect::<Result<_, CommitError>>()?;
 
+    let _blob_guards = state
+        .blob_locks
+        .lock_all(
+            record_upserts
+                .iter()
+                .flat_map(|u| u.blob_cids.iter().cloned()),
+        )
+        .await;
+
     let record_deletes: Vec<RecordDelete> = final_ops
         .values()
         .filter_map(|op| match op {

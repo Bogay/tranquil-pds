@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use sqlx::PgPool;
 use tranquil_db_traits::{
-    BlobMetadata, BlobRepository, BlobWithTakedown, DbError, MissingBlobInfo,
+    BlobMetadata, BlobRepository, BlobStorageFuture, BlobWithTakedown, DbError, MissingBlobInfo,
 };
 use tranquil_types::{CidLink, Did, Tid};
 use uuid::Uuid;
@@ -28,7 +28,9 @@ impl BlobRepository for PostgresBlobRepository {
         mime_type: &str,
         size_bytes: i64,
         storage_key: &str,
+        store_bytes: BlobStorageFuture<'_>,
     ) -> Result<(), DbError> {
+        let mut tx = self.pool.begin().await.map_err(map_sqlx_error)?;
         sqlx::query!(
             r#"INSERT INTO blobs (cid, mime_type, size_bytes, storage_key)
                VALUES ($1, $2, $3, $4)
@@ -38,11 +40,13 @@ impl BlobRepository for PostgresBlobRepository {
             size_bytes,
             storage_key
         )
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await
         .map_err(map_sqlx_error)?;
 
-        Ok(())
+        store_bytes.await.map_err(DbError::BlobStorage)?;
+
+        tx.commit().await.map_err(map_sqlx_error)
     }
 
     async fn get_blob_metadata(&self, cid: &CidLink) -> Result<Option<BlobMetadata>, DbError> {
