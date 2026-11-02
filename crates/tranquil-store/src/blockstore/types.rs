@@ -55,7 +55,7 @@ impl EpochCounter {
     pub fn advance(&self) -> CommitEpoch {
         let prev = self
             .0
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |v| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |v| {
                 Some(v.saturating_add(1))
             })
             .unwrap_or(u64::MAX);

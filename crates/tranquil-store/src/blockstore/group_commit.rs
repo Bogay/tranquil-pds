@@ -35,7 +35,7 @@ impl FileIdAllocator {
     pub fn allocate(&self) -> DataFileId {
         let id = self
             .next
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_add(1))
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_add(1))
             .expect("FileIdAllocator overflow: exhausted u32 file ID space");
         DataFileId::new(id)
     }
