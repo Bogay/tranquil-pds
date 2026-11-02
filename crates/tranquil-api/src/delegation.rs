@@ -10,7 +10,7 @@ use tranquil_pds::api::error::ApiError;
 use tranquil_pds::api::{
     AccountsOutput, AuditLogOutput, ControllersOutput, PresetsOutput, SuccessResponse,
 };
-use tranquil_pds::auth::{Active, Auth};
+use tranquil_pds::auth::{AccountControl, Active, Auth};
 use tranquil_pds::delegation::{
     DelegationActionType, IdentityResolutionError, SCOPE_PRESETS, ValidatedDelegationScope,
     verify_can_add_controllers, verify_can_control_accounts,
@@ -60,7 +60,7 @@ pub struct AddControllerInput {
 
 pub async fn add_controller(
     State(state): State<AppState>,
-    auth: Auth<Active>,
+    auth: Auth<AccountControl<Active>>,
     Json(input): Json<AddControllerInput>,
 ) -> Result<Json<SuccessResponse>, ApiError> {
     let resolved = tranquil_pds::delegation::resolve_identity(&state, &input.controller_did)
@@ -158,7 +158,7 @@ pub struct RemoveControllerInput {
 
 pub async fn remove_controller(
     State(state): State<AppState>,
-    auth: Auth<Active>,
+    auth: Auth<AccountControl<Active>>,
     Json(input): Json<RemoveControllerInput>,
 ) -> Result<Json<SuccessResponse>, ApiError> {
     match state
@@ -219,7 +219,7 @@ pub struct UpdateControllerScopesInput {
 
 pub async fn update_controller_scopes(
     State(state): State<AppState>,
-    auth: Auth<Active>,
+    auth: Auth<AccountControl<Active>>,
     Json(input): Json<UpdateControllerScopesInput>,
 ) -> Result<Json<SuccessResponse>, ApiError> {
     match state
@@ -355,7 +355,7 @@ pub struct CreateDelegatedAccountOutput {
 pub async fn create_delegated_account(
     State(state): State<AppState>,
     _rate_limit: RateLimited<AccountCreationLimit>,
-    auth: Auth<Active>,
+    auth: Auth<AccountControl<Active>>,
     Json(input): Json<CreateDelegatedAccountInput>,
 ) -> Result<Json<CreateDelegatedAccountOutput>, ApiError> {
     let can_control = verify_can_control_accounts(&state, &auth).await?;

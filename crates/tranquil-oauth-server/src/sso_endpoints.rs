@@ -12,8 +12,10 @@ use tranquil_types::RequestId;
 use tranquil_pds::api::error::ApiError;
 use tranquil_pds::api::invite::check_registration_invite;
 use tranquil_pds::auth::extractor::extract_auth_token_from_header;
+use tranquil_pds::auth::scope_check::check_account_scope;
 use tranquil_pds::auth::{generate_app_password, validate_bearer_token_cached};
 use tranquil_pds::oauth::AuthStage;
+use tranquil_pds::oauth::scopes::{AccountAction, AccountAttr};
 use tranquil_pds::rate_limit::{
     AccountCreationLimit, RateLimited, SsoCallbackLimit, SsoInitiateLimit, SsoUnlinkLimit,
     check_user_rate_limit_with_message,
@@ -112,6 +114,14 @@ pub async fn sso_initiate(
             )
             .await
             .map_err(|_| ApiError::SsoNotAuthenticated)?;
+
+            check_account_scope(
+                &auth_user.auth_source,
+                auth_user.scope.as_deref(),
+                AccountAttr::Wildcard,
+                AccountAction::Manage,
+            )?;
+
             Some(auth_user.did)
         }
         SsoAction::Register if is_standalone => None,
@@ -713,7 +723,7 @@ pub struct UnlinkAccountResponse {
 
 pub async fn unlink_account(
     State(state): State<AppState>,
-    auth: tranquil_pds::auth::Auth<tranquil_pds::auth::Active>,
+    auth: tranquil_pds::auth::Auth<tranquil_pds::auth::AccountControl<tranquil_pds::auth::Active>>,
     Json(input): Json<UnlinkAccountRequest>,
 ) -> Result<Json<UnlinkAccountResponse>, ApiError> {
     let _rate_limit = check_user_rate_limit_with_message::<SsoUnlinkLimit>(

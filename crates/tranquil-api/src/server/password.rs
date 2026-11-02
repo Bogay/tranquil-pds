@@ -5,8 +5,8 @@ use tracing::{error, info, warn};
 use tranquil_pds::api::error::{ApiError, DbResultExt};
 use tranquil_pds::api::{EmptyResponse, HasPasswordResponse, PasswordResetOutput, SuccessResponse};
 use tranquil_pds::auth::{
-    Active, Auth, NormalizedLoginIdentifier, require_legacy_session_mfa, require_reauth_window,
-    require_reauth_window_if_available,
+    AccountControl, Active, Auth, NormalizedLoginIdentifier, require_legacy_session_mfa,
+    require_reauth_window, require_reauth_window_if_available,
 };
 use tranquil_pds::rate_limit::{PasswordResetLimit, RateLimited, ResetPasswordLimit};
 use tranquil_pds::state::AppState;
@@ -219,7 +219,7 @@ pub struct ChangePasswordInput {
 
 pub async fn change_password(
     State(state): State<AppState>,
-    auth: Auth<Active>,
+    auth: Auth<AccountControl<Active>>,
     Json(input): Json<ChangePasswordInput>,
 ) -> Result<Json<EmptyResponse>, ApiError> {
     use tranquil_pds::auth::verify_password_mfa;
@@ -277,7 +277,7 @@ pub async fn get_password_status(
 
 pub async fn remove_password(
     State(state): State<AppState>,
-    auth: Auth<Active>,
+    auth: Auth<AccountControl<Active>>,
 ) -> Result<Json<SuccessResponse>, ApiError> {
     let session_mfa = require_legacy_session_mfa(&state, &auth).await?;
 
@@ -328,7 +328,7 @@ pub struct SetPasswordInput {
 
 pub async fn set_password(
     State(state): State<AppState>,
-    auth: Auth<Active>,
+    auth: Auth<AccountControl<Active>>,
     Json(input): Json<SetPasswordInput>,
 ) -> Result<Json<SuccessResponse>, ApiError> {
     let reauth_mfa = require_reauth_window_if_available(&state, &auth).await?;

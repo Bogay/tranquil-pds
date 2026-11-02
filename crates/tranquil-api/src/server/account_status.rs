@@ -13,7 +13,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use tracing::{debug, error, info, warn};
 use tranquil_pds::api::EmptyResponse;
 use tranquil_pds::api::error::{ApiError, DbResultExt};
-use tranquil_pds::auth::{Auth, NotTakendown, Permissive, require_legacy_session_mfa};
+use tranquil_pds::auth::{
+    AccountControl, Auth, NotTakendown, Permissive, require_legacy_session_mfa,
+};
 use tranquil_pds::cache::Cache;
 use tranquil_pds::oauth::scopes::{AccountAction, AccountAttr};
 use tranquil_pds::plc::PlcClient;
@@ -565,7 +567,7 @@ pub async fn deactivate_account(
 
 pub async fn request_account_delete(
     State(state): State<AppState>,
-    auth: Auth<NotTakendown>,
+    auth: Auth<AccountControl<NotTakendown>>,
 ) -> Result<Json<EmptyResponse>, ApiError> {
     let session_mfa = require_legacy_session_mfa(&state, &auth).await?;
 

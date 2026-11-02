@@ -292,7 +292,7 @@ pub async fn establish_session(
     State(state): State<AppState>,
     headers: HeaderMap,
     client_ip: ClientIp,
-    auth: tranquil_pds::auth::Auth<tranquil_pds::auth::Active>,
+    auth: tranquil_pds::auth::Auth<tranquil_pds::auth::AccountControl<tranquil_pds::auth::Active>>,
 ) -> Response {
     let did = &auth.did;
 

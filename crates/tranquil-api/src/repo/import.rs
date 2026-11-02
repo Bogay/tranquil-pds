@@ -7,6 +7,7 @@ use tracing::{debug, error, info, warn};
 use tranquil_pds::api::EmptyResponse;
 use tranquil_pds::api::error::{ApiError, DbResultExt};
 use tranquil_pds::auth::{Auth, NotTakendown};
+use tranquil_pds::oauth::scopes::{AccountAction, AccountAttr};
 use tranquil_pds::repo_ops::create_signed_commit;
 use tranquil_pds::state::AppState;
 use tranquil_pds::sync::import::{ImportError, apply_import, parse_car};
@@ -48,6 +49,7 @@ pub async fn import_repo(
     auth: Auth<NotTakendown>,
     body: Bytes,
 ) -> Result<Json<EmptyResponse>, ApiError> {
+    auth.check_account_scope(AccountAttr::Repo, AccountAction::Manage)?;
     let accepting_imports = tranquil_config::get().import.accepting;
     if !accepting_imports {
         return Err(ApiError::InvalidRequest(

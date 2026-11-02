@@ -122,11 +122,11 @@ pub async fn get_service_auth(
         ) {
             return e.into_response();
         }
-    } else if auth.is_oauth() {
+    } else if auth.needs_scope_check() {
         let permissions = auth.permissions();
         if !permissions.has_full_access() {
             return ApiError::InvalidRequest(
-                "OAuth tokens with granular scopes must specify an lxm parameter".into(),
+                "Tokens with granular scopes must specify an lxm parameter".into(),
             )
             .into_response();
         }

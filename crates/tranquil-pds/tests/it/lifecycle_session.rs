@@ -765,3 +765,136 @@ async fn test_app_password_explicit_scopes_respected() {
         "App password with only transition:generic should not access chat"
     );
 }
+
+const READ_ONLY_SCOPES: &str =
+    "rpc:app.bsky.*?aud=* rpc:chat.bsky.*?aud=* account:status?action=read";
+const POST_ONLY_SCOPES: &str = "repo:app.bsky.feed.post?action=create blob:*/*";
+
+async fn post_record(client: &reqwest::Client, did: &str, jwt: &str) -> reqwest::Response {
+    client
+        .post(format!(
+            "{}/xrpc/com.atproto.repo.createRecord",
+            base_url().await
+        ))
+        .bearer_auth(jwt)
+        .json(&json!({
+            "repo": did,
+            "collection": "app.bsky.feed.post",
+            "record": {
+                "$type": "app.bsky.feed.post",
+                "text": "scope test",
+                "createdAt": Utc::now().to_rfc3339()
+            }
+        }))
+        .send()
+        .await
+        .expect("Failed to call createRecord")
+}
+
+#[tokio::test]
+async fn test_app_password_read_only_cannot_write() {
+    let client = client();
+    let base = base_url().await;
+    let (did, jwt) = setup_new_user("appscope-readonly").await;
+    let (app_jwt, _) = create_app_password_session(
+        &client,
+        &did,
+        &jwt,
+        "read-only",
+        json!({ "name": "ReadOnlyApp", "scopes": READ_ONLY_SCOPES }),
+    )
+    .await;
+
+    assert_eq!(
+        post_record(&client, &did, &app_jwt).await.status(),
+        StatusCode::FORBIDDEN
+    );
+
+    let service_auth = client
+        .get(format!("{}/xrpc/com.atproto.server.getServiceAuth", base))
+        .bearer_auth(&app_jwt)
+        .query(&[("aud", "did:web:api.bsky.app")])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(service_auth.status(), StatusCode::BAD_REQUEST);
+
+    let mint = client
+        .post(format!(
+            "{}/xrpc/com.atproto.server.createAppPassword",
+            base
+        ))
+        .bearer_auth(&app_jwt)
+        .json(&json!({ "name": "Escalated" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(mint.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn test_app_password_post_only_is_limited_to_its_scope() {
+    let client = client();
+    let base = base_url().await;
+    let (did, jwt) = setup_new_user("appscope-postonly").await;
+    let (app_jwt, _) = create_app_password_session(
+        &client,
+        &did,
+        &jwt,
+        "post-only",
+        json!({ "name": "PostOnlyApp", "scopes": POST_ONLY_SCOPES }),
+    )
+    .await;
+
+    let created = post_record(&client, &did, &app_jwt).await;
+    assert_eq!(created.status(), StatusCode::OK);
+    let created: Value = created.json().await.unwrap();
+    let rkey = created["uri"].as_str().unwrap().rsplit('/').next().unwrap();
+
+    let delete = client
+        .post(format!("{}/xrpc/com.atproto.repo.deleteRecord", base))
+        .bearer_auth(&app_jwt)
+        .json(&json!({ "repo": did, "collection": "app.bsky.feed.post", "rkey": rkey }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(delete.status(), StatusCode::FORBIDDEN);
+
+    let put_preferences = client
+        .post(format!("{}/xrpc/app.bsky.actor.putPreferences", base))
+        .bearer_auth(&app_jwt)
+        .json(&json!({ "preferences": [] }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(put_preferences.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn test_app_password_default_can_still_write() {
+    let client = client();
+    let (did, jwt) = setup_new_user("appscope-default").await;
+    let (app_jwt, _) = create_app_password_session(
+        &client,
+        &did,
+        &jwt,
+        "default",
+        json!({ "name": "DefaultApp" }),
+    )
+    .await;
+    assert_eq!(
+        post_record(&client, &did, &app_jwt).await.status(),
+        StatusCode::OK
+    );
+    let put_preferences = client
+        .post(format!(
+            "{}/xrpc/app.bsky.actor.putPreferences",
+            base_url().await
+        ))
+        .bearer_auth(&app_jwt)
+        .json(&json!({ "preferences": [] }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(put_preferences.status(), StatusCode::OK);
+}

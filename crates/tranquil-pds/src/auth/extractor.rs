@@ -9,7 +9,8 @@ use tracing::{debug, error, info};
 
 use super::{
     AccountStatus, AuthSource, AuthenticatedUser, ServiceTokenClaims, ServiceTokenVerifier,
-    is_service_token, scope_verified::VerifyScope, validate_bearer_token_for_service_auth,
+    is_service_token, scope_check::requires_scope_check, scope_verified::VerifyScope,
+    validate_bearer_token_for_service_auth,
 };
 use crate::api::error::ApiError;
 use crate::oauth::scopes::{AccountAction, AccountAttr, RepoAction, ScopePermissions};
@@ -169,7 +170,25 @@ impl AuthPolicy for Admin {
         if !user.is_admin {
             return Err(AuthError::AdminRequired);
         }
-        Ok(())
+        require_account_control(user)
+    }
+}
+
+fn require_account_control(user: &AuthenticatedUser) -> Result<(), AuthError> {
+    if !requires_scope_check(&user.auth_source, user.scope.as_deref()) {
+        return Ok(());
+    }
+    user.permissions()
+        .assert_account(AccountAttr::Wildcard, AccountAction::Manage)
+        .map_err(|e| AuthError::InsufficientScope(e.to_string()))
+}
+
+pub struct AccountControl<P: AuthPolicy>(PhantomData<P>);
+
+impl<P: AuthPolicy> AuthPolicy for AccountControl<P> {
+    fn validate(user: &AuthenticatedUser) -> Result<(), AuthError> {
+        P::validate(user)?;
+        require_account_control(user)
     }
 }
 
@@ -237,7 +256,7 @@ async fn verify_oauth_token_and_build_user(
                 is_admin: user_info.is_admin,
                 status,
                 scope: result.scope,
-                controller_did: None,
+                controller_did: result.controller_did,
                 auth_source: AuthSource::OAuth,
             })
         }
@@ -333,7 +352,7 @@ impl<P: AuthPolicy> Auth<P> {
     }
 
     pub fn needs_scope_check(&self) -> bool {
-        self.0.is_oauth()
+        requires_scope_check(&self.0.auth_source, self.0.scope.as_deref())
     }
 
     pub fn permissions(&self) -> ScopePermissions {
@@ -383,7 +402,7 @@ impl<P: AuthPolicy> AsRef<AuthenticatedUser> for Auth<P> {
 
 impl<P: AuthPolicy> VerifyScope for Auth<P> {
     fn needs_scope_check(&self) -> bool {
-        self.0.is_oauth()
+        requires_scope_check(&self.0.auth_source, self.0.scope.as_deref())
     }
 
     fn permissions(&self) -> ScopePermissions {

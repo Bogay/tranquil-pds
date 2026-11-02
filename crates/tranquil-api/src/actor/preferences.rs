@@ -1,20 +1,26 @@
 use axum::{
     Json,
     extract::State,
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
 };
 use chrono::{Datelike, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::sync::LazyLock;
 use tranquil_pds::api::error::ApiError;
+use tranquil_pds::auth::scope_check::check_rpc_scope;
 use tranquil_pds::auth::{Auth, NotTakendown, Permissive};
 use tranquil_pds::state::AppState;
+use tranquil_pds::types::Nsid;
+use tranquil_pds::util::{HEADER_ATPROTO_PROXY, get_header_str};
 
 const APP_BSKY_NAMESPACE: &str = "app.bsky";
 const MAX_PREFERENCE_SIZE: usize = 10_000;
 const PERSONAL_DETAILS_PREF: &str = "app.bsky.actor.defs#personalDetailsPref";
 const DECLARED_AGE_PREF: &str = "app.bsky.actor.defs#declaredAgePref";
+static PUT_PREFERENCES_NSID: LazyLock<Nsid> =
+    LazyLock::new(|| "app.bsky.actor.putPreferences".parse().expect("valid NSID"));
 
 fn get_age_from_datestring(birth_date: &str) -> Option<i32> {
     let bday = NaiveDate::parse_from_str(birth_date, "%Y-%m-%d").ok()?;
@@ -89,8 +95,26 @@ pub struct PutPreferencesInput {
 pub async fn put_preferences(
     State(state): State<AppState>,
     auth: Auth<NotTakendown>,
+    headers: HeaderMap,
     Json(input): Json<PutPreferencesInput>,
 ) -> Response {
+    let aud = get_header_str(&headers, HEADER_ATPROTO_PROXY)
+        .map(String::from)
+        .unwrap_or_else(|| {
+            format!(
+                "did:web:{}#atproto_pds",
+                tranquil_config::get().server.hostname.replace(':', "%3A")
+            )
+        });
+    if let Err(e) = check_rpc_scope(
+        &auth.auth_source,
+        auth.scope.as_deref(),
+        &aud,
+        &PUT_PREFERENCES_NSID,
+    ) {
+        return e.into_response();
+    }
+
     let max_preferences_count: usize = tranquil_config::get().server.max_preferences_count;
 
     let has_full_access = auth.permissions().has_full_access();

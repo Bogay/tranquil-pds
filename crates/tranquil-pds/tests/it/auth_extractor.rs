@@ -232,6 +232,7 @@ async fn test_oauth_admin_extractor_allows_oauth_tokens() {
             ("redirect_uri", redirect_uri),
             ("code_challenge", &code_challenge),
             ("code_challenge_method", "S256"),
+            ("scope", "atproto account:*?action=manage"),
         ])
         .send()
         .await
@@ -262,7 +263,7 @@ async fn test_oauth_admin_extractor_allows_oauth_tokens() {
             .header("Content-Type", "application/json")
             .json(&json!({
                 "request_uri": request_uri,
-                "approved_scopes": ["atproto"],
+                "approved_scopes": ["atproto", "account:*?action=manage"],
                 "remember": false
             }))
             .send()

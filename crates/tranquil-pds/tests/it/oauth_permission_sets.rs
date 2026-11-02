@@ -1615,3 +1615,41 @@ async fn test_consent_post_drops_unpresented_scope() {
         row_scope
     );
 }
+
+#[tokio::test]
+async fn test_delegated_admin_app_password_is_limited_to_grant() {
+    let url = base_url().await;
+    let (session, _, _mock) = create_delegated_session_with_grant(
+        "apwadmin",
+        "https://example.com/apw-admin",
+        tranquil_pds::delegation::ADMIN_FULL_SCOPES,
+        tranquil_pds::delegation::ADMIN_FULL_SCOPES,
+    )
+    .await;
+    let http_client = client();
+
+    let create_res = http_client
+        .post(format!("{}/xrpc/com.atproto.server.createAppPassword", url))
+        .bearer_auth(&session.access_token)
+        .json(&json!({ "name": "delegated" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(create_res.status(), StatusCode::OK);
+    let created: Value = create_res.json().await.unwrap();
+    let scopes = created["scopes"].as_str().unwrap();
+    assert!(scopes.contains("repo:*"), "scopes were {scopes}");
+    assert!(!scopes.contains("transition:"), "scopes were {scopes}");
+
+    let list_res = http_client
+        .get(format!("{}/xrpc/com.atproto.server.listAppPasswords", url))
+        .bearer_auth(&session.access_token)
+        .send()
+        .await
+        .unwrap();
+    let listed: Value = list_res.json().await.unwrap();
+    assert_eq!(
+        listed["passwords"][0]["createdByController"].as_str(),
+        Some(session.controller_did.as_str())
+    );
+}

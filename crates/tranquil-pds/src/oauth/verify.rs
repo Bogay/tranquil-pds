@@ -32,6 +32,7 @@ pub struct VerifyResult {
     pub token_id: TokenId,
     pub client_id: ClientId,
     pub scope: Option<String>,
+    pub controller_did: Option<Did>,
 }
 
 pub async fn verify_oauth_access_token(
@@ -97,6 +98,7 @@ pub async fn verify_oauth_access_token(
         token_id,
         client_id: token_data.client_id,
         scope: token_info.scope,
+        controller_did: token_info.controller_did,
     })
 }
 

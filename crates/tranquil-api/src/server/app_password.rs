@@ -4,7 +4,7 @@ use serde_json::json;
 use tranquil_db_traits::AppPasswordCreate;
 use tranquil_pds::api::EmptyResponse;
 use tranquil_pds::api::error::{ApiError, DbResultExt};
-use tranquil_pds::auth::{Auth, NotTakendown, Permissive, generate_app_password};
+use tranquil_pds::auth::{AccountControl, Auth, NotTakendown, Permissive, generate_app_password};
 use tranquil_pds::delegation::{DelegationActionType, intersect_scopes};
 use tranquil_pds::rate_limit::{AppPasswordLimit, RateLimited};
 use tranquil_pds::state::AppState;
@@ -28,7 +28,7 @@ pub struct ListAppPasswordsOutput {
 
 pub async fn list_app_passwords(
     State(state): State<AppState>,
-    auth: Auth<Permissive>,
+    auth: Auth<AccountControl<Permissive>>,
 ) -> Result<Json<ListAppPasswordsOutput>, ApiError> {
     let user = state
         .repos
@@ -81,7 +81,7 @@ pub struct CreateAppPasswordOutput {
 pub async fn create_app_password(
     State(state): State<AppState>,
     _rate_limit: RateLimited<AppPasswordLimit>,
-    auth: Auth<NotTakendown>,
+    auth: Auth<AccountControl<NotTakendown>>,
     Json(input): Json<CreateAppPasswordInput>,
 ) -> Result<Json<CreateAppPasswordOutput>, ApiError> {
     let user = state
@@ -121,19 +121,14 @@ pub async fn create_app_password(
             None => return Err(ApiError::InsufficientScope(None)),
         };
 
-        let requested = input.scopes.as_deref().unwrap_or("atproto");
+        let requested = input.scopes.as_deref().unwrap_or(granted_scopes.as_str());
         let intersected = intersect_scopes(requested, granted_scopes.as_str());
 
-        if intersected.is_empty() && !granted_scopes.is_empty() {
+        if intersected.is_empty() {
             return Err(ApiError::InsufficientScope(None));
         }
 
-        let scope_result = if intersected.is_empty() {
-            None
-        } else {
-            Some(intersected)
-        };
-        (scope_result, Some(controller.clone()))
+        (Some(intersected), Some(controller.clone()))
     } else {
         let scopes = match input.scopes {
             Some(ref s) => s.clone(),
@@ -205,7 +200,7 @@ pub struct RevokeAppPasswordInput {
 
 pub async fn revoke_app_password(
     State(state): State<AppState>,
-    auth: Auth<Permissive>,
+    auth: Auth<AccountControl<Permissive>>,
     Json(input): Json<RevokeAppPasswordInput>,
 ) -> Result<Json<EmptyResponse>, ApiError> {
     let user = state

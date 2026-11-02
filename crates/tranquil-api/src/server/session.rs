@@ -13,8 +13,8 @@ use tranquil_db_traits::{ChannelVerificationStatus, SessionId, TokenFamilyId};
 use tranquil_pds::api::error::{ApiError, DbResultExt};
 use tranquil_pds::api::{EmptyResponse, PreferredLocaleOutput, SuccessResponse};
 use tranquil_pds::auth::{
-    Active, Auth, NormalizedLoginIdentifier, Permissive, require_legacy_session_mfa,
-    require_reauth_window,
+    AccountControl, Active, Auth, NormalizedLoginIdentifier, Permissive,
+    require_legacy_session_mfa, require_reauth_window,
 };
 use tranquil_pds::comms::VerificationTarget;
 use tranquil_pds::rate_limit::{
@@ -1118,7 +1118,7 @@ pub struct ListSessionsOutput {
 pub async fn list_sessions(
     State(state): State<AppState>,
     headers: HeaderMap,
-    auth: Auth<Active>,
+    auth: Auth<AccountControl<Active>>,
 ) -> Result<Json<ListSessionsOutput>, ApiError> {
     let current_jti = tranquil_pds::auth::extract_jti_from_headers(&headers);
 
@@ -1183,7 +1183,7 @@ pub struct RevokeSessionInput {
 
 pub async fn revoke_session(
     State(state): State<AppState>,
-    auth: Auth<Active>,
+    auth: Auth<AccountControl<Active>>,
     Json(input): Json<RevokeSessionInput>,
 ) -> Result<Json<EmptyResponse>, ApiError> {
     if let Some(jwt_id) = input.session_id.strip_prefix("jwt:") {
@@ -1233,7 +1233,7 @@ pub async fn revoke_session(
 pub async fn revoke_all_sessions(
     State(state): State<AppState>,
     headers: HeaderMap,
-    auth: Auth<Active>,
+    auth: Auth<AccountControl<Active>>,
 ) -> Result<Json<SuccessResponse>, ApiError> {
     let jti = tranquil_pds::auth::extract_jti_from_headers(&headers)
         .ok_or(ApiError::InvalidToken(None))?;
@@ -1309,7 +1309,7 @@ pub struct UpdateLegacyLoginOutput {
 
 pub async fn update_legacy_login_preference(
     State(state): State<AppState>,
-    auth: Auth<Active>,
+    auth: Auth<AccountControl<Active>>,
     Json(input): Json<UpdateLegacyLoginInput>,
 ) -> Result<Json<UpdateLegacyLoginOutput>, ApiError> {
     let session_mfa = require_legacy_session_mfa(&state, &auth).await?;

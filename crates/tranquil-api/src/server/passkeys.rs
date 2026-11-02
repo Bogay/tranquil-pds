@@ -4,7 +4,9 @@ use tracing::{error, info, warn};
 use tranquil_db_traits::WebauthnChallengeType;
 use tranquil_pds::api::EmptyResponse;
 use tranquil_pds::api::error::{ApiError, DbResultExt};
-use tranquil_pds::auth::{Active, Auth, require_legacy_session_mfa, require_reauth_window};
+use tranquil_pds::auth::{
+    AccountControl, Active, Auth, require_legacy_session_mfa, require_reauth_window,
+};
 use tranquil_pds::state::AppState;
 use webauthn_rs::prelude::*;
 
@@ -22,7 +24,7 @@ pub struct StartRegistrationOutput {
 
 pub async fn start_passkey_registration(
     State(state): State<AppState>,
-    auth: Auth<Active>,
+    auth: Auth<AccountControl<Active>>,
     Json(input): Json<StartRegistrationInput>,
 ) -> Result<Json<StartRegistrationOutput>, ApiError> {
     let webauthn = &state.webauthn_config;
@@ -91,7 +93,7 @@ pub struct FinishRegistrationOutput {
 
 pub async fn finish_passkey_registration(
     State(state): State<AppState>,
-    auth: Auth<Active>,
+    auth: Auth<AccountControl<Active>>,
     Json(input): Json<FinishRegistrationInput>,
 ) -> Result<Json<FinishRegistrationOutput>, ApiError> {
     let webauthn = &state.webauthn_config;
@@ -213,7 +215,7 @@ pub struct DeletePasskeyInput {
 
 pub async fn delete_passkey(
     State(state): State<AppState>,
-    auth: Auth<Active>,
+    auth: Auth<AccountControl<Active>>,
     Json(input): Json<DeletePasskeyInput>,
 ) -> Result<Json<EmptyResponse>, ApiError> {
     let session_mfa = require_legacy_session_mfa(&state, &auth).await?;
@@ -244,7 +246,7 @@ pub struct UpdatePasskeyInput {
 
 pub async fn update_passkey(
     State(state): State<AppState>,
-    auth: Auth<Active>,
+    auth: Auth<AccountControl<Active>>,
     Json(input): Json<UpdatePasskeyInput>,
 ) -> Result<Json<EmptyResponse>, ApiError> {
     let id: uuid::Uuid = input.id.parse().map_err(|_| ApiError::InvalidId)?;

@@ -6,7 +6,7 @@ use crate::types::Nsid;
 
 use super::{AuthSource, TokenScope};
 
-fn requires_scope_check(auth_source: &AuthSource, scope: Option<&str>) -> bool {
+pub fn requires_scope_check(auth_source: &AuthSource, scope: Option<&str>) -> bool {
     match auth_source {
         AuthSource::OAuth => true,
         _ => match scope {
