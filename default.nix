@@ -3,6 +3,7 @@
   rustPlatform,
   pkg-config,
   openssl,
+  zstd,
   protobuf,
 }: let
   toml = (lib.importTOML ./Cargo.toml).workspace.package;
@@ -30,6 +31,7 @@ in rustPlatform.buildRustPackage {
 
   buildInputs = [
     openssl
+    zstd
   ];
 
   cargoLock = {
