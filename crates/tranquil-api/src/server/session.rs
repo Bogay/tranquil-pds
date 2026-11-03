@@ -1343,7 +1343,7 @@ pub struct UpdateLocaleInput {
 
 pub async fn update_locale(
     State(state): State<AppState>,
-    auth: Auth<Active>,
+    auth: Auth<AccountControl<Active>>,
     Json(input): Json<UpdateLocaleInput>,
 ) -> Result<Json<PreferredLocaleOutput>, ApiError> {
     if Locale::from_str(&input.preferred_locale).is_err() {
