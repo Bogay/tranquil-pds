@@ -644,7 +644,7 @@ pub async fn validate_token_with_dpop(
                 is_admin: user_info.is_admin,
                 status,
                 scope: result.scope,
-                controller_did: None,
+                controller_did: result.controller_did,
                 auth_source: AuthSource::OAuth,
             })
         }
