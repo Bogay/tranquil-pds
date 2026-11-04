@@ -191,3 +191,10 @@ opt-level = 3
 # Set the default to optimized so fortify works in CI.
 [profile.dev.package.tikv-jemalloc-sys]
 opt-level = 1
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+strip = "none"
