@@ -398,7 +398,7 @@ fn drain_runtime_actions(
     store: &Arc<ShardedCrdtStore>,
     shutdown: &CancellationToken,
 ) {
-    let actions: Vec<RuntimeAction> = runtime.actions.drain(..).collect();
+    let actions: Vec<RuntimeAction> = std::mem::take(&mut runtime.actions);
     actions.into_iter().for_each(|action| match action {
         RuntimeAction::SendTo(peer, data) => {
             let t = transport.clone();
