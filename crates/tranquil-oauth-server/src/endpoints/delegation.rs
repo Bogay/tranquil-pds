@@ -27,6 +27,7 @@ fn parse_did(s: &str, label: &str) -> Result<Did, Response> {
         .map_err(|_| DelegationAuthResponse::err(format!("Invalid {} DID", label)))
 }
 
+#[allow(clippy::result_large_err)]
 async fn get_auth_request(state: &AppState, request_uri: &str) -> Result<RequestData, Response> {
     let request_id = RequestId::from(request_uri.to_string());
     match state
@@ -43,6 +44,7 @@ async fn get_auth_request(state: &AppState, request_uri: &str) -> Result<Request
     }
 }
 
+#[allow(clippy::result_large_err)]
 async fn get_delegation_grant(
     state: &AppState,
     delegated_did: &Did,
@@ -87,6 +89,7 @@ async fn finalize_delegation_auth(
     consent_redirect(request_uri)
 }
 
+#[allow(clippy::result_large_err)]
 async fn bind_delegation(
     state: &AppState,
     request_uri: &str,

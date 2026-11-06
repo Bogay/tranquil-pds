@@ -499,6 +499,7 @@ pub(crate) async fn begin_second_factor(
     Ok(SecondFactorRequirement::None)
 }
 
+#[allow(clippy::result_large_err)]
 async fn complete_second_factor(
     state: &AppState,
     request_id: &RequestId,

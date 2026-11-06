@@ -446,6 +446,7 @@ enum PasskeyTarget {
     Delegated(tranquil_types::Did),
 }
 
+#[allow(clippy::result_large_err)]
 async fn has_delegation_grant(
     state: &AppState,
     delegated_did: &tranquil_types::Did,
@@ -468,6 +469,7 @@ async fn has_delegation_grant(
         })
 }
 
+#[allow(clippy::result_large_err)]
 async fn resolve_passkey_target(
     state: &AppState,
     delegated_did_param: Option<&str>,
@@ -758,6 +760,7 @@ pub async fn passkey_finish(
     .into_response()
 }
 
+#[allow(clippy::result_large_err)]
 async fn advance_passkey_stage(
     state: &AppState,
     request_id: &RequestId,
@@ -779,6 +782,7 @@ async fn advance_passkey_stage(
     }
 }
 
+#[allow(clippy::result_large_err)]
 async fn passkey_finish_named(
     state: &AppState,
     passkey_owner_did: &tranquil_types::Did,
@@ -839,6 +843,7 @@ async fn passkey_finish_named(
     Ok(auth_result)
 }
 
+#[allow(clippy::result_large_err)]
 async fn passkey_finish_discoverable(
     state: &AppState,
     credential: &webauthn_rs::prelude::PublicKeyCredential,

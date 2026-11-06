@@ -144,6 +144,7 @@ pub async fn oauth_jwks(State(_state): State<AppState>) -> Json<JwkSet> {
     Json(create_jwk_set(vec![server_key]))
 }
 
+#[allow(clippy::result_large_err)]
 pub async fn frontend_client_metadata()
 -> axum::response::Result<([(HeaderName, &'static str); 1], String)> {
     let frontend_hostname = &tranquil_config::get().server.hostname;

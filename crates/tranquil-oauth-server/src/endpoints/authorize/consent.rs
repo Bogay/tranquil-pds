@@ -637,6 +637,7 @@ pub async fn authorize_renew(
     }
 }
 
+#[allow(clippy::result_large_err)]
 async fn controller_delegation_grant(
     state: &AppState,
     did: &Did,
