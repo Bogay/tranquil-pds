@@ -137,7 +137,9 @@ fn crash_recovery_preserves_refcounts() {
 
             let target_bytes = std::fs::read(dir.path().join("targets.bin")).unwrap();
             let targets: Vec<CidBytes> = target_bytes
-                .chunks_exact(36)
+                .as_chunks::<36>()
+                .0
+                .iter()
                 .map(|chunk| {
                     let mut cid = [0u8; 36];
                     cid.copy_from_slice(chunk);
@@ -180,7 +182,9 @@ fn crash_with_slow_hook_preserves_refcounts() {
 
             let target_bytes = std::fs::read(dir.path().join("targets.bin")).unwrap();
             let targets: Vec<CidBytes> = target_bytes
-                .chunks_exact(36)
+                .as_chunks::<36>()
+                .0
+                .iter()
                 .map(|chunk| {
                     let mut cid = [0u8; 36];
                     cid.copy_from_slice(chunk);
