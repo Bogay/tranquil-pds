@@ -949,7 +949,7 @@ impl ContentsStore for FjallSignalStore {
 
     async fn clear_profiles(&mut self) -> Result<(), FjallStoreError> {
         let mut batch = self.db.batch();
-        self.ks.prefix([b'R']).try_for_each(|guard| {
+        self.ks.prefix(*b"R").try_for_each(|guard| {
             let (key, _) = guard.into_inner()?;
             batch.remove(&self.ks, key.as_ref());
             Ok::<(), fjall::Error>(())
