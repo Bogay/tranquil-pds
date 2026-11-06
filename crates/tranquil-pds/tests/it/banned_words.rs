@@ -13,7 +13,6 @@
  * - we maintain this code precisely because we believe everyone deserves an experience on the web that is free from this kinda language
  */
 
-use crate::common::*;
 use crate::helpers::*;
 use reqwest::StatusCode;
 use serde_json::json;

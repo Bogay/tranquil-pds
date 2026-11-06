@@ -1,6 +1,9 @@
 use crate::schema::LexiconDoc;
-use hickory_resolver::TokioAsyncResolver;
-use hickory_resolver::config::{ResolverConfig, ResolverOpts};
+use hickory_resolver::TokioResolver;
+use hickory_resolver::config::ResolverConfig;
+use hickory_resolver::net::runtime::TokioRuntimeProvider;
+use hickory_resolver::proto::rr::RecordData;
+use hickory_resolver::proto::rr::rdata::TXT;
 use reqwest::Client;
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -104,15 +107,25 @@ pub fn nsid_to_authority(nsid: &Nsid) -> String {
 }
 
 pub async fn resolve_did_from_dns(authority: &str) -> Result<Did, ResolveError> {
-    let resolver = TokioAsyncResolver::tokio_from_system_conf().unwrap_or_else(|e| {
-        tracing::warn!("falling back to default DNS resolvers: {}", e);
-        TokioAsyncResolver::tokio(ResolverConfig::default(), ResolverOpts::default())
-    });
+    let resolver = match TokioResolver::builder_tokio().and_then(|b| b.build()) {
+        Ok(resolver) => resolver,
+        Err(e) => {
+            tracing::warn!("falling back to default DNS resolvers: {}", e);
+            TokioResolver::builder_with_config(
+                ResolverConfig::default(),
+                TokioRuntimeProvider::default(),
+            )
+            .build()
+            .expect("default resolver config is valid")
+        }
+    };
 
-    let extract_did = |lookup: hickory_resolver::lookup::TxtLookup| -> Option<Did> {
+    let extract_did = |lookup: hickory_resolver::lookup::Lookup| -> Option<Did> {
         lookup
+            .answers()
             .iter()
-            .flat_map(|record| record.txt_data())
+            .filter_map(|record| TXT::try_borrow(&record.data))
+            .flat_map(|txt| txt.txt_data.iter())
             .find_map(|txt| {
                 let txt_str = String::from_utf8_lossy(txt);
                 txt_str

@@ -1,6 +1,9 @@
 use crate::parser::RepoAction;
-use hickory_resolver::TokioAsyncResolver;
-use hickory_resolver::config::{ResolverConfig, ResolverOpts};
+use hickory_resolver::TokioResolver;
+use hickory_resolver::config::ResolverConfig;
+use hickory_resolver::net::runtime::TokioRuntimeProvider;
+use hickory_resolver::proto::rr::RecordData;
+use hickory_resolver::proto::rr::rdata::TXT;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -278,10 +281,18 @@ async fn fetch_lexicon_via_atproto(nsid: &Nsid) -> Result<LexiconDoc, ScopeExpan
 }
 
 async fn resolve_lexicon_did_authority(authority: &str) -> Result<Did, ScopeExpansionError> {
-    let resolver = TokioAsyncResolver::tokio_from_system_conf().unwrap_or_else(|e| {
-        tracing::warn!("falling back to default DNS resolvers: {}", e);
-        TokioAsyncResolver::tokio(ResolverConfig::default(), ResolverOpts::default())
-    });
+    let resolver = match TokioResolver::builder_tokio().and_then(|b| b.build()) {
+        Ok(resolver) => resolver,
+        Err(e) => {
+            tracing::warn!("falling back to default DNS resolvers: {}", e);
+            TokioResolver::builder_with_config(
+                ResolverConfig::default(),
+                TokioRuntimeProvider::default(),
+            )
+            .build()
+            .expect("default resolver config is valid")
+        }
+    };
 
     let dns_name = format!("_lexicon.{}", authority);
     debug!(dns_name = %dns_name, "Looking up DNS TXT record");
@@ -292,8 +303,10 @@ async fn resolve_lexicon_did_authority(authority: &str) -> Result<Did, ScopeExpa
         .map_err(|e| ScopeExpansionError::DnsResolution(format!("{}: {}", dns_name, e)))?;
 
     txt_records
+        .answers()
         .iter()
-        .flat_map(|record| record.iter())
+        .filter_map(|record| TXT::try_borrow(&record.data))
+        .flat_map(|txt| txt.txt_data.iter())
         .find_map(|data| {
             let txt = String::from_utf8_lossy(data);
             txt.strip_prefix("did=")

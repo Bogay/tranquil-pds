@@ -1,8 +1,11 @@
 pub mod reserved;
 
 use crate::types::{Did, Handle};
-use hickory_resolver::TokioAsyncResolver;
-use hickory_resolver::config::{ResolverConfig, ResolverOpts};
+use hickory_resolver::TokioResolver;
+use hickory_resolver::config::ResolverConfig;
+use hickory_resolver::net::runtime::TokioRuntimeProvider;
+use hickory_resolver::proto::rr::RecordData;
+use hickory_resolver::proto::rr::rdata::TXT;
 use std::sync::LazyLock;
 use thiserror::Error;
 
@@ -28,18 +31,29 @@ pub enum HandleResolutionError {
 }
 
 pub async fn resolve_handle_dns(handle: &Handle) -> Result<Did, HandleResolutionError> {
-    let resolver = TokioAsyncResolver::tokio_from_system_conf().unwrap_or_else(|e| {
-        tracing::warn!("falling back to default DNS resolvers: {}", e);
-        TokioAsyncResolver::tokio(ResolverConfig::default(), ResolverOpts::default())
-    });
+    let resolver = match TokioResolver::builder_tokio().and_then(|b| b.build()) {
+        Ok(resolver) => resolver,
+        Err(e) => {
+            tracing::warn!("falling back to default DNS resolvers: {}", e);
+            TokioResolver::builder_with_config(
+                ResolverConfig::default(),
+                TokioRuntimeProvider::default(),
+            )
+            .build()
+            .expect("default resolver config is valid")
+        }
+    };
+
     let query_name = format!("_atproto.{}", handle);
     let txt_lookup = resolver
         .txt_lookup(&query_name)
         .await
         .map_err(|e| HandleResolutionError::DnsError(e.to_string()))?;
     txt_lookup
+        .answers()
         .iter()
-        .flat_map(|record| record.txt_data())
+        .filter_map(|record| TXT::try_borrow(&record.data))
+        .flat_map(|txt| txt.txt_data.iter())
         .find_map(|txt| {
             let txt_str = String::from_utf8_lossy(txt);
             txt_str

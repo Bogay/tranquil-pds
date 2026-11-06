@@ -1,6 +1,5 @@
 mod common;
 mod helpers;
-use common::*;
 use helpers::*;
 use k256::ecdsa::SigningKey;
 use reqwest::StatusCode;

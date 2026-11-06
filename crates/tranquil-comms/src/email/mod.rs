@@ -8,8 +8,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use hickory_resolver::TokioAsyncResolver;
-use hickory_resolver::config::{ResolverConfig, ResolverOpts};
+use hickory_resolver::TokioResolver;
+use hickory_resolver::config::ResolverConfig;
+use hickory_resolver::net::runtime::TokioRuntimeProvider;
 use lettre::message::Mailbox;
 use lettre::transport::smtp::AsyncSmtpTransport;
 use lettre::transport::smtp::PoolConfig;
@@ -131,10 +132,18 @@ fn build_smarthost(
 fn build_direct_mx(cfg: &tranquil_config::TranquilConfig) -> Result<SendMode, SendError> {
     let helo = resolve_helo(cfg)?;
     let resolver = Arc::new(
-        TokioAsyncResolver::tokio_from_system_conf().unwrap_or_else(|e| {
-            tracing::warn!("falling back to default DNS resolvers: {}", e);
-            TokioAsyncResolver::tokio(ResolverConfig::default(), ResolverOpts::default())
-        }),
+        match TokioResolver::builder_tokio().and_then(|b| b.build()) {
+            Ok(resolver) => resolver,
+            Err(e) => {
+                tracing::warn!("falling back to default DNS resolvers: {}", e);
+                TokioResolver::builder_with_config(
+                    ResolverConfig::default(),
+                    TokioRuntimeProvider::default(),
+                )
+                .build()
+                .expect("default resolver config is valid")
+            }
+        },
     );
     let max_concurrent = cfg.email.direct_mx.max_concurrent_sends.max(1);
     Ok(SendMode::DirectMx {
@@ -240,10 +249,14 @@ mod tests {
 
     fn dummy_direct_mx() -> SendMode {
         SendMode::DirectMx {
-            resolver: Arc::new(TokioAsyncResolver::tokio(
-                ResolverConfig::default(),
-                ResolverOpts::default(),
-            )),
+            resolver: Arc::new(
+                TokioResolver::builder_with_config(
+                    ResolverConfig::default(),
+                    TokioRuntimeProvider::default(),
+                )
+                .build()
+                .expect("default resolver config is valid"),
+            ),
             helo: HeloName::parse("mta.nel.pet").unwrap(),
             command_timeout: Duration::from_secs(5),
             total_timeout: Duration::from_secs(10),

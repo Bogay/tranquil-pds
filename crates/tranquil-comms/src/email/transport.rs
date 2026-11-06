@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures::StreamExt;
-use hickory_resolver::TokioAsyncResolver;
+use hickory_resolver::TokioResolver;
 use lettre::transport::smtp::AsyncSmtpTransport;
 use lettre::transport::smtp::Error as SmtpError;
 use lettre::transport::smtp::client::{Tls, TlsParameters};
@@ -22,7 +22,7 @@ pub enum SendMode {
         apply_atmos_categories: bool,
     },
     DirectMx {
-        resolver: Arc<TokioAsyncResolver>,
+        resolver: Arc<TokioResolver>,
         helo: HeloName,
         command_timeout: Duration,
         total_timeout: Duration,
@@ -110,7 +110,7 @@ async fn run_send(
 }
 
 async fn send_direct(
-    resolver: &TokioAsyncResolver,
+    resolver: &TokioResolver,
     helo: &HeloName,
     command_timeout: Duration,
     require_tls: bool,

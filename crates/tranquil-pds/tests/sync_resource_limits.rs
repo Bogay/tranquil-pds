@@ -1,6 +1,5 @@
 mod common;
 mod helpers;
-use common::*;
 use helpers::*;
 use reqwest::StatusCode;
 use std::sync::Once;

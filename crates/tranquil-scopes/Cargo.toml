@@ -8,7 +8,7 @@ license.workspace = true
 tranquil-types = { path = "../tranquil-types", default-features = false }
 axum = { workspace = true }
 futures = { workspace = true }
-hickory-resolver = { version = "0.24", features = ["tokio-runtime"] }
+hickory-resolver = { version = "0.26", features = ["tokio"] }
 reqwest = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
