@@ -150,7 +150,7 @@ pub async fn frontend_client_metadata()
     let frontend_hostname = &tranquil_config::get().server.hostname;
     let metadata_string = tokio::fs::read_to_string(format!(
         "{}/oauth-client-metadata.json",
-        &tranquil_config::get().frontend.dir
+        tranquil_config::get().frontend.dir
     ))
     .await
     // TODO: consider if a better conversion can be done here.
