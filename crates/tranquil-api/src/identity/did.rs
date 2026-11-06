@@ -195,7 +195,7 @@ async fn serve_handle_did_doc(state: &AppState, handle: &str, hostname: &str) ->
         build_override_or_key_verification_methods(state, user_id, &did, overrides.as_ref()).await;
     let verification_methods = match verification_methods {
         Ok(vm) => vm,
-        Err(resp) => return resp,
+        Err(e) => return e.into_response(),
     };
 
     let also_known_as = common::resolve_also_known_as(overrides.as_ref(), &current_handle);
@@ -260,7 +260,7 @@ pub async fn user_did_doc(State(state): State<AppState>, Path(handle): Path<Stri
         build_override_or_key_verification_methods(&state, user_id, &did, overrides.as_ref()).await;
     let verification_methods = match verification_methods {
         Ok(vm) => vm,
-        Err(resp) => return resp,
+        Err(e) => return e.into_response(),
     };
 
     let also_known_as = common::resolve_also_known_as(overrides.as_ref(), &current_handle);
@@ -278,7 +278,7 @@ async fn build_override_or_key_verification_methods(
     user_id: uuid::Uuid,
     did: &str,
     overrides: Option<&tranquil_db_traits::DidWebOverrides>,
-) -> Result<Vec<serde_json::Value>, Response> {
+) -> Result<Vec<serde_json::Value>, ApiError> {
     if let Some(parsed) = overrides.and_then(|ovr| {
         serde_json::from_value::<Vec<DidWebVerificationMethod>>(ovr.verification_methods.clone())
             .ok()
@@ -299,14 +299,14 @@ async fn build_override_or_key_verification_methods(
 
     let key_info = match state.repos.user.get_user_key_by_id(user_id).await {
         Ok(Some(k)) => k,
-        _ => return Err(ApiError::InternalError(None).into_response()),
+        _ => return Err(ApiError::InternalError(None)),
     };
     let key_bytes =
         tranquil_pds::config::decrypt_key(&key_info.key_bytes, key_info.encryption_version)
-            .map_err(|_| ApiError::InternalError(None).into_response())?;
+            .map_err(|_| ApiError::InternalError(None))?;
     let public_key_multibase = get_public_key_multibase(&key_bytes).map_err(|e| {
         tracing::error!("Failed to generate public key multibase: {}", e);
-        ApiError::InternalError(None).into_response()
+        ApiError::InternalError(None)
     })?;
 
     Ok(vec![json!({
