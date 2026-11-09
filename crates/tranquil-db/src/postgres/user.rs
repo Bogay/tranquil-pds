@@ -1991,6 +1991,20 @@ impl UserRepository for PostgresUserRepository {
         Ok(result.rows_affected() > 0)
     }
 
+    async fn set_delete_after(
+        &self,
+        did: &Did,
+        delete_after: Option<DateTime<Utc>>,
+    ) -> Result<bool, DbError> {
+        let result = sqlx::query("UPDATE users SET delete_after = $2 WHERE did = $1")
+            .bind(did.as_str())
+            .bind(delete_after)
+            .execute(&self.pool)
+            .await
+            .map_err(map_sqlx_error)?;
+        Ok(result.rows_affected() > 0)
+    }
+
     async fn has_password_by_did(&self, did: &Did) -> Result<Option<bool>, DbError> {
         sqlx::query_scalar!(
             "SELECT password_hash IS NOT NULL as has_password FROM users WHERE did = $1",
@@ -2542,8 +2556,8 @@ impl UserRepository for PostgresUserRepository {
                 handle, email, did, password_hash,
                 preferred_comms_channel,
                 discord_username, telegram_username, signal_username,
-                is_admin, deactivated_at, inbound_migration, email_verified
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, FALSE) RETURNING id"#,
+                is_admin, deactivated_at, inbound_migration, email_verified, password_required
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, FALSE, $12) RETURNING id"#,
         )
         .bind(input.handle.as_str())
         .bind(&input.email)
@@ -2556,6 +2570,7 @@ impl UserRepository for PostgresUserRepository {
         .bind(is_first_user)
         .bind(input.deactivated_at)
         .bind(input.inbound_migration)
+        .bind(input.password_hash.is_some())
         .fetch_one(&mut *tx)
         .await;
 

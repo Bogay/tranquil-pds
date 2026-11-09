@@ -1,5 +1,6 @@
 use bytes::Bytes;
 use cid::Cid;
+use futures::TryStreamExt;
 use ipld_core::ipld::Ipld;
 use iroh_car::CarReader;
 use serde_json::Value as JsonValue;
@@ -58,7 +59,7 @@ pub struct BlobRef {
 
 pub async fn parse_car(data: &[u8]) -> Result<(Cid, HashMap<Cid, Bytes>), ImportError> {
     let cursor = Cursor::new(data);
-    let mut reader = CarReader::new(cursor)
+    let reader = CarReader::new(cursor)
         .await
         .map_err(|e| ImportError::CarParse(e.to_string()))?;
     let header = reader.header();
@@ -67,10 +68,12 @@ pub async fn parse_car(data: &[u8]) -> Result<(Cid, HashMap<Cid, Bytes>), Import
         return Err(ImportError::InvalidRootCount);
     }
     let root = roots[0];
-    let mut blocks = HashMap::new();
-    while let Ok(Some((cid, block))) = reader.next_block().await {
-        blocks.insert(cid, Bytes::from(block));
-    }
+    let blocks: HashMap<Cid, Bytes> = reader
+        .stream()
+        .map_err(|e| ImportError::CarParse(e.to_string()))
+        .map_ok(|(cid, block)| (cid, Bytes::from(block)))
+        .try_collect()
+        .await?;
     if !blocks.contains_key(&root) {
         return Err(ImportError::BlockNotFound(root.to_string()));
     }
@@ -334,7 +337,7 @@ pub async fn apply_import(
         .collect();
 
     repo_repo
-        .import_repo_data(user_id, &import_blocks, &import_records, expected_root_cid)
+        .import_repo_data(user_id, import_blocks, import_records, expected_root_cid)
         .await?;
 
     debug!(

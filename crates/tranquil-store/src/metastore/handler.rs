@@ -1471,6 +1471,11 @@ pub enum UserRequest {
         delete_after: Option<DateTime<Utc>>,
         tx: Tx<bool>,
     },
+    SetDeleteAfter {
+        did: Did,
+        delete_after: Option<DateTime<Utc>>,
+        tx: Tx<bool>,
+    },
     HasPasswordByDid {
         did: Did,
         tx: Tx<Option<bool>>,
@@ -1675,6 +1680,7 @@ impl UserRequest {
             | Self::UpdateLegacyLogin { did, .. }
             | Self::UpdateLocale { did, .. }
             | Self::GetConfirmSignupByDid { did, .. }
+            | Self::SetDeleteAfter { did, .. }
             | Self::GetResendVerificationByDid { did, .. }
             | Self::SetChannelVerified { did, .. }
             | Self::GetIdAndPasswordHashByDid { did, .. }
@@ -3046,8 +3052,8 @@ fn dispatch_commit<S: StorageIO + 'static>(state: &HandlerState<S>, req: CommitR
         } => {
             let _ = tx.send(state.commit_ops.import_repo_data(
                 user_id,
-                &blocks,
-                &records,
+                blocks,
+                records,
                 expected_root_cid.as_ref(),
             ));
         }
@@ -5628,6 +5634,16 @@ fn dispatch_user<S: StorageIO + 'static>(state: &HandlerState<S>, req: UserReque
         } => {
             let _ = tx.send(
                 user.deactivate_account(&did, delete_after)
+                    .map_err(metastore_to_db),
+            );
+        }
+        UserRequest::SetDeleteAfter {
+            did,
+            delete_after,
+            tx,
+        } => {
+            let _ = tx.send(
+                user.set_delete_after(&did, delete_after)
                     .map_err(metastore_to_db),
             );
         }

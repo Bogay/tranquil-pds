@@ -674,6 +674,9 @@ fn backup_during_concurrent_writes_produces_consistent_snapshot() {
     let store = open_test_store();
     seed_blocks(&store, 0..20);
     seed_events(&store, 10);
+    seed_repo(&store, "lyna", 1);
+    seed_repo(&store, "bailey", 2);
+    seed_repo(&store, "teq", 3);
     store.metastore.persist().unwrap();
 
     let writer_flag = Arc::new(std::sync::atomic::AtomicBool::new(true));
@@ -750,6 +753,7 @@ fn backup_during_concurrent_writes_produces_consistent_snapshot() {
     assert!(result.blocks_files_restored > 0);
 
     verify_restored_blocks(restore_dir.path(), 0..20);
+    verify_restored_metastore(restore_dir.path(), &["lyna", "bailey", "teq"]);
 
     let restored_el = EventLog::open(
         EventLogConfig {

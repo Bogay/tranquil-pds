@@ -181,8 +181,6 @@
 # PostgreSQL connection URL.
 #
 # Can also be specified via environment variable `DATABASE_URL`.
-#
-# Required! This value must be specified.
 #url =
 
 # Maximum number of connections in the pool.

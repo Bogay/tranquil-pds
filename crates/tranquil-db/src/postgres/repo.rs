@@ -1,5 +1,6 @@
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
+use futures::{StreamExt, TryStreamExt};
 use sqlx::PgPool;
 use tranquil_db_traits::{
     AccountStatus, CommitEventData, DbError, EventBlockInline, EventBlocks, FullRecordInfo,
@@ -138,6 +139,7 @@ fn collect_sequenced_rows(rows: Vec<SequencedEventRow>) -> Vec<SequencedEvent> {
 
 const SEQUENCER_LOCK_KEY: i64 = 0x0074_7261_6e73_6571;
 const SEQUENCER_BATCH_SIZE: i64 = 1000;
+const IMPORT_UNNEST_CHUNK: usize = 10_000;
 
 async fn notify_repo_pending(pool: &PgPool) {
     if let Err(e) = sqlx::query!("NOTIFY repo_updates").execute(pool).await {
@@ -1288,8 +1290,8 @@ impl RepoRepository for PostgresRepoRepository {
     async fn import_repo_data(
         &self,
         user_id: Uuid,
-        blocks: &[ImportBlock],
-        records: &[ImportRecord],
+        blocks: Vec<ImportBlock>,
+        records: Vec<ImportRecord>,
         expected_root_cid: Option<&CidLink>,
     ) -> Result<(), ImportRepoError> {
         let mut tx = self
@@ -1324,47 +1326,55 @@ impl RepoRepository for PostgresRepoRepository {
             return Err(ImportRepoError::ConcurrentModification);
         }
 
-        let block_chunks: Vec<Vec<&ImportBlock>> = blocks
-            .iter()
-            .collect::<Vec<_>>()
-            .chunks(100)
-            .map(|c| c.to_vec())
-            .collect();
-
-        for chunk in block_chunks {
-            for block in chunk {
-                sqlx::query!(
-                    "INSERT INTO blocks (cid, data) VALUES ($1, $2) ON CONFLICT (cid) DO NOTHING",
-                    &block.cid_bytes,
-                    &block.data
+        let mut tx = futures::stream::iter(blocks.chunks(IMPORT_UNNEST_CHUNK))
+            .map(Ok::<_, ImportRepoError>)
+            .try_fold(tx, |mut tx, chunk| async move {
+                let cids: Vec<&[u8]> = chunk.iter().map(|b| b.cid_bytes.as_slice()).collect();
+                let data: Vec<&[u8]> = chunk.iter().map(|b| b.data.as_slice()).collect();
+                sqlx::query(
+                    r#"
+                    INSERT INTO blocks (cid, data)
+                    SELECT * FROM UNNEST($1::bytea[], $2::bytea[])
+                    ON CONFLICT (cid) DO NOTHING
+                    "#,
                 )
+                .bind(&cids)
+                .bind(&data)
                 .execute(&mut *tx)
                 .await
                 .map_err(|e| ImportRepoError::Database(e.to_string()))?;
-            }
-        }
+                Ok(tx)
+            })
+            .await?;
 
         sqlx::query!("DELETE FROM records WHERE repo_id = $1", user_id)
             .execute(&mut *tx)
             .await
             .map_err(|e| ImportRepoError::Database(e.to_string()))?;
 
-        for record in records {
-            sqlx::query!(
-                r#"
-                INSERT INTO records (repo_id, collection, rkey, record_cid)
-                VALUES ($1, $2, $3, $4)
-                ON CONFLICT (repo_id, collection, rkey) DO UPDATE SET record_cid = $4
-                "#,
-                user_id,
-                record.collection.as_str(),
-                record.rkey.as_str(),
-                record.record_cid.as_str()
-            )
-            .execute(&mut *tx)
-            .await
-            .map_err(|e| ImportRepoError::Database(e.to_string()))?;
-        }
+        let mut tx = futures::stream::iter(records.chunks(IMPORT_UNNEST_CHUNK))
+            .map(Ok::<_, ImportRepoError>)
+            .try_fold(tx, |mut tx, chunk| async move {
+                let collections: Vec<&str> = chunk.iter().map(|r| r.collection.as_str()).collect();
+                let rkeys: Vec<&str> = chunk.iter().map(|r| r.rkey.as_str()).collect();
+                let record_cids: Vec<&str> = chunk.iter().map(|r| r.record_cid.as_str()).collect();
+                sqlx::query(
+                    r#"
+                    INSERT INTO records (repo_id, collection, rkey, record_cid)
+                    SELECT $1, * FROM UNNEST($2::text[], $3::text[], $4::text[])
+                    ON CONFLICT (repo_id, collection, rkey) DO UPDATE SET record_cid = EXCLUDED.record_cid
+                    "#,
+                )
+                .bind(user_id)
+                .bind(&collections)
+                .bind(&rkeys)
+                .bind(&record_cids)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| ImportRepoError::Database(e.to_string()))?;
+                Ok(tx)
+            })
+            .await?;
 
         let did: String = sqlx::query_scalar("SELECT did FROM users WHERE id = $1")
             .bind(user_id)
@@ -1767,6 +1777,15 @@ impl RepoRepository for PostgresRepoRepository {
             .await
             .map_err(map_sqlx_error)?;
         tx.commit().await.map_err(map_sqlx_error)
+    }
+
+    async fn continue_seq_after(&self, seq: SequenceNumber) -> Result<(), DbError> {
+        sqlx::query("SELECT setval('firehose_seq', $1, false)")
+            .bind((seq.as_i64() + 1).max(1))
+            .execute(&self.pool)
+            .await
+            .map_err(map_sqlx_error)?;
+        Ok(())
     }
 }
 

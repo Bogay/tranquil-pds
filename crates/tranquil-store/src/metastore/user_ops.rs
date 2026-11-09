@@ -2268,6 +2268,17 @@ impl UserOps {
         })
     }
 
+    pub fn set_delete_after(
+        &self,
+        did: &Did,
+        delete_after: Option<DateTime<Utc>>,
+    ) -> Result<bool, MetastoreError> {
+        let user_hash = self.resolve_hash(did.as_str());
+        self.mutate_user(user_hash, |u| {
+            u.delete_after_ms = delete_after.map(|dt| dt.timestamp_millis());
+        })
+    }
+
     pub fn has_password_by_did(&self, did: &Did) -> Result<Option<bool>, MetastoreError> {
         Ok(self
             .load_user_by_did(did.as_str())?
@@ -2857,7 +2868,7 @@ impl UserOps {
             &input.did,
             &input.handle,
             input.email.as_deref(),
-            Some(input.password_hash.as_str()),
+            input.password_hash.as_ref().map(|hash| hash.as_str()),
             input.preferred_comms_channel,
             input.discord_username.as_deref(),
             input.telegram_username.as_deref(),
@@ -2866,7 +2877,7 @@ impl UserOps {
             &input.encrypted_key_bytes,
             input.encryption_version,
             AccountType::Personal,
-            true,
+            input.password_hash.is_some(),
             is_admin,
             input.inbound_migration,
         );

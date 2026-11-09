@@ -494,6 +494,12 @@ pub trait UserRepository: Send + Sync {
         delete_after: Option<DateTime<Utc>>,
     ) -> Result<bool, DbError>;
 
+    async fn set_delete_after(
+        &self,
+        did: &Did,
+        delete_after: Option<DateTime<Utc>>,
+    ) -> Result<bool, DbError>;
+
     async fn has_password_by_did(&self, did: &Did) -> Result<Option<bool>, DbError>;
 
     async fn get_password_info_by_did(
@@ -1019,7 +1025,7 @@ pub struct CreatePasswordAccountInput {
     pub handle: Handle,
     pub email: Option<String>,
     pub did: Did,
-    pub password_hash: PasswordHash,
+    pub password_hash: Option<PasswordHash>,
     pub preferred_comms_channel: CommsChannel,
     pub discord_username: Option<String>,
     pub telegram_username: Option<String>,
@@ -1042,13 +1048,19 @@ pub struct CreatePasswordAccountResult {
     pub is_admin: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, thiserror::Error)]
 pub enum CreateAccountError {
+    #[error("handle is already taken")]
     HandleTaken,
+    #[error("email is already taken")]
     EmailTaken,
+    #[error("DID already exists")]
     DidExists,
+    #[error("invalid token")]
     InvalidToken,
+    #[error("invite code unavailable")]
     InviteCodeUnavailable,
+    #[error("database error: {0}")]
     Database(String),
 }
 

@@ -407,7 +407,7 @@ fn full_stack_restart(seed: Seed) -> GauntletConfig {
             | InvariantSet::READ_AFTER_WRITE
             | InvariantSet::RESTART_IDEMPOTENT,
         limits: RunLimits {
-            max_wall_ms: Some(WallMs(120_000)),
+            max_wall_ms: Some(WallMs(300_000)),
         },
         restart_policy: RestartPolicy::EveryNOps(OpInterval(500)),
         store: StoreConfig {

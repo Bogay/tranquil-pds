@@ -275,10 +275,13 @@ pub struct ImportRecord {
     pub blob_cids: Vec<CidLink>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ImportRepoError {
+    #[error("repo not found")]
     RepoNotFound,
+    #[error("concurrent modification")]
     ConcurrentModification,
+    #[error("database error: {0}")]
     Database(String),
 }
 
@@ -539,8 +542,8 @@ pub trait RepoRepository: Send + Sync {
     async fn import_repo_data(
         &self,
         user_id: Uuid,
-        blocks: &[ImportBlock],
-        records: &[ImportRecord],
+        blocks: Vec<ImportBlock>,
+        records: Vec<ImportRecord>,
         expected_root_cid: Option<&CidLink>,
     ) -> Result<(), ImportRepoError>;
 
@@ -558,6 +561,8 @@ pub trait RepoRepository: Send + Sync {
         repo_id: Uuid,
         refs: &[(AtUri, CidLink)],
     ) -> Result<(), DbError>;
+
+    async fn continue_seq_after(&self, seq: SequenceNumber) -> Result<(), DbError>;
 }
 
 #[async_trait]

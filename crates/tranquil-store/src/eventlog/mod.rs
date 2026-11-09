@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 use tokio::sync::broadcast;
 use tracing::warn;
-use tranquil_db_traits::{RepoEventType, SequencedEvent};
+use tranquil_db_traits::{RepoEventType, SequenceNumber, SequencedEvent};
 use tranquil_types::Did;
 
 use crate::blockstore::{BlocksSynced, PostBlockstoreHook};
@@ -217,17 +217,21 @@ impl<S: StorageIO + 'static> EventLog<S> {
         self.pending_bytes.acquire(payload.len() as u64)?;
 
         let seq = self.reserve_seq();
-        let timestamp = TimestampMicros::now();
 
         let event = ValidEvent {
             seq,
-            timestamp,
+            timestamp: TimestampMicros::now(),
             did_hash,
             event_type: tag,
             payload,
         };
         self.send_append(event)?;
         Ok(seq)
+    }
+
+    pub fn advance_seq_past(&self, seq: SequenceNumber) {
+        self.next_seq
+            .fetch_max((seq.as_i64() + 1).max(1) as u64, Ordering::Release);
     }
 
     pub fn group_sync(&self, my_seq: EventSequence) -> io::Result<()> {

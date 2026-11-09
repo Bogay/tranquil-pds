@@ -11,6 +11,7 @@ postgres = []
 tranquil-db-traits = { workspace = true }
 tranquil-oauth = { workspace = true }
 tranquil-types = { workspace = true }
+futures = { workspace = true }
 async-trait = { workspace = true }
 chrono = { workspace = true }
 rand = { workspace = true }

@@ -5,6 +5,8 @@ use std::str::FromStr;
 use std::sync::OnceLock;
 use tranquil_types::{Domain, Hostname, Locale};
 
+pub use confique::Error as ConfigFileError;
+
 static CONFIG: OnceLock<TranquilConfig> = OnceLock::new();
 
 const REMOVED_ENV_VARS: &[(&str, &str)] = &[(
@@ -295,8 +297,15 @@ impl TranquilConfig {
         }
 
         // -- repo backend -----------------------------------------------------
-        if let Err(e) = self.storage.repo_backend.parse::<RepoBackend>() {
-            errors.push(e);
+        let repo_backend = self.storage.repo_backend.parse::<RepoBackend>();
+        if let Err(e) = &repo_backend {
+            errors.push(e.clone());
+        }
+        if matches!(repo_backend, Ok(RepoBackend::Postgres)) && self.database.url.is_none() {
+            errors.push(
+                "database.url / DATABASE_URL is required when storage.repo_backend is \"postgres\""
+                    .to_string(),
+            );
         }
 
         // -- tranquil-store ---------------------------------------------------
@@ -614,7 +623,7 @@ pub struct FrontendConfig {
 pub struct DatabaseConfig {
     /// PostgreSQL connection URL.
     #[config(env = "DATABASE_URL")]
-    pub url: String,
+    pub url: Option<String>,
 
     /// Maximum number of connections in the pool.
     #[config(env = "DATABASE_MAX_CONNECTIONS", default = 100)]

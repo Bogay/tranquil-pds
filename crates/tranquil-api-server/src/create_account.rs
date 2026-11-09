@@ -487,7 +487,7 @@ pub async fn create_account(
         handle: handle.clone(),
         email: email.clone(),
         did: did.clone(),
-        password_hash,
+        password_hash: Some(password_hash),
         preferred_comms_channel,
         discord_username: comms.discord,
         telegram_username: comms.telegram,

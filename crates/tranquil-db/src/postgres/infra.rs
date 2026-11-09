@@ -148,14 +148,14 @@ impl InfraRepository for PostgresInfraRepository {
         use_count: i32,
         for_account: &Did,
     ) -> Result<bool, DbError> {
-        let for_account_str = for_account.as_str();
-        let result = sqlx::query!(
+        let result = sqlx::query(
             r#"INSERT INTO invite_codes (code, available_uses, created_by_user, for_account)
-               SELECT $1, $2, id, $3 FROM users WHERE is_admin = true LIMIT 1"#,
-            code.as_str(),
-            use_count,
-            for_account_str
+               SELECT $1, $2, id, $3 FROM users ORDER BY is_admin DESC, id LIMIT 1
+               ON CONFLICT (code) DO NOTHING"#,
         )
+        .bind(code.as_str())
+        .bind(use_count)
+        .bind(for_account.as_str())
         .execute(&self.pool)
         .await
         .map_err(map_sqlx_error)?;

@@ -273,8 +273,8 @@ impl<S: StorageIO + 'static> CommitOps<S> {
     pub fn import_repo_data(
         &self,
         user_id: Uuid,
-        blocks: &[ImportBlock],
-        records: &[ImportRecord],
+        blocks: Vec<ImportBlock>,
+        records: Vec<ImportRecord>,
         expected_root_cid: Option<&CidLink>,
     ) -> Result<(), ImportRepoError> {
         let user_hash = self
@@ -302,7 +302,7 @@ impl<S: StorageIO + 'static> CommitOps<S> {
             && !blocks.is_empty()
         {
             let block_pairs: Vec<([u8; 36], Vec<u8>)> = blocks
-                .iter()
+                .into_iter()
                 .map(|b| {
                     let cid: [u8; 36] = b.cid_bytes.as_slice().try_into().map_err(|_| {
                         ImportRepoError::Database(format!(
@@ -310,7 +310,7 @@ impl<S: StorageIO + 'static> CommitOps<S> {
                             b.cid_bytes.len()
                         ))
                     })?;
-                    Ok((cid, b.data.clone()))
+                    Ok((cid, b.data))
                 })
                 .collect::<Result<Vec<_>, ImportRepoError>>()?;
             bs.put_blocks_blocking(block_pairs)
@@ -924,8 +924,8 @@ mod tests {
 
         ops.import_repo_data(
             user_id,
-            &[],
-            &[ImportRecord {
+            vec![],
+            vec![ImportRecord {
                 collection: collection.clone(),
                 rkey: rkey.clone(),
                 record_cid: record_cid.clone(),
@@ -951,7 +951,7 @@ mod tests {
         let (user_id, _did, _root_cid) = create_test_repo(&h, "olaren", 50);
 
         let stale = test_cid_link(99);
-        let result = ops.import_repo_data(user_id, &[], &[], Some(&stale));
+        let result = ops.import_repo_data(user_id, vec![], vec![], Some(&stale));
         assert_eq!(result.unwrap_err(), ImportRepoError::ConcurrentModification);
     }
 

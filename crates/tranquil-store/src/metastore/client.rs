@@ -698,6 +698,11 @@ impl<S: StorageIO + 'static> tranquil_db_traits::RepoRepository for MetastoreCli
         recv(rx).await
     }
 
+    async fn continue_seq_after(&self, seq: SequenceNumber) -> Result<(), DbError> {
+        self.event_log.advance_seq_past(seq);
+        Ok(())
+    }
+
     async fn list_repos_paginated(
         &self,
         cursor_did: Option<&Did>,
@@ -728,8 +733,8 @@ impl<S: StorageIO + 'static> tranquil_db_traits::RepoRepository for MetastoreCli
     async fn import_repo_data(
         &self,
         user_id: Uuid,
-        blocks: &[ImportBlock],
-        records: &[ImportRecord],
+        blocks: Vec<ImportBlock>,
+        records: Vec<ImportRecord>,
         expected_root_cid: Option<&CidLink>,
     ) -> Result<(), ImportRepoError> {
         let (tx, rx) = oneshot::channel();
@@ -737,8 +742,8 @@ impl<S: StorageIO + 'static> tranquil_db_traits::RepoRepository for MetastoreCli
             .send(MetastoreRequest::Commit(Box::new(
                 CommitRequest::ImportRepoData {
                     user_id,
-                    blocks: blocks.to_vec(),
-                    records: records.to_vec(),
+                    blocks,
+                    records,
                     expected_root_cid: expected_root_cid.cloned(),
                     tx,
                 },
@@ -4603,6 +4608,21 @@ impl<S: StorageIO + 'static> tranquil_db_traits::UserRepository for MetastoreCli
         let (tx, rx) = oneshot::channel();
         self.pool
             .send(MetastoreRequest::User(UserRequest::DeactivateAccount {
+                did: did.clone(),
+                delete_after,
+                tx,
+            }))?;
+        recv(rx).await
+    }
+
+    async fn set_delete_after(
+        &self,
+        did: &Did,
+        delete_after: Option<DateTime<Utc>>,
+    ) -> Result<bool, DbError> {
+        let (tx, rx) = oneshot::channel();
+        self.pool
+            .send(MetastoreRequest::User(UserRequest::SetDeleteAfter {
                 did: did.clone(),
                 delete_after,
                 tx,

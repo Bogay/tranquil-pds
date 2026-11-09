@@ -718,6 +718,33 @@ pub enum CidLinkError {
     Invalid(String),
 }
 
+fn is_mime_token(s: &str) -> bool {
+    !s.is_empty()
+        && s.bytes()
+            .all(|b| b.is_ascii_graphic() && !b"()<>@,;:\\\"/[]?={}".contains(&b))
+}
+
+fn validate_mime_type(s: &str) -> Result<String, ()> {
+    let (essence, params) = s.split_once(';').unwrap_or((s, ""));
+    let shape = essence
+        .split_once('/')
+        .is_some_and(|(ty, sub)| is_mime_token(ty) && is_mime_token(sub));
+    (shape && !params.bytes().any(|b| b.is_ascii_control()))
+        .then(|| s.to_owned())
+        .ok_or(())
+}
+
+validated_string_newtype! {
+    pub struct MimeType;
+    error = MimeTypeError;
+    label = "MIME type";
+    validator = validate_mime_type;
+}
+
+simple_string_newtype! {
+    pub struct TakedownRef;
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AccountState {
     Active,
