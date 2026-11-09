@@ -239,7 +239,11 @@ impl GrantedUses {
     }
 
     pub fn saturating_sub_count(self, count: usize) -> Self {
-        Self(self.0.saturating_sub(i32::try_from(count).unwrap_or(i32::MAX)).max(0))
+        Self(
+            self.0
+                .saturating_sub(i32::try_from(count).unwrap_or(i32::MAX))
+                .max(0),
+        )
     }
 
     pub fn as_i32(self) -> i32 {

@@ -278,9 +278,7 @@ async fn import_account(
     invite_code: Option<InviteCode>,
 ) -> Result<AccountCounts, ImportRunError> {
     let ImportPass {
-        state,
-        account_db,
-        ..
+        state, account_db, ..
     } = pass;
     let did = &row.did;
     let credentials = account_db.creds_by_did.get(did);
@@ -787,8 +785,9 @@ async fn accounts_pass(
                 let code = &row.code;
                 let existed = created_codes.contains(code);
                 let for_account = row.for_account.clone().unwrap_or(service_did.clone());
-                let granted =
-                    row.granted.saturating_sub_count(usize::from(skipped_code == Some(code)));
+                let granted = row
+                    .granted
+                    .saturating_sub_count(usize::from(skipped_code == Some(code)));
                 let created = existed
                     || ensure_invite_code(state, &mut created_codes, code, granted, &for_account)
                         .await?;
@@ -938,19 +937,31 @@ async fn plan_accounts(
     Ok((accounts, rejections))
 }
 
+pub struct ImportSpec<'a> {
+    pub ref_dir: &'a Path,
+    pub ref_blob_dir: Option<&'a Path>,
+    pub ref_env_path: Option<&'a Path>,
+    pub admin: &'a Did,
+    pub dry_run: bool,
+    pub error_on_blob_issues: bool,
+}
+
 pub async fn run_import<StateFut>(
     config_path: Option<&PathBuf>,
     make_state: impl FnOnce(CancellationToken) -> StateFut,
-    ref_dir: &Path,
-    ref_blob_dir: Option<&Path>,
-    ref_env_path: Option<&Path>,
-    admin: &Did,
-    dry_run: bool,
-    error_on_blob_issues: bool,
+    spec: ImportSpec<'_>,
 ) -> Result<usize, ImportRunError>
 where
     StateFut: Future<Output = Result<AppState, Box<dyn std::error::Error + Send + Sync>>>,
 {
+    let ImportSpec {
+        ref_dir,
+        ref_blob_dir,
+        ref_env_path,
+        admin,
+        dry_run,
+        error_on_blob_issues,
+    } = spec;
     let config = tranquil_config::load(config_path)?;
     config.validate(false)?;
     let hostname = config.server.hostname.clone();
@@ -1090,7 +1101,10 @@ mod tests {
     fn invite_granted_totals_work_correctly_bc_ref_pds_is_kinda_backwards_from_us() {
         let granted = GrantedUses::from_raw(1).unwrap();
         assert_eq!(seed_invite_uses(Some(granted), 1, 0), Some(granted));
-        assert_eq!(seed_invite_uses(Some(granted), 0, 1), Some(GrantedUses::ZERO));
+        assert_eq!(
+            seed_invite_uses(Some(granted), 0, 1),
+            Some(GrantedUses::ZERO)
+        );
         assert_eq!(
             seed_invite_uses(Some(GrantedUses::ZERO), 0, 1),
             Some(GrantedUses::ZERO)

@@ -10,7 +10,7 @@ use tranquil_pds::comms::{CommsService, DiscordSender, EmailSender, SignalSender
 
 use tranquil_pds::Did;
 use tranquil_pds::crawlers::{Crawlers, start_crawlers_service};
-use tranquil_pds::import_reference::run_import;
+use tranquil_pds::import_reference::{ImportSpec, run_import};
 use tranquil_scheduled_tasks::start_scheduled_tasks;
 use tranquil_startup::{backfill_record_blob_refs, backfill_repo_rev, backfill_user_blocks};
 
@@ -73,13 +73,15 @@ async fn main() -> ExitCode {
                     .init();
                 match run_import(
                     cli.config.as_ref(),
-                    |shutdown| tranquil_startup::from_config(shutdown),
-                    ref_dir,
-                    ref_blob_dir.as_deref(),
-                    ref_env.as_deref(),
-                    admin,
-                    *dry_run,
-                    *error_on_blob_issues,
+                    tranquil_startup::from_config,
+                    ImportSpec {
+                        ref_dir: ref_dir.as_path(),
+                        ref_blob_dir: ref_blob_dir.as_deref(),
+                        ref_env_path: ref_env.as_deref(),
+                        admin,
+                        dry_run: *dry_run,
+                        error_on_blob_issues: *error_on_blob_issues,
+                    },
                 )
                 .await
                 {

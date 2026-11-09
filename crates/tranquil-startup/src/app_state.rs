@@ -7,7 +7,9 @@ use tranquil_db_traits::Repositories;
 use tranquil_pds::repo::{AnyBlockStore, PostgresBlockStore};
 use tranquil_pds::state::AppState;
 
-pub async fn from_config(shutdown: CancellationToken) -> Result<AppState, Box<dyn Error + Send + Sync>> {
+pub async fn from_config(
+    shutdown: CancellationToken,
+) -> Result<AppState, Box<dyn Error + Send + Sync>> {
     let cfg = tranquil_config::get();
 
     let mut state = match cfg.storage.repo_backend() {
@@ -18,10 +20,11 @@ pub async fn from_config(shutdown: CancellationToken) -> Result<AppState, Box<dy
             from_store(shutdown).await
         }
         tranquil_config::RepoBackend::Postgres => {
-            let database_url =
-                cfg.database.url.as_deref().ok_or(
-                    "database.url is required when storage.repo_backend is \"postgres\"",
-                )?;
+            let database_url = cfg
+                .database
+                .url
+                .as_deref()
+                .ok_or("database.url is required when storage.repo_backend is \"postgres\"")?;
             let max_connections = cfg.database.max_connections;
             let min_connections = cfg.database.min_connections;
             let acquire_timeout_secs = cfg.database.acquire_timeout_secs;
