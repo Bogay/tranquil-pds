@@ -8,7 +8,9 @@ use tracing::{error, info, warn};
 use tranquil_pds::BUILD_VERSION;
 use tranquil_pds::comms::{CommsService, DiscordSender, EmailSender, SignalSender, TelegramSender};
 
+use tranquil_pds::Did;
 use tranquil_pds::crawlers::{Crawlers, start_crawlers_service};
+use tranquil_pds::import_reference::run_import;
 use tranquil_scheduled_tasks::start_scheduled_tasks;
 use tranquil_startup::{backfill_record_blob_refs, backfill_repo_rev, backfill_user_blocks};
 
@@ -33,6 +35,20 @@ enum Command {
     },
     ConfigTemplate,
     Healthcheck,
+    ImportReference {
+        #[arg(long, value_name = "DIR")]
+        ref_dir: PathBuf,
+        #[arg(long, value_name = "DIR")]
+        ref_blob_dir: Option<PathBuf>,
+        #[arg(long, value_name = "FILE")]
+        ref_env: Option<PathBuf>,
+        #[arg(long, value_name = "DID")]
+        admin: Did,
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(long)]
+        error_on_blob_issues: bool,
+    },
 }
 
 #[tokio::main]
@@ -44,6 +60,37 @@ async fn main() -> ExitCode {
     if let Some(command) = &cli.command {
         return match command {
             Command::Healthcheck => healthcheck(cli.config.as_ref()).await,
+            Command::ImportReference {
+                ref_dir,
+                ref_blob_dir,
+                ref_env,
+                admin,
+                dry_run,
+                error_on_blob_issues,
+            } => {
+                tracing_subscriber::fmt()
+                    .with_writer(std::io::stderr)
+                    .init();
+                match run_import(
+                    cli.config.as_ref(),
+                    |shutdown| tranquil_startup::from_config(shutdown),
+                    ref_dir,
+                    ref_blob_dir.as_deref(),
+                    ref_env.as_deref(),
+                    admin,
+                    *dry_run,
+                    *error_on_blob_issues,
+                )
+                .await
+                {
+                    Ok(0) => ExitCode::SUCCESS,
+                    Ok(_) => ExitCode::from(3),
+                    Err(e) => {
+                        error!("Import from reference PDS has failed: {e}");
+                        ExitCode::from(2)
+                    }
+                }
+            }
             Command::ConfigTemplate => {
                 print!("{}", tranquil_config::template());
                 ExitCode::SUCCESS
@@ -168,7 +215,7 @@ async fn healthcheck(config: Option<&PathBuf>) -> ExitCode {
     }
 }
 
-async fn run() -> Result<(), Box<dyn std::error::Error>> {
+async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let shutdown = CancellationToken::new();
 
     let shutdown_for_panic = shutdown.clone();

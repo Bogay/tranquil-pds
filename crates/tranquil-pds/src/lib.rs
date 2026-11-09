@@ -13,6 +13,7 @@ pub mod did;
 mod frontend;
 pub mod handle;
 pub mod image;
+pub mod import_reference;
 pub mod metrics;
 pub mod moderation;
 pub mod oauth;

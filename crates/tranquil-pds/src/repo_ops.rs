@@ -1366,6 +1366,7 @@ pub async fn sequence_genesis_commit(
 // whereas a block whose bytes decode as neither commit or MST node ends
 // traversal without counting
 // so `is_complete` is necessary for a prune and not sufficient.
+#[derive(Default)]
 pub struct RepoWalk {
     pub block_cids: Vec<Vec<u8>>,
     pub unreadable: usize,
@@ -1408,38 +1409,41 @@ pub async fn collect_current_repo_blocks(
             Err(e) => anyhow::bail!("Failed to get block {}: {:?}", cid, e),
         };
 
-        if let Ok(commit) = Commit::from_cbor(&block) {
-            to_visit.push(commit.data);
-        } else if let Ok(Ipld::Map(ref obj)) = serde_ipld_dagcbor::from_slice::<Ipld>(&block) {
-            if let Some(Ipld::Link(left_cid)) = obj.get("l") {
-                to_visit.push(*left_cid);
-            }
-            if let Some(Ipld::List(entries)) = obj.get("e") {
-                to_visit.extend(
-                    entries
-                        .iter()
-                        .filter_map(|entry| match entry {
-                            Ipld::Map(entry_obj) => Some(entry_obj),
-                            _ => None,
-                        })
-                        .flat_map(|entry_obj| {
-                            [entry_obj.get("t"), entry_obj.get("v")]
-                                .into_iter()
-                                .flatten()
-                                .filter_map(|v| match v {
-                                    Ipld::Link(cid) => Some(*cid),
-                                    _ => None,
-                                })
-                        }),
-                );
-            }
-        }
+        push_block_children(&block, &mut to_visit);
     }
 
     Ok(RepoWalk {
         block_cids,
         unreadable,
     })
+}
+pub(crate) fn push_block_children(block: &[u8], to_visit: &mut Vec<Cid>) {
+    if let Ok(commit) = Commit::from_cbor(block) {
+        to_visit.push(commit.data);
+    } else if let Ok(Ipld::Map(obj)) = &serde_ipld_dagcbor::from_slice::<Ipld>(block) {
+        if let Some(Ipld::Link(left_cid)) = obj.get("l") {
+            to_visit.push(*left_cid);
+        }
+        if let Some(Ipld::List(entries)) = obj.get("e") {
+            to_visit.extend(
+                entries
+                    .iter()
+                    .filter_map(|entry| match entry {
+                        Ipld::Map(entry_obj) => Some(entry_obj),
+                        _ => None,
+                    })
+                    .flat_map(|entry_obj| {
+                        [entry_obj.get("t"), entry_obj.get("v")]
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|v| match v {
+                                Ipld::Link(cid) => Some(*cid),
+                                _ => None,
+                            })
+                    }),
+            );
+        }
+    }
 }
 
 #[cfg(test)]
