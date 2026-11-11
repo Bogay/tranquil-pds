@@ -2,6 +2,7 @@ pub mod api;
 pub mod auth;
 pub mod cache;
 pub mod cache_keys;
+pub mod cache_policy;
 pub mod cid_types;
 pub mod circuit_breaker;
 pub mod comms;
@@ -9,6 +10,7 @@ pub mod config;
 pub mod crawlers;
 pub mod delegation;
 pub mod did;
+mod frontend;
 pub mod handle;
 pub mod image;
 pub mod metrics;
@@ -34,10 +36,7 @@ use http::StatusCode;
 use serde_json::json;
 use state::AppState;
 use tower::ServiceBuilder;
-use tower_http::{
-    cors::{AllowHeaders, Any, CorsLayer},
-    services::{ServeDir, ServeFile},
-};
+use tower_http::cors::{AllowHeaders, Any, CorsLayer};
 pub use tranquil_db_traits::AccountStatus;
 pub use types::{AccountState, AtIdentifier, AtUri, Did, Handle, Nsid, Rkey};
 
@@ -116,29 +115,13 @@ pub fn app_with_routes(state: AppState, external: ExternalRoutes) -> Router {
         )
         .with_state(state);
 
-    if cfg!(feature = "frontend") && tranquil_config::get().frontend.enabled {
-        let frontend_dir = &tranquil_config::get().frontend.dir;
-        let index_path = format!("{}/index.html", frontend_dir);
-        let homepage_path = format!("{}/homepage.html", frontend_dir);
+    let router = if cfg!(feature = "frontend") && tranquil_config::get().frontend.enabled {
+        frontend::mount(router, &tranquil_config::get().frontend.dir)
+    } else {
+        router
+    };
 
-        let homepage_exists = std::path::Path::new(&homepage_path).exists();
-        let homepage_file = if homepage_exists {
-            homepage_path
-        } else {
-            index_path.clone()
-        };
-
-        let spa_router = Router::new().fallback_service(ServeFile::new(&index_path));
-
-        let serve_dir = ServeDir::new(frontend_dir).not_found_service(ServeFile::new(&index_path));
-
-        return router
-            .route_service("/", ServeFile::new(&homepage_file))
-            .nest("/app", spa_router)
-            .fallback_service(serve_dir);
-    }
-
-    router
+    router.layer(middleware::from_fn(cache_policy::apply))
 }
 
 fn is_plain_text(headers: &http::HeaderMap) -> bool {
