@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.8.0
+
+### Security fixes
+
+- Scopes are now properly enforced for app passwords. Read-only app passwords can no longer write, and account management (including creating app passwords, passkeys, TOTP, delegation, notification preferences, and more) now requires a proper admin page OAuth session - jola.dev (did:plc:bvraa6gajy4tfr3eh2sisdkr)
+- Service auth requests without `lxm` are rejected unless the token has `transition:generic` - jola.dev (did:plc:bvraa6gajy4tfr3eh2sisdkr)
+- Limit max HTTP/3 header size to mitigate QPACK attacks. Only affects instances with `http3 = true` - jola.dev (did:plc:bvraa6gajy4tfr3eh2sisdkr)
+
+### Breaking changes
+
+- Blobs are only returned on `listBlobs` and `getBlob` if the blob has a live reference in a record. Unreferenced blobs are never returned. Creating a record that references a non-existent blob returns 400. All existing data is migrated on the first startup after upgrade - jola.dev (did:plc:bvraa6gajy4tfr3eh2sisdkr)
+- Unreferenced blobs are garbage collected after a 6 hour grace period. The default GC schedule is `3600` seconds. Set `BLOB_GC_INTERVAL_SECS` to `0` to disable GC - jola.dev (did:plc:bvraa6gajy4tfr3eh2sisdkr)
+- Records referencing a blob that has been taken down are now rejected - jola.dev (did:plc:bvraa6gajy4tfr3eh2sisdkr)
+
+### Features and noteworthy implementation changes
+
+- Clean dev builds are now about 10-20% faster - jola.dev (did:plc:bvraa6gajy4tfr3eh2sisdkr)
+- Tranquil now has a local S3 dev setup, with Garage - jola.dev (did:plc:bvraa6gajy4tfr3eh2sisdkr)
+
+### Bug fixes
+
+- Use the system libzstd and update nixpkgs - nel.pet (did:plc:h5wsnqetncv6lu2weom35lg2)
+- Show reserved handle error when registering with a reserved handle - jola.dev (did:plc:bvraa6gajy4tfr3eh2sisdkr)
+
 ## 0.7.1
 
 ### Security fixes
