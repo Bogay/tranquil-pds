@@ -27,6 +27,7 @@ pub fn api_routes() -> axum::Router<AppState> {
 
     let blob_body_limit =
         DefaultBodyLimit::max(tranquil_config::get().server.max_blob_size as usize);
+    let no_store = axum::middleware::map_response(tranquil_pds::cache_policy::no_store);
 
     let router = axum::Router::new()
         .route("/_health", get(server::health))
@@ -67,7 +68,7 @@ pub fn api_routes() -> axum::Router<AppState> {
         )
         .route(
             "/com.atproto.server.getServiceAuth",
-            get(server::get_service_auth),
+            get(server::get_service_auth).layer(no_store.clone()),
         )
         .route(
             "/com.atproto.identity.resolveHandle",
@@ -102,11 +103,11 @@ pub fn api_routes() -> axum::Router<AppState> {
         )
         .route(
             "/com.atproto.admin.getAccountInfo",
-            get(admin::get_account_info),
+            get(admin::get_account_info).layer(no_store.clone()),
         )
         .route(
             "/com.atproto.admin.getAccountInfos",
-            get(admin::get_account_infos),
+            get(admin::get_account_infos).layer(no_store.clone()),
         )
         .route(
             "/com.atproto.admin.searchAccounts",
@@ -303,7 +304,7 @@ pub fn api_routes() -> axum::Router<AppState> {
         )
         .route(
             "/com.atproto.server.getAccountInviteCodes",
-            get(server::get_account_invite_codes),
+            get(server::get_account_invite_codes).layer(no_store.clone()),
         )
         .route(
             "/com.atproto.server.createTotpSecret",
@@ -344,7 +345,7 @@ pub fn api_routes() -> axum::Router<AppState> {
         )
         .route(
             "/com.atproto.admin.getInviteCodes",
-            get(admin::get_invite_codes),
+            get(admin::get_invite_codes).layer(no_store.clone()),
         )
         .route("/_admin.getServerStats", get(admin::get_server_stats))
         .route("/_admin.setAdminStatus", post(admin::set_admin_status))

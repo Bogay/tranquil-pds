@@ -59,7 +59,11 @@ pub fn oauth_routes() -> axum::Router<AppState> {
         .route("/sso/initiate", post(sso_endpoints::sso_initiate))
         .route(
             "/sso/callback",
-            get(sso_endpoints::sso_callback).post(sso_endpoints::sso_callback_post),
+            get(sso_endpoints::sso_callback)
+                .post(sso_endpoints::sso_callback_post)
+                .layer(middleware::map_response(
+                    tranquil_pds::cache_policy::no_store,
+                )),
         )
         .route("/sso/linked", get(sso_endpoints::get_linked_accounts))
         .route("/sso/unlink", post(sso_endpoints::unlink_account))

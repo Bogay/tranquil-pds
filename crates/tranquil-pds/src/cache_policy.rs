@@ -139,6 +139,12 @@ impl StatusClass {
     }
 }
 
+pub async fn no_store(mut res: Response) -> Response {
+    res.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    res
+}
+
 pub async fn apply(mut req: Request, next: Next) -> Response {
     let ctx = CacheContext::take(&mut req);
     let res = finish(next.run(req).await, &ctx).await;
