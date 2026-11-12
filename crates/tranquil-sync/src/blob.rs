@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use tracing::error;
 use tranquil_pds::api::error::ApiError;
 use tranquil_pds::api::query::XrpcQuery;
+use tranquil_pds::cache_policy::{ETag, IfNoneMatch};
 use tranquil_pds::state::AppState;
 use tranquil_pds::sync::util::{RepoAccessLevel, assert_repo_availability};
 use tranquil_types::{CidLink, Did, Tid};
@@ -22,10 +23,12 @@ pub struct GetBlobParams {
 
 pub async fn get_blob(
     State(state): State<AppState>,
+    if_none_match: IfNoneMatch,
     XrpcQuery(params): XrpcQuery<GetBlobParams>,
 ) -> Response {
     let did = params.did;
     let cid = params.cid;
+    let etag = cid.to_cid().as_ref().map(ETag::strong_from_cid);
 
     let account =
         match assert_repo_availability(state.repos.repo.as_ref(), &did, RepoAccessLevel::Public)
@@ -41,15 +44,26 @@ pub async fn get_blob(
         .get_referenced_blob(account.user_id, &cid)
         .await;
     match blob_result {
+        Ok(Some(_))
+            if etag
+                .as_ref()
+                .is_some_and(|etag| if_none_match.matches(etag)) =>
+        {
+            (StatusCode::NOT_MODIFIED, etag, ()).into_response()
+        }
         Ok(Some(metadata)) => match state.blob_store.get(&metadata.storage_key).await {
-            Ok(data) => Response::builder()
-                .status(StatusCode::OK)
-                .header(header::CONTENT_TYPE, &metadata.mime_type)
-                .header(header::CONTENT_LENGTH, metadata.size_bytes.to_string())
-                .header("x-content-type-options", "nosniff")
-                .header("content-security-policy", "default-src 'none'; sandbox")
-                .body(Body::from(data))
-                .unwrap_or_else(|_| ApiError::InternalError(None).into_response()),
+            Ok(data) => (
+                etag,
+                Response::builder()
+                    .status(StatusCode::OK)
+                    .header(header::CONTENT_TYPE, &metadata.mime_type)
+                    .header(header::CONTENT_LENGTH, metadata.size_bytes.to_string())
+                    .header("x-content-type-options", "nosniff")
+                    .header("content-security-policy", "default-src 'none'; sandbox")
+                    .body(Body::from(data))
+                    .unwrap_or_else(|_| ApiError::InternalError(None).into_response()),
+            )
+                .into_response(),
             Err(e) => {
                 error!("Failed to fetch blob from storage: {:?}", e);
                 ApiError::BlobNotFound(Some("Blob not found in storage".into())).into_response()

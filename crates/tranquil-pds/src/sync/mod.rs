@@ -8,7 +8,7 @@ pub mod verify;
 
 pub use firehose::SequencedEvent;
 pub use util::{
-    RepoAccessLevel, RepoAccount, RepoAvailabilityError, assert_repo_availability,
+    AvailableRepo, RepoAccessLevel, RepoAccount, RepoAvailabilityError, assert_repo_availability,
     get_account_with_status,
 };
 pub use verify::{CarVerifier, VerifiedCar, VerifyError};

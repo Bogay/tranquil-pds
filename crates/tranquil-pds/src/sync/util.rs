@@ -1,4 +1,5 @@
 use crate::api::error::ApiError;
+use crate::cache_policy::ETag;
 use crate::state::AppState;
 use crate::sync::firehose::SequencedEvent;
 use crate::sync::frame::{
@@ -107,6 +108,8 @@ pub enum RepoAccessLevel {
 
 pub enum RepoAvailabilityError {
     NotFound(Did),
+    Uninitialized,
+    InvalidHead,
     Takendown(Did),
     Deactivated(Did),
     Internal(String),
@@ -119,6 +122,10 @@ impl IntoResponse for RepoAvailabilityError {
                 ApiError::RepoNotFound(Some(format!("Could not find repo for DID: {}", did)))
                     .into_response()
             }
+            RepoAvailabilityError::Uninitialized => {
+                ApiError::RepoNotFound(Some("Repo not initialized".into())).into_response()
+            }
+            RepoAvailabilityError::InvalidHead => ApiError::InternalError(None).into_response(),
             RepoAvailabilityError::Takendown(_) => ApiError::RepoTakendown.into_response(),
             RepoAvailabilityError::Deactivated(_) => ApiError::RepoDeactivated.into_response(),
             RepoAvailabilityError::Internal(msg) => {
@@ -179,6 +186,34 @@ pub async fn assert_repo_availability(
     }
 
     Ok(account)
+}
+
+pub struct AvailableRepo {
+    pub account: RepoAccount,
+    head: Cid,
+}
+
+impl AvailableRepo {
+    pub async fn check(
+        repo_repo: &dyn RepoRepository,
+        did: &Did,
+    ) -> Result<Self, RepoAvailabilityError> {
+        let account = assert_repo_availability(repo_repo, did, RepoAccessLevel::Public).await?;
+        let head = account
+            .repo_root_cid
+            .as_deref()
+            .ok_or(RepoAvailabilityError::Uninitialized)?;
+        let head = Cid::from_str(head).map_err(|_| RepoAvailabilityError::InvalidHead)?;
+        Ok(Self { account, head })
+    }
+
+    pub fn head(&self) -> &Cid {
+        &self.head
+    }
+
+    pub fn etag(&self) -> ETag {
+        ETag::weak_from_commit(&self.head)
+    }
 }
 
 fn extract_rev_from_commit_bytes(commit_bytes: &[u8]) -> Option<Tid> {

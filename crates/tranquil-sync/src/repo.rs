@@ -10,10 +10,13 @@ use std::str::FromStr;
 use tracing::error;
 use tranquil_pds::api::error::ApiError;
 use tranquil_pds::api::query::XrpcQuery;
+use tranquil_pds::cache_policy::IfNoneMatch;
 use tranquil_pds::scheduled::generate_repo_car_from_user_blocks;
 use tranquil_pds::state::AppState;
 use tranquil_pds::sync::car::{encode_car_block, encode_car_header};
-use tranquil_pds::sync::util::{RepoAccessLevel, assert_repo_availability};
+use tranquil_pds::sync::util::{
+    AvailableRepo, RepoAccessLevel, RepoAvailabilityError, assert_repo_availability,
+};
 use tranquil_types::{Did, Tid};
 
 struct GetBlocksParams {
@@ -120,27 +123,25 @@ pub struct GetRepoQuery {
 
 pub async fn get_repo(
     State(state): State<AppState>,
+    if_none_match: IfNoneMatch,
     XrpcQuery(query): XrpcQuery<GetRepoQuery>,
 ) -> Response {
     let did = query.did;
-    let account =
-        match assert_repo_availability(state.repos.repo.as_ref(), &did, RepoAccessLevel::Public)
-            .await
-        {
-            Ok(a) => a,
-            Err(e) => return e.into_response(),
-        };
-
-    let Some(head_str) = account.repo_root_cid else {
-        return ApiError::RepoNotFound(Some("Repo not initialized".into())).into_response();
+    let repo = match AvailableRepo::check(state.repos.repo.as_ref(), &did).await {
+        Ok(repo) => repo,
+        Err(e) => return e.into_response(),
     };
-
-    let Ok(head_cid) = Cid::from_str(&head_str) else {
-        return ApiError::InternalError(None).into_response();
-    };
+    if let Some(not_modified) = if_none_match.not_modified(repo.etag()) {
+        return not_modified;
+    }
+    let head_cid = *repo.head();
 
     if let Some(since) = &query.since {
-        return get_repo_since(&state, &did, &head_cid, since).await;
+        return (
+            repo.etag(),
+            get_repo_since(&state, &did, &head_cid, since).await,
+        )
+            .into_response();
     }
 
     let _permit = match state.repo_export_semaphore.try_acquire() {
@@ -157,7 +158,7 @@ pub async fn get_repo(
     let car_bytes = match generate_repo_car_from_user_blocks(
         state.repos.repo.as_ref(),
         &state.block_store,
-        account.user_id,
+        repo.account.user_id,
         &head_cid,
     )
     .await
@@ -165,7 +166,7 @@ pub async fn get_repo(
         Ok(bytes) => bytes,
         Err(e) => {
             if e.is_repairable() {
-                tranquil_pds::repo_ops::schedule_repo_repair(&state, account.user_id);
+                tranquil_pds::repo_ops::schedule_repo_repair(&state, repo.account.user_id);
             }
             error!("Failed to generate repo CAR: {}", e);
             return ApiError::InternalError(None).into_response();
@@ -174,6 +175,7 @@ pub async fn get_repo(
 
     (
         StatusCode::OK,
+        repo.etag(),
         [(axum::http::header::CONTENT_TYPE, "application/vnd.ipld.car")],
         car_bytes,
     )
@@ -267,6 +269,7 @@ pub struct GetRecordQuery {
 
 pub async fn get_record(
     State(state): State<AppState>,
+    if_none_match: IfNoneMatch,
     XrpcQuery(query): XrpcQuery<GetRecordQuery>,
 ) -> Response {
     use jacquard_repo::commit::Commit;
@@ -274,24 +277,14 @@ pub async fn get_record(
     use std::collections::BTreeMap;
     use std::sync::Arc;
 
-    let did = query.did;
-    let account =
-        match assert_repo_availability(state.repos.repo.as_ref(), &did, RepoAccessLevel::Public)
-            .await
-        {
-            Ok(a) => a,
-            Err(e) => return e.into_response(),
-        };
-
-    let commit_cid_str = match account.repo_root_cid {
-        Some(cid) => cid,
-        None => {
-            return ApiError::RepoNotFound(Some("Repo not initialized".into())).into_response();
+    let repo = match AvailableRepo::check(state.repos.repo.as_ref(), &query.did).await {
+        Ok(repo) => repo,
+        Err(RepoAvailabilityError::InvalidHead) => {
+            return ApiError::InternalError(Some("Invalid commit CID".into())).into_response();
         }
+        Err(e) => return e.into_response(),
     };
-    let Ok(commit_cid) = Cid::from_str(&commit_cid_str) else {
-        return ApiError::InternalError(Some("Invalid commit CID".into())).into_response();
-    };
+    let commit_cid = *repo.head();
     let commit_bytes = match state.block_store.get(&commit_cid).await {
         Ok(Some(b)) => b,
         _ => {
@@ -310,7 +303,7 @@ pub async fn get_record(
         }
         Err(e) => {
             if ApiError::detail_is_repo_corruption(&format!("{e:#}")) {
-                tranquil_pds::repo_ops::schedule_repo_repair(&state, account.user_id);
+                tranquil_pds::repo_ops::schedule_repo_repair(&state, repo.account.user_id);
             }
             return ApiError::InternalError(Some("Failed to lookup record".into())).into_response();
         }
@@ -321,10 +314,13 @@ pub async fn get_record(
             return ApiError::RecordNotFound.into_response();
         }
     };
+    if let Some(not_modified) = if_none_match.not_modified(repo.etag()) {
+        return not_modified;
+    }
     let mut proof_blocks: BTreeMap<Cid, bytes::Bytes> = BTreeMap::new();
     if let Err(e) = mst.blocks_for_path(&key, &mut proof_blocks).await {
         if ApiError::detail_is_repo_corruption(&format!("{e:#}")) {
-            tranquil_pds::repo_ops::schedule_repo_repair(&state, account.user_id);
+            tranquil_pds::repo_ops::schedule_repo_repair(&state, repo.account.user_id);
         }
         return ApiError::InternalError(Some("Failed to build proof path".into())).into_response();
     }
@@ -343,6 +339,7 @@ pub async fn get_record(
     car_bytes.extend_from_slice(&encode_car_block(&record_cid, &record_block));
     (
         StatusCode::OK,
+        repo.etag(),
         [(axum::http::header::CONTENT_TYPE, "application/vnd.ipld.car")],
         car_bytes,
     )

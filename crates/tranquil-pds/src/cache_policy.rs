@@ -6,8 +6,9 @@ use axum::{
     body::{Body, HttpBody, to_bytes},
     extract::{FromRequestParts, Request, State},
     middleware::Next,
-    response::{IntoResponse, Response},
+    response::{IntoResponse, IntoResponseParts, Response, ResponseParts},
 };
+use cid::Cid;
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header, request::Parts};
 use sha2::{Digest, Sha256};
 
@@ -46,6 +47,17 @@ pub struct ETag {
 }
 
 impl ETag {
+    pub fn strong_from_cid(cid: &Cid) -> Self {
+        Self::strong(cid.to_string())
+    }
+
+    pub fn weak_from_commit(commit: &Cid) -> Self {
+        Self {
+            weak: true,
+            opaque: commit.to_string(),
+        }
+    }
+
     pub fn from_upstream(value: &HeaderValue) -> Option<Self> {
         let parsed = IfNoneMatch::default().parse_line(value.to_str().ok()?);
         match (parsed.any, <[ETag; 1]>::try_from(parsed.tags)) {
@@ -65,6 +77,15 @@ impl ETag {
         let prefix = if self.weak { "W/" } else { "" };
         HeaderValue::from_str(&format!("{prefix}\"{}\"", self.opaque))
             .expect("entity tags are visible ASCII")
+    }
+}
+
+impl IntoResponseParts for ETag {
+    type Error = Infallible;
+
+    fn into_response_parts(self, mut res: ResponseParts) -> Result<ResponseParts, Infallible> {
+        res.extensions_mut().insert(self);
+        Ok(res)
     }
 }
 
@@ -118,6 +139,11 @@ impl IfNoneMatch {
 
     pub fn matches(&self, etag: &ETag) -> bool {
         self.any || self.tags.iter().any(|tag| tag.opaque == etag.opaque)
+    }
+
+    pub fn not_modified(&self, etag: ETag) -> Option<Response> {
+        self.matches(&etag)
+            .then(|| (StatusCode::NOT_MODIFIED, etag, ()).into_response())
     }
 
     pub fn lines(&self) -> &[HeaderValue] {
