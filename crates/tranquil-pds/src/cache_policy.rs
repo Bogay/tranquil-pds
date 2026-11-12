@@ -1,13 +1,14 @@
 use std::collections::HashSet;
+use std::convert::Infallible;
 use std::sync::Arc;
 
 use axum::{
     body::{Body, HttpBody, to_bytes},
-    extract::{Request, State},
+    extract::{FromRequestParts, Request, State},
     middleware::Next,
     response::{IntoResponse, Response},
 };
-use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
+use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header, request::Parts};
 use sha2::{Digest, Sha256};
 
 const MAX_HASHED_BODY: usize = 4 * 1024 * 1024;
@@ -40,16 +41,29 @@ enum Fresh {
 
 #[derive(Clone, Debug)]
 pub struct ETag {
+    weak: bool,
     opaque: String,
 }
 
 impl ETag {
+    pub fn from_upstream(value: &HeaderValue) -> Option<Self> {
+        let parsed = IfNoneMatch::default().parse_line(value.to_str().ok()?);
+        match (parsed.any, <[ETag; 1]>::try_from(parsed.tags)) {
+            (false, Ok([etag])) => Some(etag),
+            _ => None,
+        }
+    }
+
     fn strong(opaque: String) -> Self {
-        Self { opaque }
+        Self {
+            weak: false,
+            opaque,
+        }
     }
 
     fn header_value(&self) -> HeaderValue {
-        HeaderValue::from_str(&format!("\"{}\"", self.opaque))
+        let prefix = if self.weak { "W/" } else { "" };
+        HeaderValue::from_str(&format!("{prefix}\"{}\"", self.opaque))
             .expect("entity tags are visible ASCII")
     }
 }
@@ -58,15 +72,21 @@ impl ETag {
 pub struct IfNoneMatch {
     any: bool,
     tags: Vec<ETag>,
+    lines: Vec<HeaderValue>,
 }
 
 impl IfNoneMatch {
     fn read(headers: &HeaderMap) -> Self {
-        headers
+        let lines: Vec<HeaderValue> = headers
             .get_all(header::IF_NONE_MATCH)
             .iter()
+            .cloned()
+            .collect();
+        let parsed = lines
+            .iter()
             .filter_map(|line| line.to_str().ok())
-            .fold(Self::default(), Self::parse_line)
+            .fold(Self::default(), Self::parse_line);
+        Self { lines, ..parsed }
     }
 
     fn parse_line(mut self, line: &str) -> Self {
@@ -78,7 +98,10 @@ impl IfNoneMatch {
                 rest = after;
                 continue;
             }
-            let tagged = rest.strip_prefix("W/").unwrap_or(rest);
+            let (weak, tagged) = match rest.strip_prefix("W/") {
+                Some(after) => (true, after),
+                None => (false, rest),
+            };
             let Some((opaque, after)) = tagged
                 .strip_prefix('"')
                 .and_then(|quoted| quoted.split_once('"'))
@@ -86,6 +109,7 @@ impl IfNoneMatch {
                 return self;
             };
             self.tags.push(ETag {
+                weak,
                 opaque: opaque.to_string(),
             });
             rest = after;
@@ -94,6 +118,18 @@ impl IfNoneMatch {
 
     pub fn matches(&self, etag: &ETag) -> bool {
         self.any || self.tags.iter().any(|tag| tag.opaque == etag.opaque)
+    }
+
+    pub fn lines(&self) -> &[HeaderValue] {
+        &self.lines
+    }
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for IfNoneMatch {
+    type Rejection = Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Infallible> {
+        Ok(parts.extensions.get::<Self>().cloned().unwrap_or_default())
     }
 }
 

@@ -4,6 +4,7 @@ use std::sync::LazyLock;
 
 use crate::api::error::ApiError;
 use crate::api::proxy_client::proxy_client;
+use crate::cache_policy::{ETag, IfNoneMatch};
 use crate::state::AppState;
 use crate::types::{Did, DidRef, Nsid};
 use crate::util::get_header_str;
@@ -227,6 +228,7 @@ async fn proxy_handler(
     method_verb: Method,
     headers: HeaderMap,
     RawQuery(query): RawQuery,
+    if_none_match: IfNoneMatch,
     body: Bytes,
 ) -> Response {
     // This layer is nested under /xrpc in an axum router so the extracted uri will look like /<method> and thus we can just strip the /
@@ -402,6 +404,12 @@ async fn proxy_handler(
         .fold(request_builder, |builder, (name, val)| {
             builder.header(name.as_str(), val)
         });
+    request_builder = if_none_match
+        .lines()
+        .iter()
+        .fold(request_builder, |builder, line| {
+            builder.header(http::header::IF_NONE_MATCH, line)
+        });
     if !body.is_empty() {
         request_builder = request_builder.body(body);
     }
@@ -418,13 +426,21 @@ async fn proxy_handler(
                         .into_response();
                 }
             };
-            let mut response_builder = Response::builder().status(status);
+            let mut response_builder = Response::builder()
+                .status(status)
+                .header(http::header::VARY, "atproto-proxy");
             response_builder = crate::api::proxy_client::RESPONSE_HEADERS_TO_FORWARD
                 .iter()
-                .filter_map(|name| headers.get(name).map(|val| (name, val)))
+                .flat_map(|name| headers.get_all(name).iter().map(move |val| (name, val)))
                 .fold(response_builder, |builder, (name, val)| {
                     builder.header(name, val)
                 });
+            if let Some(etag) = headers
+                .get(http::header::ETAG)
+                .and_then(ETag::from_upstream)
+            {
+                response_builder = response_builder.extension(etag);
+            }
             match response_builder.body(axum::body::Body::from(body)) {
                 Ok(r) => r,
                 Err(e) => {

@@ -166,14 +166,13 @@ pub static HEADERS_TO_FORWARD: LazyLock<[HeaderName; 3]> = LazyLock::new(|| {
         http::header::CONTENT_TYPE,
     ]
 });
-pub static RESPONSE_HEADERS_TO_FORWARD: LazyLock<[HeaderName; 6]> = LazyLock::new(|| {
+pub static RESPONSE_HEADERS_TO_FORWARD: LazyLock<[HeaderName; 5]> = LazyLock::new(|| {
     [
         crate::util::HEADER_ATPROTO_REPO_REV,
         crate::util::HEADER_ATPROTO_CONTENT_LABELERS,
         HeaderName::from_static("retry-after"),
         http::header::CONTENT_TYPE,
-        http::header::CACHE_CONTROL,
-        http::header::ETAG,
+        http::header::VARY,
     ]
 });
 
