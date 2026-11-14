@@ -1,6 +1,9 @@
+use std::collections::HashSet;
+use std::sync::Arc;
+
 use axum::{
     body::{Body, HttpBody, to_bytes},
-    extract::Request,
+    extract::{Request, State},
     middleware::Next,
     response::{IntoResponse, Response},
 };
@@ -14,6 +17,25 @@ enum Store {
     Public,
     Private,
     Nobody,
+}
+
+#[derive(Clone, Default)]
+pub struct Policy {
+    immutable: Arc<HashSet<String>>,
+}
+
+impl Policy {
+    pub fn new(immutable: HashSet<String>) -> Self {
+        Self {
+            immutable: Arc::new(immutable),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Fresh {
+    Revalidate,
+    Immutable,
 }
 
 #[derive(Clone, Debug)]
@@ -79,10 +101,12 @@ struct CacheContext {
     floor: Store,
     head: bool,
     if_none_match: IfNoneMatch,
+    path: String,
 }
 
 impl CacheContext {
     fn take(req: &mut Request) -> Self {
+        let path = req.uri().path().to_string();
         let floor = match *req.method() {
             Method::GET | Method::HEAD
                 if req.headers().contains_key(header::AUTHORIZATION)
@@ -117,6 +141,7 @@ impl CacheContext {
             floor,
             head,
             if_none_match,
+            path,
         }
     }
 }
@@ -145,9 +170,9 @@ pub async fn no_store(mut res: Response) -> Response {
     res
 }
 
-pub async fn apply(mut req: Request, next: Next) -> Response {
+pub async fn apply(State(policy): State<Policy>, mut req: Request, next: Next) -> Response {
     let ctx = CacheContext::take(&mut req);
-    let res = finish(next.run(req).await, &ctx).await;
+    let res = finish(next.run(req).await, &ctx, &policy).await;
     if ctx.head && res.status() != StatusCode::NOT_MODIFIED {
         without_body(res)
     } else {
@@ -165,7 +190,7 @@ fn without_body(mut res: Response) -> Response {
     res
 }
 
-async fn finish(mut res: Response, ctx: &CacheContext) -> Response {
+async fn finish(mut res: Response, ctx: &CacheContext, policy: &Policy) -> Response {
     use StatusClass::*;
     let level = if res.headers().contains_key(header::SET_COOKIE) {
         ctx.floor.max(Store::Private)
@@ -177,35 +202,46 @@ async fn finish(mut res: Response, ctx: &CacheContext) -> Response {
     res.headers_mut().remove(header::LAST_MODIFIED);
     match (level, StatusClass::of(res.status())) {
         (Store::Public | Store::Private | Store::Nobody, Informational) => res,
-        (Store::Nobody, Ok | NotModified | Other) => stamp(res, Store::Nobody),
+        (Store::Nobody, Ok | NotModified | Other) => stamp(res, Store::Nobody, Fresh::Revalidate),
         (Store::Public | Store::Private, Ok | NotModified | Other)
             if res.headers().contains_key(header::CACHE_CONTROL) =>
         {
             res
+        }
+        (Store::Public | Store::Private, Ok) if policy.immutable.contains(&ctx.path) => {
+            stamp(res, level, Fresh::Immutable)
         }
         (Store::Public | Store::Private, Ok) => {
             let (res, etag) = match trusted {
                 Some(etag) => (res, Some(etag)),
                 None => hash_body(res).await,
             };
-            revalidate(stamp(res, level), etag, &ctx.if_none_match)
+            revalidate(
+                stamp(res, level, Fresh::Revalidate),
+                etag,
+                &ctx.if_none_match,
+            )
         }
-        (Store::Public | Store::Private, NotModified) => not_modified(stamp(res, level), trusted),
-        (Store::Public | Store::Private, Other) => stamp(res, level),
+        (Store::Public | Store::Private, NotModified) => {
+            not_modified(stamp(res, level, Fresh::Revalidate), trusted)
+        }
+        (Store::Public | Store::Private, Other) => stamp(res, level, Fresh::Revalidate),
     }
 }
 
-fn cache_control(level: Store) -> HeaderValue {
-    HeaderValue::from_static(match level {
-        Store::Public => "public, no-cache",
-        Store::Private => "private, no-cache",
-        Store::Nobody => "no-store",
+fn cache_control(level: Store, fresh: Fresh) -> HeaderValue {
+    HeaderValue::from_static(match (level, fresh) {
+        (Store::Public, Fresh::Revalidate) => "public, no-cache",
+        (Store::Private, Fresh::Revalidate) => "private, no-cache",
+        (Store::Public, Fresh::Immutable) => "public, max-age=31536000, immutable",
+        (Store::Private, Fresh::Immutable) => "private, max-age=31536000, immutable",
+        (Store::Nobody, Fresh::Revalidate | Fresh::Immutable) => "no-store",
     })
 }
 
-fn stamp(mut res: Response, level: Store) -> Response {
+fn stamp(mut res: Response, level: Store, fresh: Fresh) -> Response {
     let headers = res.headers_mut();
-    headers.insert(header::CACHE_CONTROL, cache_control(level));
+    headers.insert(header::CACHE_CONTROL, cache_control(level, fresh));
     match level {
         Store::Public => {}
         Store::Private => add_vary(headers, header::AUTHORIZATION),
@@ -302,7 +338,7 @@ mod tests {
                 }),
             )
             .route("/own", get(own).post(own))
-            .layer(middleware::from_fn(apply))
+            .layer(middleware::from_fn_with_state(Policy::default(), apply))
     }
 
     async fn send(method: Method, path: &str, headers: &[(HeaderName, &str)]) -> Response {

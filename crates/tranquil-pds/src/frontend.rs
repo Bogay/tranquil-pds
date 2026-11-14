@@ -1,4 +1,7 @@
+use std::collections::{HashMap, HashSet};
+
 use axum::Router;
+use serde::Deserialize;
 use tower_http::services::{ServeDir, ServeFile};
 
 pub fn mount(router: Router, frontend_dir: &str) -> Router {
@@ -22,10 +25,40 @@ pub fn mount(router: Router, frontend_dir: &str) -> Router {
         .fallback_service(serve_dir)
 }
 
+#[derive(Deserialize)]
+struct Chunk {
+    file: String,
+    #[serde(default)]
+    css: Vec<String>,
+    #[serde(default)]
+    assets: Vec<String>,
+}
+
+pub fn hashed_assets(frontend_dir: &str) -> HashSet<String> {
+    std::fs::read(format!("{}/.vite/manifest.json", frontend_dir))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<HashMap<String, Chunk>>(&bytes).ok())
+        .unwrap_or_default()
+        .into_values()
+        .flat_map(|chunk| {
+            std::iter::once(chunk.file)
+                .chain(chunk.css)
+                .chain(chunk.assets)
+        })
+        .filter(|file| has_content_hash(file))
+        .map(|file| format!("/{file}"))
+        .collect()
+}
+
+fn has_content_hash(file: &str) -> bool {
+    let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
+    stem.len() > 9 && stem.as_bytes()[stem.len() - 9] == b'-'
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cache_policy::apply;
+    use crate::cache_policy::{Policy, apply};
     use axum::{body::Body, extract::Request, middleware, response::Response};
     use http::{HeaderName, Method, StatusCode, header};
     use std::time::{Duration, UNIX_EPOCH};
@@ -49,7 +82,9 @@ mod tests {
         uri: &str,
         headers: &[(HeaderName, &str)],
     ) -> Response {
-        let app = mount(Router::new(), dir.to_str().unwrap()).layer(middleware::from_fn(apply));
+        let dir = dir.to_str().unwrap();
+        let policy = Policy::new(hashed_assets(dir));
+        let app = mount(Router::new(), dir).layer(middleware::from_fn_with_state(policy, apply));
         let req = headers
             .iter()
             .fold(
@@ -84,5 +119,34 @@ mod tests {
         let changed = page(Method::GET, &[(header::IF_NONE_MATCH, &etag)]).await;
         assert_eq!(changed.status(), StatusCode::OK);
         assert_ne!(changed.headers()[header::ETAG], etag.as_str());
+    }
+
+    #[tokio::test]
+    async fn only_hashed_build_assets_are_immutable() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".vite")).unwrap();
+        std::fs::create_dir_all(dir.path().join("assets")).unwrap();
+        std::fs::write(
+            dir.path().join(".vite/manifest.json"),
+            r#"{"index.html": {"file": "assets/index-B2x_k-9Q.js", "css": ["assets/index.css"]}}"#,
+        )
+        .unwrap();
+        ["index-B2x_k-9Q.js", "index.css", "other-C3y_m-0R.js"]
+            .iter()
+            .for_each(|name| std::fs::write(dir.path().join("assets").join(name), name).unwrap());
+
+        let cases = [
+            (
+                "/assets/index-B2x_k-9Q.js",
+                "public, max-age=31536000, immutable",
+            ),
+            ("/assets/index.css", "public, no-cache"),
+            ("/assets/other-C3y_m-0R.js", "public, no-cache"),
+        ];
+        for (uri, cache_control) in cases {
+            let res = fetch(dir.path(), Method::GET, uri, &[]).await;
+            assert_eq!(res.status(), StatusCode::OK, "{uri}");
+            assert_eq!(res.headers()[header::CACHE_CONTROL], cache_control, "{uri}");
+        }
     }
 }

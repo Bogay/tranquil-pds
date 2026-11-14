@@ -115,13 +115,18 @@ pub fn app_with_routes(state: AppState, external: ExternalRoutes) -> Router {
         )
         .with_state(state);
 
-    let router = if cfg!(feature = "frontend") && tranquil_config::get().frontend.enabled {
-        frontend::mount(router, &tranquil_config::get().frontend.dir)
+    let (router, policy) = if cfg!(feature = "frontend") && tranquil_config::get().frontend.enabled
+    {
+        let frontend_dir = &tranquil_config::get().frontend.dir;
+        (
+            frontend::mount(router, frontend_dir),
+            cache_policy::Policy::new(frontend::hashed_assets(frontend_dir)),
+        )
     } else {
-        router
+        (router, cache_policy::Policy::default())
     };
 
-    router.layer(middleware::from_fn(cache_policy::apply))
+    router.layer(middleware::from_fn_with_state(policy, cache_policy::apply))
 }
 
 fn is_plain_text(headers: &http::HeaderMap) -> bool {
