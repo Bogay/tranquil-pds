@@ -195,20 +195,47 @@ async fn create_passkey_user_for(prefix: &str, request_uri: Option<&str>) -> Pas
     }
 }
 
-async fn session_jwt(user: &PasskeyUser) -> String {
-    let session: Value = client()
-        .post(format!(
-            "{}/xrpc/com.atproto.server.createSession",
-            base_url().await
-        ))
-        .json(&json!({ "identifier": user.handle, "password": user.app_password }))
+async fn account_manage_token(app: &OAuthApp, user: &mut PasskeyUser) -> String {
+    const SCOPE: &str = "atproto account:*?action=manage";
+    let (code_verifier, code_challenge) = generate_pkce();
+    let par_body: Value = client()
+        .post(format!("{}/oauth/par", base_url().await))
+        .form(&[
+            ("response_type", "code"),
+            ("client_id", app.id.as_str()),
+            ("redirect_uri", app.redirect_uri.as_str()),
+            ("code_challenge", code_challenge.as_str()),
+            ("code_challenge_method", "S256"),
+            ("scope", SCOPE),
+        ])
         .send()
         .await
         .unwrap()
         .json()
         .await
         .unwrap();
-    session["accessJwt"].as_str().unwrap().to_string()
+    let request_uri = par_body["request_uri"].as_str().unwrap();
+    let handle = user.handle.clone();
+    identify(request_uri, &handle, "").await;
+    passkey_login(request_uri, user, &handle, None).await;
+    let consent: Value = client()
+        .post(format!("{}/oauth/authorize/consent", base_url().await))
+        .json(&json!({
+            "request_uri": request_uri,
+            "approved_scopes": SCOPE.split(' ').collect::<Vec<_>>(),
+            "remember": false
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let location = consent["redirect_uri"].as_str().unwrap();
+    exchange_code(app, location, &code_verifier).await["access_token"]
+        .as_str()
+        .unwrap()
+        .to_string()
 }
 
 async fn handle_of(jwt: &str) -> String {
@@ -2744,7 +2771,8 @@ async fn test_delegated_passkey_login_flow() {
     let mut bob = create_passkey_user("bob").await;
     let alice = create_passkey_user("alice").await;
     let bob_handle = bob.handle.clone();
-    let bob_jwt = session_jwt(&bob).await;
+    let manage_app = oauth_app("account-manage").await;
+    let bob_jwt = account_manage_token(&manage_app, &mut bob).await;
     let (delegated_did, _) = create_delegated_account(&bob_jwt, "dpkflow").await;
     let app = oauth_app("delegated-passkey-flow").await;
 
