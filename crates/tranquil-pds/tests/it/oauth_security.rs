@@ -776,49 +776,10 @@ async fn test_replay_attacks() {
         .unwrap();
     assert_eq!(
         rt_replay.status(),
-        StatusCode::OK,
-        "Refresh token reuse within grace period should return existing tokens"
-    );
-    let grace_body: Value = rt_replay.json().await.unwrap();
-    assert_eq!(
-        grace_body["refresh_token"].as_str().unwrap(),
-        new_rt,
-        "Grace period response should return the current refresh token"
-    );
-    let second_refresh: Value = http_client
-        .post(format!("{}/oauth/token", url))
-        .form(&[
-            ("grant_type", "refresh_token"),
-            ("refresh_token", new_rt),
-            ("client_id", &client_id),
-        ])
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert!(
-        second_refresh["access_token"].is_string(),
-        "Second refresh with new token should succeed"
-    );
-    let newest_rt = second_refresh["refresh_token"].as_str().unwrap();
-    let replay_after_rotation = http_client
-        .post(format!("{}/oauth/token", url))
-        .form(&[
-            ("grant_type", "refresh_token"),
-            ("refresh_token", &stolen_rt),
-            ("client_id", &client_id),
-        ])
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(
-        replay_after_rotation.status(),
         StatusCode::BAD_REQUEST,
-        "Replay of original token after another rotation should fail"
+        "Replay of a rotated refresh token should fail"
     );
-    let body: Value = replay_after_rotation.json().await.unwrap();
+    let body: Value = rt_replay.json().await.unwrap();
     assert!(
         body["error_description"]
             .as_str()
@@ -831,7 +792,7 @@ async fn test_replay_attacks() {
         .post(format!("{}/oauth/token", url))
         .form(&[
             ("grant_type", "refresh_token"),
-            ("refresh_token", newest_rt),
+            ("refresh_token", new_rt),
             ("client_id", &client_id),
         ])
         .send()
@@ -841,6 +802,51 @@ async fn test_replay_attacks() {
         family_revoked.status(),
         StatusCode::BAD_REQUEST,
         "Token family should be revoked after replay detection"
+    );
+}
+
+#[tokio::test]
+async fn test_concurrent_refresh_revokes_family() {
+    let url = base_url().await;
+    let http_client = client();
+    let (_, refresh_token, client_id) = get_oauth_tokens(&http_client, url).await;
+    let refresh = || {
+        http_client
+            .post(format!("{}/oauth/token", url))
+            .form(&[
+                ("grant_type", "refresh_token"),
+                ("refresh_token", refresh_token.as_str()),
+                ("client_id", client_id.as_str()),
+            ])
+            .send()
+    };
+    let (a, b) = tokio::join!(refresh(), refresh());
+    let (a, b) = (a.unwrap(), b.unwrap());
+    let (winner, loser) = match a.status() {
+        StatusCode::OK => (a, b),
+        _ => (b, a),
+    };
+    assert_eq!(winner.status(), StatusCode::OK);
+    assert_eq!(
+        loser.status(),
+        StatusCode::BAD_REQUEST,
+        "Concurrent refresh with the same token should be treated as reuse"
+    );
+    let body: Value = winner.json().await.unwrap();
+    let revoked = http_client
+        .post(format!("{}/oauth/token", url))
+        .form(&[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", body["refresh_token"].as_str().unwrap()),
+            ("client_id", &client_id),
+        ])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        revoked.status(),
+        StatusCode::BAD_REQUEST,
+        "Token family should be revoked after concurrent reuse"
     );
 }
 

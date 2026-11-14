@@ -96,12 +96,7 @@ pub struct OAuthSessionListItem {
 pub enum RefreshTokenLookup {
     Valid {
         db_id: TokenFamilyId,
-        token_data: TokenData,
-    },
-    InGracePeriod {
-        db_id: TokenFamilyId,
-        token_data: TokenData,
-        rotated_at: DateTime<Utc>,
+        token_data: Box<TokenData>,
     },
     Used {
         original_token_id: TokenFamilyId,
@@ -116,7 +111,6 @@ impl RefreshTokenLookup {
     pub fn state(&self) -> &'static str {
         match self {
             Self::Valid { .. } => "valid",
-            Self::InGracePeriod { .. } => "grace_period",
             Self::Used { .. } => "used",
             Self::Expired { .. } => "expired",
             Self::NotFound => "not_found",
@@ -132,16 +126,13 @@ pub trait OAuthRepository: Send + Sync {
         &self,
         refresh_token: &RefreshToken,
     ) -> Result<Option<(TokenFamilyId, TokenData)>, DbError>;
-    async fn get_token_by_previous_refresh_token(
-        &self,
-        refresh_token: &RefreshToken,
-    ) -> Result<Option<(TokenFamilyId, TokenData)>, DbError>;
     async fn rotate_token(
         &self,
         old_db_id: TokenFamilyId,
+        old_refresh_token: &RefreshToken,
         new_refresh_token: &RefreshToken,
         new_expires_at: DateTime<Utc>,
-    ) -> Result<(), DbError>;
+    ) -> Result<bool, DbError>;
     async fn check_refresh_token_used(
         &self,
         refresh_token: &RefreshToken,

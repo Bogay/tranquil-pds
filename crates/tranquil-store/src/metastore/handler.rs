@@ -150,6 +150,10 @@ fn key_to_routing(key: &str) -> Routing {
     Routing::Sharded(hasher.finish())
 }
 
+fn family_to_routing(family_id: TokenFamilyId) -> Routing {
+    Routing::Sharded(u64::from(family_id.as_i32().unsigned_abs()))
+}
+
 pub enum MetastoreRequest {
     Repo(RepoRequest),
     Record(RecordRequest),
@@ -2100,15 +2104,12 @@ pub enum OAuthRequest {
         refresh_token: RefreshToken,
         tx: Tx<Option<(TokenFamilyId, TokenData)>>,
     },
-    GetTokenByPreviousRefreshToken {
-        refresh_token: RefreshToken,
-        tx: Tx<Option<(TokenFamilyId, TokenData)>>,
-    },
     RotateToken {
         old_db_id: TokenFamilyId,
+        old_refresh_token: RefreshToken,
         new_refresh_token: RefreshToken,
         new_expires_at: DateTime<Utc>,
-        tx: Tx<()>,
+        tx: Tx<bool>,
     },
     CheckRefreshTokenUsed {
         refresh_token: RefreshToken,
@@ -2399,14 +2400,13 @@ impl OAuthRequest {
             | Self::SetDelegation { request_id, .. }
             | Self::DeleteAuthorizationRequest { request_id, .. } => key_to_routing(request_id),
             Self::ConsumeAuthorizationRequestByCode { code, .. } => key_to_routing(code),
+            Self::RotateToken { old_db_id, .. } => family_to_routing(*old_db_id),
+            Self::DeleteTokenFamily { db_id, .. } => family_to_routing(*db_id),
             Self::CreateToken { .. }
             | Self::GetTokenById { .. }
             | Self::GetTokenByRefreshToken { .. }
-            | Self::GetTokenByPreviousRefreshToken { .. }
-            | Self::RotateToken { .. }
             | Self::CheckRefreshTokenUsed { .. }
             | Self::DeleteToken { .. }
-            | Self::DeleteTokenFamily { .. }
             | Self::CreateAuthorizationRequest { .. }
             | Self::GetAuthorizationRequest { .. }
             | Self::DeleteExpiredAuthorizationRequests { .. }
@@ -4411,16 +4411,9 @@ fn dispatch_oauth<S: StorageIO>(state: &HandlerState<S>, req: OAuthRequest) {
                 .map_err(metastore_to_db);
             let _ = tx.send(result);
         }
-        OAuthRequest::GetTokenByPreviousRefreshToken { refresh_token, tx } => {
-            let result = state
-                .metastore
-                .oauth_ops()
-                .get_token_by_previous_refresh_token(&refresh_token)
-                .map_err(metastore_to_db);
-            let _ = tx.send(result);
-        }
         OAuthRequest::RotateToken {
             old_db_id,
+            old_refresh_token,
             new_refresh_token,
             new_expires_at,
             tx,
@@ -4428,7 +4421,12 @@ fn dispatch_oauth<S: StorageIO>(state: &HandlerState<S>, req: OAuthRequest) {
             let result = state
                 .metastore
                 .oauth_ops()
-                .rotate_token(old_db_id, &new_refresh_token, new_expires_at)
+                .rotate_token(
+                    old_db_id,
+                    &old_refresh_token,
+                    &new_refresh_token,
+                    new_expires_at,
+                )
                 .map_err(metastore_to_db);
             let _ = tx.send(result);
         }

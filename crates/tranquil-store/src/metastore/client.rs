@@ -2531,30 +2531,18 @@ impl<S: StorageIO + 'static> tranquil_db_traits::OAuthRepository for MetastoreCl
         recv(rx).await
     }
 
-    async fn get_token_by_previous_refresh_token(
-        &self,
-        refresh_token: &RefreshToken,
-    ) -> Result<Option<(TokenFamilyId, TokenData)>, DbError> {
-        let (tx, rx) = oneshot::channel();
-        self.pool.send(MetastoreRequest::OAuth(
-            OAuthRequest::GetTokenByPreviousRefreshToken {
-                refresh_token: refresh_token.clone(),
-                tx,
-            },
-        ))?;
-        recv(rx).await
-    }
-
     async fn rotate_token(
         &self,
         old_db_id: TokenFamilyId,
+        old_refresh_token: &RefreshToken,
         new_refresh_token: &RefreshToken,
         new_expires_at: DateTime<Utc>,
-    ) -> Result<(), DbError> {
+    ) -> Result<bool, DbError> {
         let (tx, rx) = oneshot::channel();
         self.pool
             .send(MetastoreRequest::OAuth(OAuthRequest::RotateToken {
                 old_db_id,
+                old_refresh_token: old_refresh_token.clone(),
                 new_refresh_token: new_refresh_token.clone(),
                 new_expires_at,
                 tx,

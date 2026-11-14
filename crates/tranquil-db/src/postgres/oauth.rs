@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Utc};
 use rand::Rng;
 use sqlx::PgPool;
 use tranquil_db_traits::{
@@ -43,8 +43,6 @@ impl PostgresOAuthRepository {
         Self { pool }
     }
 }
-
-const REFRESH_GRACE_PERIOD_SECS: i64 = 60;
 
 #[async_trait]
 impl OAuthRepository for PostgresOAuthRepository {
@@ -168,101 +166,46 @@ impl OAuthRepository for PostgresOAuthRepository {
         }
     }
 
-    async fn get_token_by_previous_refresh_token(
-        &self,
-        refresh_token: &RefreshToken,
-    ) -> Result<Option<(TokenFamilyId, TokenData)>, DbError> {
-        let grace_cutoff = Utc::now() - Duration::seconds(REFRESH_GRACE_PERIOD_SECS);
-        let row = sqlx::query!(
-            r#"
-            SELECT id, did, token_id, created_at, updated_at, expires_at, client_id, client_auth,
-                   device_id, parameters, details, code, current_refresh_token, scope, controller_did
-            FROM oauth_token
-            WHERE previous_refresh_token = $1 AND rotated_at > $2
-            "#,
-            refresh_token.as_str(),
-            grace_cutoff
-        )
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(map_sqlx_error)?;
-        match row {
-            Some(r) => Ok(Some((
-                TokenFamilyId::new(r.id),
-                TokenData {
-                    did: r
-                        .did
-                        .parse()
-                        .map_err(|_| DbError::InvalidColumn(col::OAUTH_TOKEN_DID))?,
-                    token_id: TokenId::from(r.token_id),
-                    created_at: r.created_at,
-                    updated_at: r.updated_at,
-                    expires_at: r.expires_at,
-                    client_id: ClientId::from(r.client_id),
-                    client_auth: from_json(r.client_auth)?,
-                    device_id: r.device_id.map(DeviceId::from),
-                    parameters: from_json(r.parameters)?,
-                    details: r.details,
-                    code: r.code.map(AuthorizationCode::from),
-                    current_refresh_token: r.current_refresh_token.map(RefreshToken::from),
-                    scope: r.scope,
-                    controller_did: r
-                        .controller_did
-                        .map(|s| s.parse())
-                        .transpose()
-                        .map_err(|_| DbError::InvalidColumn(col::OAUTH_TOKEN_CONTROLLER_DID))?,
-                },
-            ))),
-            None => Ok(None),
-        }
-    }
-
     async fn rotate_token(
         &self,
         old_db_id: TokenFamilyId,
+        old_refresh_token: &RefreshToken,
         new_refresh_token: &RefreshToken,
         new_expires_at: DateTime<Utc>,
-    ) -> Result<(), DbError> {
+    ) -> Result<bool, DbError> {
         let mut tx = self.pool.begin().await.map_err(map_sqlx_error)?;
-        let old_refresh = sqlx::query_scalar!(
+        let rotated = sqlx::query!(
             r#"
-            SELECT current_refresh_token FROM oauth_token WHERE id = $1
+            UPDATE oauth_token
+            SET current_refresh_token = $3, expires_at = $4, updated_at = NOW()
+            WHERE id = $1 AND current_refresh_token = $2
             "#,
-            old_db_id.as_i32()
+            old_db_id.as_i32(),
+            old_refresh_token.as_str(),
+            new_refresh_token.as_str(),
+            new_expires_at
         )
-        .fetch_one(&mut *tx)
+        .execute(&mut *tx)
         .await
-        .map_err(map_sqlx_error)?;
-        if let Some(ref old_rt) = old_refresh {
-            sqlx::query!(
-                r#"
-                INSERT INTO oauth_used_refresh_token (refresh_token, token_id)
-                VALUES ($1, $2)
-                "#,
-                old_rt,
-                old_db_id.as_i32()
-            )
-            .execute(&mut *tx)
-            .await
-            .map_err(map_sqlx_error)?;
+        .map_err(map_sqlx_error)?
+        .rows_affected()
+            > 0;
+        if !rotated {
+            return Ok(false);
         }
         sqlx::query!(
             r#"
-            UPDATE oauth_token
-            SET current_refresh_token = $2, expires_at = $3, updated_at = NOW(),
-                previous_refresh_token = $4, rotated_at = NOW()
-            WHERE id = $1
+            INSERT INTO oauth_used_refresh_token (refresh_token, token_id)
+            VALUES ($1, $2)
             "#,
-            old_db_id.as_i32(),
-            new_refresh_token.as_str(),
-            new_expires_at,
-            old_refresh
+            old_refresh_token.as_str(),
+            old_db_id.as_i32()
         )
         .execute(&mut *tx)
         .await
         .map_err(map_sqlx_error)?;
         tx.commit().await.map_err(map_sqlx_error)?;
-        Ok(())
+        Ok(true)
     }
 
     async fn check_refresh_token_used(

@@ -452,12 +452,7 @@ impl AuthFlowWithUser {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RefreshTokenState {
     Valid,
-    Used {
-        at: chrono::DateTime<chrono::Utc>,
-    },
-    InGracePeriod {
-        rotated_at: chrono::DateTime<chrono::Utc>,
-    },
+    Used { at: chrono::DateTime<chrono::Utc> },
     Expired,
     Revoked,
 }
@@ -468,18 +463,11 @@ impl RefreshTokenState {
     }
 
     pub fn is_usable(&self) -> bool {
-        matches!(
-            self,
-            RefreshTokenState::Valid | RefreshTokenState::InGracePeriod { .. }
-        )
+        matches!(self, RefreshTokenState::Valid)
     }
 
     pub fn is_used(&self) -> bool {
         matches!(self, RefreshTokenState::Used { .. })
-    }
-
-    pub fn is_in_grace_period(&self) -> bool {
-        matches!(self, RefreshTokenState::InGracePeriod { .. })
     }
 
     pub fn is_expired(&self) -> bool {
@@ -496,9 +484,6 @@ impl std::fmt::Display for RefreshTokenState {
         match self {
             RefreshTokenState::Valid => write!(f, "valid"),
             RefreshTokenState::Used { at } => write!(f, "used ({})", at),
-            RefreshTokenState::InGracePeriod { rotated_at } => {
-                write!(f, "grace period (rotated {})", rotated_at)
-            }
             RefreshTokenState::Expired => write!(f, "expired"),
             RefreshTokenState::Revoked => write!(f, "revoked"),
         }
@@ -636,20 +621,8 @@ mod tests {
         assert!(state.is_valid());
         assert!(state.is_usable());
         assert!(!state.is_used());
-        assert!(!state.is_in_grace_period());
         assert!(!state.is_expired());
         assert!(!state.is_revoked());
-    }
-
-    #[test]
-    fn test_refresh_token_state_grace_period() {
-        let state = RefreshTokenState::InGracePeriod {
-            rotated_at: Utc::now(),
-        };
-        assert!(!state.is_valid());
-        assert!(state.is_usable());
-        assert!(!state.is_used());
-        assert!(state.is_in_grace_period());
     }
 
     #[test]

@@ -4,7 +4,9 @@ use smallvec::SmallVec;
 use super::encoding::KeyBuilder;
 use super::keys::{KeyTag, UserHash};
 
-const TOKEN_SCHEMA_VERSION: u8 = 1;
+const TOKEN_SCHEMA_VERSION: u8 = 2;
+const USED_REFRESH_SCHEMA_VERSION: u8 = 1;
+const TOKEN_INDEX_SCHEMA_VERSION: u8 = 1;
 const REQUEST_SCHEMA_VERSION: u8 = 2;
 const DEVICE_SCHEMA_VERSION: u8 = 1;
 const ACCOUNT_DEVICE_SCHEMA_VERSION: u8 = 1;
@@ -21,13 +23,46 @@ pub struct OAuthTokenValue {
     pub client_id: String,
     pub token_id: String,
     pub refresh_token: String,
-    pub previous_refresh_token: Option<String>,
     pub scope: String,
     pub expires_at_ms: i64,
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
     pub parameters_json: String,
     pub controller_did: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct OAuthTokenValueV1 {
+    family_id: i32,
+    did: String,
+    client_id: String,
+    token_id: String,
+    refresh_token: String,
+    _previous_refresh_token: Option<String>,
+    scope: String,
+    expires_at_ms: i64,
+    created_at_ms: i64,
+    updated_at_ms: i64,
+    parameters_json: String,
+    controller_did: Option<String>,
+}
+
+impl From<OAuthTokenValueV1> for OAuthTokenValue {
+    fn from(v: OAuthTokenValueV1) -> Self {
+        Self {
+            family_id: v.family_id,
+            did: v.did,
+            client_id: v.client_id,
+            token_id: v.token_id,
+            refresh_token: v.refresh_token,
+            scope: v.scope,
+            expires_at_ms: v.expires_at_ms,
+            created_at_ms: v.created_at_ms,
+            updated_at_ms: v.updated_at_ms,
+            parameters_json: v.parameters_json,
+            controller_did: v.controller_did,
+        }
+    }
 }
 
 impl OAuthTokenValue {
@@ -50,6 +85,9 @@ impl OAuthTokenValue {
         let (&version, payload) = rest.split_first()?;
         match version {
             TOKEN_SCHEMA_VERSION => postcard::from_bytes(payload).ok(),
+            1 => postcard::from_bytes::<OAuthTokenValueV1>(payload)
+                .ok()
+                .map(Self::from),
             _ => None,
         }
     }
@@ -364,7 +402,7 @@ impl UsedRefreshValue {
             postcard::to_allocvec(self).expect("UsedRefreshValue serialization cannot fail");
         let mut buf = Vec::with_capacity(8 + 1 + payload.len());
         buf.extend_from_slice(&ttl_bytes);
-        buf.push(TOKEN_SCHEMA_VERSION);
+        buf.push(USED_REFRESH_SCHEMA_VERSION);
         buf.extend_from_slice(&payload);
         buf
     }
@@ -376,7 +414,7 @@ impl UsedRefreshValue {
         let (_ttl, rest) = bytes.split_at(8);
         let (&version, payload) = rest.split_first()?;
         match version {
-            TOKEN_SCHEMA_VERSION => postcard::from_bytes(payload).ok(),
+            USED_REFRESH_SCHEMA_VERSION => postcard::from_bytes(payload).ok(),
             _ => None,
         }
     }
@@ -407,13 +445,6 @@ pub fn oauth_token_by_id_key(token_id: &str) -> SmallVec<[u8; 128]> {
 pub fn oauth_token_by_refresh_key(refresh_token: &str) -> SmallVec<[u8; 128]> {
     KeyBuilder::new()
         .tag(KeyTag::OAUTH_TOKEN_BY_REFRESH)
-        .string(refresh_token)
-        .build()
-}
-
-pub fn oauth_token_by_prev_refresh_key(refresh_token: &str) -> SmallVec<[u8; 128]> {
-    KeyBuilder::new()
-        .tag(KeyTag::OAUTH_TOKEN_BY_PREV_REFRESH)
         .string(refresh_token)
         .build()
 }
@@ -569,7 +600,7 @@ impl TokenIndexValue {
             postcard::to_allocvec(self).expect("TokenIndexValue serialization cannot fail");
         let mut buf = Vec::with_capacity(8 + 1 + payload.len());
         buf.extend_from_slice(&ttl_bytes);
-        buf.push(TOKEN_SCHEMA_VERSION);
+        buf.push(TOKEN_INDEX_SCHEMA_VERSION);
         buf.extend_from_slice(&payload);
         buf
     }
@@ -581,7 +612,7 @@ impl TokenIndexValue {
         let (_ttl, rest) = bytes.split_at(8);
         let (&version, payload) = rest.split_first()?;
         match version {
-            TOKEN_SCHEMA_VERSION => postcard::from_bytes(payload).ok(),
+            TOKEN_INDEX_SCHEMA_VERSION => postcard::from_bytes(payload).ok(),
             _ => None,
         }
     }

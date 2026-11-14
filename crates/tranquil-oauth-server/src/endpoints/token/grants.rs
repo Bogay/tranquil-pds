@@ -5,7 +5,7 @@ use super::types::{
 use axum::Json;
 use axum::http::{HeaderMap, Method};
 use chrono::{Duration, Utc};
-use tranquil_db_traits::RefreshTokenLookup;
+use tranquil_db_traits::{RefreshTokenLookup, TokenFamilyId};
 use tranquil_pds::config::AuthConfig;
 use tranquil_pds::oauth::{
     AuthFlow, ClientAuth, DPoPVerifier, OAuthError, RefreshToken, TokenData, TokenId,
@@ -302,6 +302,23 @@ async fn recompute_resolved_scope(
     Ok(effective.permitted)
 }
 
+async fn revoke_reused_token_family(
+    state: &AppState,
+    family_id: TokenFamilyId,
+    token_prefix: &str,
+) -> OAuthError {
+    tracing::warn!(
+        refresh_token_prefix = %token_prefix,
+        "Refresh token reuse detected, revoking token family"
+    );
+    match state.repos.oauth.delete_token_family(family_id).await {
+        Ok(()) => OAuthError::InvalidGrant(
+            "Refresh token reuse detected, token family revoked".to_string(),
+        ),
+        Err(e) => tranquil_pds::oauth::db_err_to_oauth(e),
+    }
+}
+
 pub async fn handle_refresh_token_grant(
     state: AppState,
     _headers: HeaderMap,
@@ -329,63 +346,9 @@ pub async fn handle_refresh_token_grant(
     tracing::debug!(state = %token_state, "Refresh token state");
 
     let (db_id, token_data) = match lookup {
-        RefreshTokenLookup::Valid { db_id, token_data } => (db_id, token_data),
-        RefreshTokenLookup::InGracePeriod {
-            db_id: _,
-            token_data,
-            rotated_at,
-        } => {
-            tracing::info!(
-                refresh_token_prefix = %token_prefix,
-                rotated_at = %rotated_at,
-                "Refresh token reuse within grace period, returning existing tokens"
-            );
-            let dpop_jkt = token_data.parameters.dpop_jkt.as_ref();
-            let resolved = recompute_resolved_scope(&state, &token_data).await?;
-            let access_token = create_access_token_with_delegation(
-                &token_data.token_id,
-                &token_data.did,
-                dpop_jkt,
-                Some(resolved.as_str()),
-                token_data.controller_did.as_ref(),
-            )?;
-            let mut response_headers = HeaderMap::new();
-            let config = AuthConfig::get();
-            let verifier = DPoPVerifier::new(config.dpop_secret().as_bytes());
-            let nonce = verifier.generate_nonce();
-            let nonce_header = nonce.parse().map_err(|_| {
-                OAuthError::ServerError("Failed to encode DPoP nonce as header value".to_string())
-            })?;
-            response_headers.insert("DPoP-Nonce", nonce_header);
-            return Ok((
-                response_headers,
-                Json(TokenResponse {
-                    access_token,
-                    token_type: match dpop_jkt {
-                        Some(_) => TokenType::DPoP,
-                        None => TokenType::Bearer,
-                    },
-                    expires_in: ACCESS_TOKEN_EXPIRY_SECONDS,
-                    refresh_token: token_data.current_refresh_token,
-                    scope: Some(resolved),
-                    sub: Some(token_data.did),
-                }),
-            ));
-        }
+        RefreshTokenLookup::Valid { db_id, token_data } => (db_id, *token_data),
         RefreshTokenLookup::Used { original_token_id } => {
-            tracing::warn!(
-                refresh_token_prefix = %token_prefix,
-                "Refresh token reuse detected, revoking token family"
-            );
-            state
-                .repos
-                .oauth
-                .delete_token_family(original_token_id)
-                .await
-                .map_err(tranquil_pds::oauth::db_err_to_oauth)?;
-            return Err(OAuthError::InvalidGrant(
-                "Refresh token reuse detected, token family revoked".to_string(),
-            ));
+            return Err(revoke_reused_token_family(&state, original_token_id, token_prefix).await);
         }
         RefreshTokenLookup::Expired { db_id } => {
             tracing::warn!(refresh_token_prefix = %token_prefix, "Refresh token has expired");
@@ -445,12 +408,15 @@ pub async fn handle_refresh_token_grant(
         REFRESH_TOKEN_EXPIRY_DAYS_CONFIDENTIAL
     };
     let new_expires_at = Utc::now() + Duration::days(refresh_expiry_days);
-    state
+    let rotated = state
         .repos
         .oauth
-        .rotate_token(db_id, &new_refresh_token, new_expires_at)
+        .rotate_token(db_id, &refresh_token, &new_refresh_token, new_expires_at)
         .await
         .map_err(tranquil_pds::oauth::db_err_to_oauth)?;
+    if !rotated {
+        return Err(revoke_reused_token_family(&state, db_id, token_prefix).await);
+    }
     tracing::info!(
         did = %token_data.did,
         new_expires_at = %new_expires_at,

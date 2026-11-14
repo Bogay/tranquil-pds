@@ -14,9 +14,8 @@ use super::oauth_schema::{
     oauth_auth_by_code_key, oauth_auth_client_key, oauth_auth_request_key,
     oauth_auth_request_prefix, oauth_device_key, oauth_device_trust_key, oauth_device_trust_prefix,
     oauth_dpop_jti_key, oauth_dpop_jti_prefix, oauth_scope_prefs_key, oauth_token_by_family_key,
-    oauth_token_by_id_key, oauth_token_by_prev_refresh_key, oauth_token_by_refresh_key,
-    oauth_token_family_counter_key, oauth_token_key, oauth_token_user_prefix,
-    oauth_used_refresh_key, serialize_family_counter,
+    oauth_token_by_id_key, oauth_token_by_refresh_key, oauth_token_family_counter_key,
+    oauth_token_key, oauth_token_user_prefix, oauth_used_refresh_key, serialize_family_counter,
 };
 use super::scan::point_lookup;
 use super::users::UserValue;
@@ -153,9 +152,6 @@ impl OAuthOps {
             &self.auth,
             oauth_token_by_refresh_key(&token.refresh_token).as_slice(),
         );
-        if let Some(prev) = &token.previous_refresh_token {
-            batch.remove(&self.auth, oauth_token_by_prev_refresh_key(prev).as_slice());
-        }
         batch.remove(
             &self.auth,
             oauth_token_by_family_key(token.family_id).as_slice(),
@@ -257,7 +253,6 @@ impl OAuthOps {
                 .as_ref()
                 .map(|r| r.to_string())
                 .unwrap_or_default(),
-            previous_refresh_token: None,
             scope: data.scope.clone().unwrap_or_default(),
             expires_at_ms: data.expires_at.timestamp_millis(),
             created_at_ms: data.created_at.timestamp_millis(),
@@ -345,32 +340,6 @@ impl OAuthOps {
         }
     }
 
-    pub fn get_token_by_previous_refresh_token(
-        &self,
-        refresh_token: &RefreshToken,
-    ) -> Result<Option<(TokenFamilyId, TokenData)>, MetastoreError> {
-        let index_key = oauth_token_by_prev_refresh_key(refresh_token.as_str());
-        let index: Option<TokenIndexValue> = point_lookup(
-            &self.auth,
-            index_key.as_slice(),
-            TokenIndexValue::deserialize,
-            "corrupt oauth token prev refresh index",
-        )?;
-
-        match index {
-            Some(idx) => {
-                let uh = UserHash::from_raw(idx.user_hash);
-                self.load_token_by_family_id(uh, idx.family_id)?
-                    .map(|v| {
-                        self.token_value_to_data(&v)
-                            .map(|td| (TokenFamilyId::new(idx.family_id), td))
-                    })
-                    .transpose()
-            }
-            None => Ok(None),
-        }
-    }
-
     fn lookup_by_family_id(
         &self,
         family_id: i32,
@@ -396,17 +365,18 @@ impl OAuthOps {
     pub fn rotate_token(
         &self,
         old_db_id: TokenFamilyId,
+        old_refresh_token: &RefreshToken,
         new_refresh_token: &RefreshToken,
         new_expires_at: DateTime<Utc>,
-    ) -> Result<(), MetastoreError> {
-        let (user_hash, mut token) = self
-            .lookup_by_family_id(old_db_id.as_i32())?
-            .ok_or(MetastoreError::InvalidInput("token family not found"))?;
+    ) -> Result<bool, MetastoreError> {
+        let Some((user_hash, mut token)) = self.lookup_by_family_id(old_db_id.as_i32())? else {
+            return Ok(false);
+        };
+        if token.refresh_token != old_refresh_token.as_str() {
+            return Ok(false);
+        }
 
         let old_refresh = token.refresh_token.clone();
-        let old_prev = token.previous_refresh_token.clone();
-
-        token.previous_refresh_token = Some(old_refresh.clone());
         token.refresh_token = new_refresh_token.as_str().to_owned();
         token.expires_at_ms = new_expires_at.timestamp_millis();
         token.updated_at_ms = Utc::now().timestamp_millis();
@@ -425,9 +395,6 @@ impl OAuthOps {
             &self.auth,
             oauth_token_by_refresh_key(&old_refresh).as_slice(),
         );
-        if let Some(prev) = &old_prev {
-            batch.remove(&self.auth, oauth_token_by_prev_refresh_key(prev).as_slice());
-        }
 
         batch.insert(
             &self.auth,
@@ -437,11 +404,6 @@ impl OAuthOps {
         batch.insert(
             &self.auth,
             oauth_token_by_refresh_key(new_refresh_token.as_str()).as_slice(),
-            index.serialize_with_ttl(token.expires_at_ms),
-        );
-        batch.insert(
-            &self.auth,
-            oauth_token_by_prev_refresh_key(&old_refresh).as_slice(),
             index.serialize_with_ttl(token.expires_at_ms),
         );
         batch.insert(
@@ -461,7 +423,7 @@ impl OAuthOps {
         );
         batch.commit().map_err(MetastoreError::Fjall)?;
 
-        Ok(())
+        Ok(true)
     }
 
     pub fn check_refresh_token_used(
