@@ -296,14 +296,11 @@ async fn consent_or_code(
     device_id: Option<DeviceId>,
     new_cookie: Option<String>,
 ) -> Response {
-    let requested_scopes: Vec<String> = request_data
-        .parameters
-        .scope
-        .as_deref()
-        .unwrap_or("atproto")
-        .split_whitespace()
-        .map(|s| s.to_string())
-        .collect();
+    let requested_scopes: Vec<tranquil_scopes::Scope> =
+        scope_resolution::requested_scopes(&request_data.parameters)
+            .iter()
+            .cloned()
+            .collect();
     let needs_consent = should_show_consent(
         state.repos.oauth.as_ref(),
         did,

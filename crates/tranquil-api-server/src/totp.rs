@@ -4,9 +4,9 @@ use tracing::{error, info};
 use tranquil_pds::api::EmptyResponse;
 use tranquil_pds::api::error::{ApiError, DbResultExt};
 use tranquil_pds::auth::{
-    AccountControl, Active, Auth, decrypt_totp_secret, encrypt_totp_secret, generate_backup_codes,
-    generate_qr_png_base64, generate_totp_secret, generate_totp_uri, hash_backup_code,
-    verify_password_mfa, verify_totp_code, verify_totp_mfa,
+    Active, Auth, ManageTotp, Requires, decrypt_totp_secret, encrypt_totp_secret,
+    generate_backup_codes, generate_qr_png_base64, generate_totp_secret, generate_totp_uri,
+    hash_backup_code, verify_password_mfa, verify_totp_code, verify_totp_mfa,
 };
 use tranquil_pds::rate_limit::{TotpVerifyLimit, check_user_rate_limit_with_message};
 use tranquil_pds::state::AppState;
@@ -24,7 +24,7 @@ pub struct CreateTotpSecretOutput {
 
 pub async fn create_totp_secret(
     State(state): State<AppState>,
-    auth: Auth<AccountControl<Active>>,
+    auth: Auth<Requires<ManageTotp, Active>>,
 ) -> Result<Json<CreateTotpSecretOutput>, ApiError> {
     use tranquil_db_traits::TotpRecordState;
 
@@ -91,7 +91,7 @@ pub struct EnableTotpOutput {
 
 pub async fn enable_totp(
     State(state): State<AppState>,
-    auth: Auth<AccountControl<Active>>,
+    auth: Auth<Requires<ManageTotp, Active>>,
     Json(input): Json<EnableTotpInput>,
 ) -> Result<Json<EnableTotpOutput>, ApiError> {
     use tranquil_db_traits::TotpRecordState;
@@ -159,7 +159,7 @@ pub struct DisableTotpInput {
 
 pub async fn disable_totp(
     State(state): State<AppState>,
-    auth: Auth<AccountControl<Active>>,
+    auth: Auth<Requires<ManageTotp, Active>>,
     Json(input): Json<DisableTotpInput>,
 ) -> Result<Json<EmptyResponse>, ApiError> {
     let _rate_limit = check_user_rate_limit_with_message::<TotpVerifyLimit>(
@@ -237,7 +237,7 @@ pub struct RegenerateBackupCodesOutput {
 
 pub async fn regenerate_backup_codes(
     State(state): State<AppState>,
-    auth: Auth<AccountControl<Active>>,
+    auth: Auth<Requires<ManageTotp, Active>>,
     Json(input): Json<RegenerateBackupCodesInput>,
 ) -> Result<Json<RegenerateBackupCodesOutput>, ApiError> {
     let _rate_limit = check_user_rate_limit_with_message::<TotpVerifyLimit>(

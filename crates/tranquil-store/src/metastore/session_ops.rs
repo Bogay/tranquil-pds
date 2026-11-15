@@ -93,7 +93,7 @@ impl SessionOps {
                 .unwrap_or_default(),
             login_type: u8_to_login_type(v.login_type).unwrap_or(LoginType::Modern),
             mfa_verified: v.mfa_verified,
-            scope: v.scope.clone(),
+            scope: v.scope.as_deref().map(parse_scope_set).transpose()?,
             controller_did: v
                 .controller_did
                 .as_ref()
@@ -116,7 +116,7 @@ impl SessionOps {
             created_at: DateTime::from_timestamp_millis(v.created_at_ms).unwrap_or_default(),
             privilege: u8_to_privilege(v.privilege)
                 .unwrap_or(tranquil_db_traits::AppPasswordPrivilege::Standard),
-            scopes: v.scopes.clone(),
+            scopes: v.scopes.as_deref().map(parse_scope_set).transpose()?,
             created_by_controller_did: v
                 .created_by_controller_did
                 .as_ref()
@@ -237,7 +237,7 @@ impl SessionOps {
                 .ok_or(MetastoreError::CorruptData("invalid refresh expiry"))?;
         Ok(RefreshGraceReplay {
             did,
-            scope: session.scope.clone(),
+            scope: session.scope.as_deref().map(parse_scope_set).transpose()?,
             controller_did: session
                 .controller_did
                 .clone()
@@ -292,7 +292,7 @@ impl SessionOps {
             refresh_expires_at_ms: data.refresh_expires_at.timestamp_millis(),
             login_type: login_type_to_u8(data.login_type),
             mfa_verified: data.mfa_verified,
-            scope: data.scope.clone(),
+            scope: data.scope.as_ref().map(ToString::to_string),
             controller_did: data.controller_did.as_ref().map(|d| d.to_string()),
             app_password_name: data.app_password_name.clone(),
             created_at_ms: now_ms,
@@ -390,7 +390,7 @@ impl SessionOps {
                 id: SessionId::new(session.id),
                 did: Did::new(session.did)
                     .map_err(|_| MetastoreError::CorruptData("invalid session did"))?,
-                scope: session.scope,
+                scope: session.scope.as_deref().map(parse_scope_set).transpose()?,
                 controller_did: session.controller_did.and_then(|d| Did::new(d).ok()),
                 key_bytes: user.key_bytes,
                 encryption_version: user.encryption_version,
@@ -563,6 +563,65 @@ impl SessionOps {
             .collect())
     }
 
+    pub fn rewrite_scopes(
+        &self,
+        rewrite: impl Fn(&str) -> Option<String>,
+    ) -> Result<usize, MetastoreError> {
+        let prefix_of = |tag| super::encoding::KeyBuilder::new().tag(tag).build();
+        let app_password_prefix = prefix_of(super::keys::KeyTag::SESSION_APP_PASSWORD);
+        let session_prefix = prefix_of(super::keys::KeyTag::SESSION_PRIMARY);
+
+        let mut batch = self.db.batch();
+        let app_passwords = self.auth.prefix(app_password_prefix.as_slice()).try_fold(
+            0usize,
+            |count, guard| -> Result<usize, MetastoreError> {
+                let (key_bytes, val_bytes) = guard.into_inner().map_err(MetastoreError::Fjall)?;
+                let rewritten = AppPasswordValue::deserialize(&val_bytes).and_then(|val| {
+                    let scopes = rewrite(val.scopes.as_deref()?)?;
+                    Some(AppPasswordValue {
+                        scopes: Some(scopes),
+                        ..val
+                    })
+                });
+                match rewritten {
+                    Some(val) => {
+                        batch.insert(&self.auth, key_bytes, val.serialize());
+                        Ok(count + 1)
+                    }
+                    None => Ok(count),
+                }
+            },
+        )?;
+        let sessions = self.auth.prefix(session_prefix.as_slice()).try_fold(
+            0usize,
+            |count, guard| -> Result<usize, MetastoreError> {
+                let (key_bytes, val_bytes) = guard.into_inner().map_err(MetastoreError::Fjall)?;
+                let rewritten = SessionTokenValue::deserialize(&val_bytes).and_then(|val| {
+                    let scope = rewrite(val.scope.as_deref()?)?;
+                    Some(SessionTokenValue {
+                        scope: Some(scope),
+                        ..val
+                    })
+                });
+                match rewritten {
+                    Some(val) => {
+                        batch.insert(&self.auth, key_bytes, val.serialize());
+                        Ok(count + 1)
+                    }
+                    None => Ok(count),
+                }
+            },
+        )?;
+
+        match app_passwords + sessions {
+            0 => Ok(0),
+            migrated => {
+                batch.commit().map_err(MetastoreError::Fjall)?;
+                Ok(migrated)
+            }
+        }
+    }
+
     pub fn list_app_passwords(
         &self,
         user_id: Uuid,
@@ -624,7 +683,7 @@ impl SessionOps {
             password_hash: data.password_hash.as_str().to_owned(),
             created_at_ms: now_ms,
             privilege: privilege_to_u8(data.privilege),
-            scopes: data.scopes.clone(),
+            scopes: data.scopes.as_ref().map(ToString::to_string),
             created_by_controller_did: data
                 .created_by_controller_did
                 .as_ref()
@@ -904,4 +963,10 @@ impl SessionOps {
 
         Ok(RefreshSessionResult::Success)
     }
+}
+
+fn parse_scope_set(raw: &str) -> Result<tranquil_scopes::ScopeSet, MetastoreError> {
+    tranquil_scopes::ScopeSet::parse(raw)
+        .map(|(scopes, _)| scopes)
+        .map_err(|_| MetastoreError::CorruptData("scopes without atproto"))
 }

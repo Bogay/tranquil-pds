@@ -9,8 +9,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::LazyLock;
 use tranquil_pds::api::error::ApiError;
-use tranquil_pds::auth::scope_check::check_rpc_scope;
 use tranquil_pds::auth::{Auth, NotTakendown, Permissive};
+use tranquil_pds::oauth::scopes::{Scope, Transition};
 use tranquil_pds::state::AppState;
 use tranquil_pds::types::Nsid;
 use tranquil_pds::util::{HEADER_ATPROTO_PROXY, get_header_str};
@@ -38,7 +38,7 @@ pub struct GetPreferencesOutput {
     pub preferences: Vec<Value>,
 }
 pub async fn get_preferences(State(state): State<AppState>, auth: Auth<Permissive>) -> Response {
-    let has_full_access = auth.permissions().has_full_access();
+    let has_full_access = auth.allows(&Scope::Transition(Transition::Generic));
     let user_id: uuid::Uuid = match state.repos.user.get_id_by_did(&auth.did).await {
         Ok(Some(id)) => id,
         _ => {
@@ -106,18 +106,13 @@ pub async fn put_preferences(
                 tranquil_config::get().server.hostname.replace(':', "%3A")
             )
         });
-    if let Err(e) = check_rpc_scope(
-        &auth.auth_source,
-        auth.scope.as_deref(),
-        &aud,
-        &PUT_PREFERENCES_NSID,
-    ) {
+    if let Err(e) = auth.check_rpc_scope(&aud, &PUT_PREFERENCES_NSID) {
         return e.into_response();
     }
 
     let max_preferences_count: usize = tranquil_config::get().server.max_preferences_count;
 
-    let has_full_access = auth.permissions().has_full_access();
+    let has_full_access = auth.allows(&Scope::Transition(Transition::Generic));
     let user_id: uuid::Uuid = match state.repos.user.get_id_by_did(&auth.did).await {
         Ok(Some(id)) => id,
         _ => {

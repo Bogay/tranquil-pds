@@ -13,10 +13,10 @@ use super::keys::UserHash;
 use super::scan::{count_prefix, point_lookup};
 use super::user_hash::UserHashMap;
 
-use tranquil_db_traits::DbScope;
 use tranquil_db_traits::{
     AuditLogEntry, ControllerInfo, DelegatedAccountInfo, DelegationActionType, DelegationGrant,
 };
+use tranquil_scopes::DelegationScopeSet;
 use tranquil_types::{Did, Handle};
 
 pub struct DelegationOps {
@@ -62,7 +62,7 @@ impl DelegationOps {
                 .map_err(|_| MetastoreError::CorruptData("invalid delegated_did"))?,
             controller_did: Did::new(v.controller_did.clone())
                 .map_err(|_| MetastoreError::CorruptData("invalid controller_did"))?,
-            granted_scopes: DbScope::new(&v.granted_scopes).unwrap_or_else(|_| DbScope::empty()),
+            granted_scopes: DelegationScopeSet::parse(&v.granted_scopes).0,
             granted_at: DateTime::from_timestamp_millis(v.granted_at_ms).unwrap_or_default(),
             granted_by: Did::new(v.granted_by.clone())
                 .map_err(|_| MetastoreError::CorruptData("invalid granted_by"))?,
@@ -95,7 +95,7 @@ impl DelegationOps {
         &self,
         delegated_did: &Did,
         controller_did: &Did,
-        granted_scopes: &DbScope,
+        granted_scopes: &DelegationScopeSet,
         granted_by: &Did,
     ) -> Result<Uuid, MetastoreError> {
         let delegated_hash = UserHash::from_did(delegated_did.as_str());
@@ -107,7 +107,7 @@ impl DelegationOps {
             id,
             delegated_did: delegated_did.to_string(),
             controller_did: controller_did.to_string(),
-            granted_scopes: granted_scopes.as_str().to_owned(),
+            granted_scopes: granted_scopes.to_string(),
             granted_at_ms: now_ms,
             granted_by: granted_by.to_string(),
             revoked_at_ms: None,
@@ -162,7 +162,7 @@ impl DelegationOps {
         &self,
         delegated_did: &Did,
         controller_did: &Did,
-        new_scopes: &DbScope,
+        new_scopes: &DelegationScopeSet,
     ) -> Result<bool, MetastoreError> {
         let delegated_hash = UserHash::from_did(delegated_did.as_str());
         let controller_hash = UserHash::from_did(controller_did.as_str());
@@ -177,7 +177,7 @@ impl DelegationOps {
 
         match existing {
             Some(mut val) if val.revoked_at_ms.is_none() => {
-                val.granted_scopes = new_scopes.as_str().to_owned();
+                val.granted_scopes = new_scopes.to_string();
                 self.indexes
                     .insert(primary.as_slice(), val.serialize())
                     .map_err(MetastoreError::Fjall)?;
@@ -267,8 +267,7 @@ impl DelegationOps {
                 acc.push(ControllerInfo {
                     did: controller_did_parsed,
                     handle,
-                    granted_scopes: DbScope::new(&val.granted_scopes)
-                        .unwrap_or_else(|_| DbScope::empty()),
+                    granted_scopes: DelegationScopeSet::parse(&val.granted_scopes).0,
                     granted_at: DateTime::from_timestamp_millis(val.granted_at_ms)
                         .unwrap_or_default(),
                     is_active,
@@ -312,8 +311,7 @@ impl DelegationOps {
                     acc.push(DelegatedAccountInfo {
                         did: delegated_did,
                         handle,
-                        granted_scopes: DbScope::new(&val.granted_scopes)
-                            .unwrap_or_else(|_| DbScope::empty()),
+                        granted_scopes: DelegationScopeSet::parse(&val.granted_scopes).0,
                         granted_at: DateTime::from_timestamp_millis(val.granted_at_ms)
                             .unwrap_or_default(),
                     });
@@ -474,14 +472,14 @@ mod tests {
         ops.create_delegation(
             &owner,
             &ctrl_owner,
-            &DbScope::new("atproto").unwrap(),
+            &DelegationScopeSet::parse("atproto").0,
             &owner,
         )
         .unwrap();
         ops.create_delegation(
             &owner,
             &ctrl_editor,
-            &DbScope::new("repo:* blob:*/*").unwrap(),
+            &DelegationScopeSet::parse("repo:* blob:*/*").0,
             &owner,
         )
         .unwrap();
@@ -489,10 +487,16 @@ mod tests {
         assert_eq!(ops.remap_grant_scopes("atproto", OWNER_FULL).unwrap(), 1);
 
         let upgraded = ops.get_delegation(&owner, &ctrl_owner).unwrap().unwrap();
-        assert_eq!(upgraded.granted_scopes.as_str(), OWNER_FULL);
+        assert_eq!(
+            upgraded.granted_scopes,
+            DelegationScopeSet::parse(OWNER_FULL).0
+        );
 
         let untouched = ops.get_delegation(&owner, &ctrl_editor).unwrap().unwrap();
-        assert_eq!(untouched.granted_scopes.as_str(), "repo:* blob:*/*");
+        assert_eq!(
+            untouched.granted_scopes,
+            DelegationScopeSet::parse("repo:* blob:*/*").0
+        );
     }
 
     #[test]
@@ -502,8 +506,13 @@ mod tests {
         let owner = did("did:plc:limpet");
         let ctrl = did("did:plc:whelk");
 
-        ops.create_delegation(&owner, &ctrl, &DbScope::new("atproto").unwrap(), &owner)
-            .unwrap();
+        ops.create_delegation(
+            &owner,
+            &ctrl,
+            &DelegationScopeSet::parse("atproto").0,
+            &owner,
+        )
+        .unwrap();
 
         assert_eq!(ops.remap_grant_scopes("atproto", OWNER_FULL).unwrap(), 1);
         assert_eq!(ops.remap_grant_scopes("atproto", OWNER_FULL).unwrap(), 0);
@@ -516,8 +525,13 @@ mod tests {
 
         let owner = did("did:plc:nautilus");
         let ctrl = did("did:plc:periwinkle");
-        ops.create_delegation(&owner, &ctrl, &DbScope::new("atproto").unwrap(), &owner)
-            .unwrap();
+        ops.create_delegation(
+            &owner,
+            &ctrl,
+            &DelegationScopeSet::parse("atproto").0,
+            &owner,
+        )
+        .unwrap();
 
         let corrupt_key = grant_key(
             UserHash::from_did("did:plc:conch"),
@@ -534,7 +548,10 @@ mod tests {
         assert_eq!(ops.remap_grant_scopes("atproto", OWNER_FULL).unwrap(), 1);
 
         let upgraded = ops.get_delegation(&owner, &ctrl).unwrap().unwrap();
-        assert_eq!(upgraded.granted_scopes.as_str(), OWNER_FULL);
+        assert_eq!(
+            upgraded.granted_scopes,
+            DelegationScopeSet::parse(OWNER_FULL).0
+        );
     }
 
     #[test]
@@ -544,8 +561,13 @@ mod tests {
         let owner = did("did:plc:barnacle");
         let ctrl = did("did:plc:periwinkle");
 
-        ops.create_delegation(&owner, &ctrl, &DbScope::new("atproto").unwrap(), &owner)
-            .unwrap();
+        ops.create_delegation(
+            &owner,
+            &ctrl,
+            &DelegationScopeSet::parse("atproto").0,
+            &owner,
+        )
+        .unwrap();
         assert!(ops.revoke_delegation(&owner, &ctrl, &owner).unwrap());
 
         assert!(ops.get_delegation(&owner, &ctrl).unwrap().is_none());

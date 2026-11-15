@@ -679,7 +679,7 @@ async fn test_app_password_non_privileged_blocks_chat() {
     .await;
     assert_eq!(
         create_body["scopes"].as_str().unwrap(),
-        "transition:generic",
+        "atproto transition:generic",
         "Non-privileged app password should not have chat scope"
     );
     let status = try_chat_service_auth(&client, &app_jwt).await;
@@ -704,7 +704,7 @@ async fn test_app_password_privileged_allows_chat() {
     .await;
     assert_eq!(
         create_body["scopes"].as_str().unwrap(),
-        "transition:generic transition:chat.bsky",
+        "atproto transition:generic transition:chat.bsky",
         "Privileged app password should have chat scope"
     );
     let status = try_chat_service_auth(&client, &app_jwt).await;
@@ -729,7 +729,7 @@ async fn test_app_password_no_privileged_field_allows_chat() {
     .await;
     assert_eq!(
         create_body["scopes"].as_str().unwrap(),
-        "transition:generic transition:chat.bsky",
+        "atproto transition:generic transition:chat.bsky",
         "App password without privileged field should default to full access"
     );
     let status = try_chat_service_auth(&client, &app_jwt).await;
@@ -749,12 +749,12 @@ async fn test_app_password_explicit_scopes_respected() {
         &did,
         &jwt,
         "explicit-scopes",
-        json!({ "name": "ScopedApp", "scopes": "transition:generic" }),
+        json!({ "name": "ScopedApp", "scopes": "atproto transition:generic" }),
     )
     .await;
     assert_eq!(
         create_body["scopes"].as_str().unwrap(),
-        "transition:generic",
+        "atproto transition:generic",
         "Explicit scopes should be stored as-is"
     );
     let status = try_chat_service_auth(&client, &app_jwt).await;
@@ -765,9 +765,8 @@ async fn test_app_password_explicit_scopes_respected() {
     );
 }
 
-const READ_ONLY_SCOPES: &str =
-    "rpc:app.bsky.*?aud=* rpc:chat.bsky.*?aud=* account:status?action=read";
-const POST_ONLY_SCOPES: &str = "repo:app.bsky.feed.post?action=create blob:*/*";
+const READ_ONLY_SCOPES: &str = "atproto rpc?lxm=app.bsky.feed.getTimeline&lxm=chat.bsky.convo.listConvos&aud=* account:status?action=read";
+const POST_ONLY_SCOPES: &str = "atproto repo:app.bsky.feed.post?action=create blob:*/*";
 
 async fn post_record(client: &reqwest::Client, did: &str, jwt: &str) -> reqwest::Response {
     client

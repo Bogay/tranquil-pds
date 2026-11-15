@@ -1,6 +1,7 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
+use tranquil_scopes::ScopeSet;
 use tranquil_types::{AuthServerEndpoint, ClientId, Did, Issuer};
 
 pub use tranquil_types::{AuthorizationCode, DeviceId, RefreshToken, RequestId, TokenId};
@@ -124,7 +125,9 @@ pub struct AuthorizationRequestParameters {
     pub response_type: ResponseType,
     pub client_id: ClientId,
     pub redirect_uri: String,
-    pub scope: Option<String>,
+    pub scope: Option<ScopeSet>,
+    #[serde(default)]
+    pub rejected_scopes: Vec<String>,
     pub state: Option<String>,
     pub code_challenge: String,
     pub code_challenge_method: CodeChallengeMethod,
@@ -219,7 +222,7 @@ pub struct TokenData {
     pub details: Option<JsonValue>,
     pub code: Option<AuthorizationCode>,
     pub current_refresh_token: Option<RefreshToken>,
-    pub scope: Option<String>,
+    pub scope: Option<ScopeSet>,
     pub controller_did: Option<Did>,
 }
 
@@ -238,7 +241,7 @@ pub struct OAuthClientMetadata {
     pub redirect_uris: Vec<String>,
     pub grant_types: Option<Vec<String>>,
     pub response_types: Option<Vec<String>>,
-    pub scope: Option<String>,
+    pub scope: Option<ScopeSet>,
     pub token_endpoint_auth_method: Option<String>,
     pub dpop_bound_access_tokens: Option<bool>,
     pub jwks: Option<JsonValue>,
@@ -522,7 +525,8 @@ mod tests {
                 response_type: ResponseType::Code,
                 client_id: ClientId::new("test-client"),
                 redirect_uri: "https://oyster.cafe/callback".into(),
-                scope: Some("atproto".into()),
+                scope: Some(ScopeSet::atproto()),
+                rejected_scopes: Vec::new(),
                 state: None,
                 code_challenge: "test".into(),
                 code_challenge_method: CodeChallengeMethod::S256,

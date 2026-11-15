@@ -8462,6 +8462,7 @@ dependencies = [
  "totp-rs",
  "tranquil-config",
  "tranquil-crypto",
+ "tranquil-scopes",
  "tranquil-types",
  "urlencoding",
  "uuid",
@@ -8572,6 +8573,7 @@ dependencies = [
  "tracing",
  "tranquil-db-traits",
  "tranquil-oauth",
+ "tranquil-scopes",
  "tranquil-types",
  "uuid",
 ]
@@ -8588,6 +8590,7 @@ dependencies = [
  "sqlx",
  "thiserror 2.0.21",
  "tranquil-oauth",
+ "tranquil-scopes",
  "tranquil-types",
  "uuid",
 ]
@@ -8654,6 +8657,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tranquil-infra",
+ "tranquil-scopes",
  "tranquil-types",
  "uuid",
 ]
@@ -8861,15 +8865,9 @@ dependencies = [
 name = "tranquil-scopes"
 version = "0.8.0"
 dependencies = [
- "axum",
- "futures",
- "hickory-resolver",
- "reqwest 0.12.28",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
- "tokio",
- "tracing",
  "tranquil-types",
  "urlencoding",
 ]
@@ -9036,6 +9034,7 @@ dependencies = [
  "tranquil-db-traits",
  "tranquil-io",
  "tranquil-oauth",
+ "tranquil-scopes",
  "tranquil-store",
  "tranquil-types",
  "uuid",

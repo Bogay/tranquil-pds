@@ -119,7 +119,7 @@ async fn try_reactivate_migration(
                 refresh_expires_at: refresh_meta.expires_at,
                 login_type: tranquil_db_traits::LoginType::Modern,
                 mfa_verified: false,
-                scope: Some("transition:generic transition:chat.bsky".to_string()),
+                scope: Some(tranquil_pds::auth::legacy_session_scopes(true)),
                 controller_did: None,
                 app_password_name: None,
             };
@@ -568,7 +568,7 @@ pub async fn create_account(
         &state,
         &did,
         &secret_key_bytes,
-        "transition:generic transition:chat.bsky",
+        &tranquil_pds::auth::legacy_session_scopes(true),
         None,
     )
     .await

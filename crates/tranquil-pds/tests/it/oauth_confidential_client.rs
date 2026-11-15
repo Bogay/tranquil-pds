@@ -87,6 +87,7 @@ fn public_session(did: &Did, client_id: &ClientId, refresh_token: &RefreshToken)
             dpop_jkt: None,
             prompt: None,
             extra: None,
+            rejected_scopes: Vec::new(),
         },
         details: None,
         code: None,

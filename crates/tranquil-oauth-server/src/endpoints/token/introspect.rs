@@ -122,7 +122,7 @@ pub async fn introspect_token(
     let issuer = format!("https://{}", pds_hostname);
     Ok(Json(IntrospectResponse {
         active: true,
-        scope: jwt_info.scope,
+        scope: Some(jwt_info.scope.to_string()),
         client_id: Some(token_data.client_id),
         username: None,
         token_type: if token_data.parameters.dpop_jkt.is_some() {

@@ -7,7 +7,7 @@ use tranquil_pds::api::SuccessResponse;
 use tranquil_pds::api::error::{ApiError, DbResultExt};
 use tranquil_types::DeviceId;
 
-use tranquil_pds::auth::{AccountControl, Active, Auth};
+use tranquil_pds::auth::{Active, Auth, ManageSessions, Requires};
 use tranquil_pds::state::AppState;
 
 #[derive(Serialize)]
@@ -66,7 +66,7 @@ pub struct RevokeTrustedDeviceInput {
 
 pub async fn revoke_trusted_device(
     State(state): State<AppState>,
-    auth: Auth<AccountControl<Active>>,
+    auth: Auth<Requires<ManageSessions, Active>>,
     Json(input): Json<RevokeTrustedDeviceInput>,
 ) -> Result<Json<SuccessResponse>, ApiError> {
     match state
@@ -105,7 +105,7 @@ pub struct UpdateTrustedDeviceInput {
 
 pub async fn update_trusted_device(
     State(state): State<AppState>,
-    auth: Auth<AccountControl<Active>>,
+    auth: Auth<Requires<ManageSessions, Active>>,
     Json(input): Json<UpdateTrustedDeviceInput>,
 ) -> Result<Json<SuccessResponse>, ApiError> {
     match state

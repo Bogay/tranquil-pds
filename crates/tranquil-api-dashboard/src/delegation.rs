@@ -10,11 +10,12 @@ use tranquil_pds::api::error::ApiError;
 use tranquil_pds::api::{
     AccountsOutput, AuditLogOutput, ControllersOutput, PresetsOutput, SuccessResponse,
 };
-use tranquil_pds::auth::{AccountControl, Active, Auth};
+use tranquil_pds::auth::{Active, Auth, ManageDelegation, Requires};
 use tranquil_pds::delegation::{
-    DelegationActionType, IdentityResolutionError, SCOPE_PRESETS, ValidatedDelegationScope,
-    verify_can_add_controllers, verify_can_control_accounts,
+    DelegationActionType, IdentityResolutionError, SCOPE_PRESETS, verify_can_add_controllers,
+    verify_can_control_accounts,
 };
+use tranquil_pds::oauth::scopes::DelegationScopeSet;
 use tranquil_pds::rate_limit::{AccountCreationLimit, RateLimited};
 use tranquil_pds::state::AppState;
 use tranquil_pds::types::{CidLink, Did, Handle};
@@ -52,15 +53,34 @@ pub async fn list_controllers(
     Ok(Json(ControllersOutput { controllers }))
 }
 
+#[derive(Debug)]
+pub struct DelegationScopesInput(DelegationScopeSet);
+
+impl<'de> Deserialize<'de> for DelegationScopesInput {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = String::deserialize(deserializer)?;
+        match DelegationScopeSet::parse(&raw) {
+            (scopes, rejected) if rejected.is_empty() => Ok(Self(scopes)),
+            (_, rejected) => Err(serde::de::Error::custom(
+                rejected
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<String>>()
+                    .join(", "),
+            )),
+        }
+    }
+}
+
 #[derive(Debug, Deserialize)]
 pub struct AddControllerInput {
     pub controller_did: Did,
-    pub granted_scopes: ValidatedDelegationScope,
+    pub granted_scopes: DelegationScopesInput,
 }
 
 pub async fn add_controller(
     State(state): State<AppState>,
-    auth: Auth<AccountControl<Active>>,
+    auth: Auth<Requires<ManageDelegation, Active>>,
     Json(input): Json<AddControllerInput>,
 ) -> Result<Json<SuccessResponse>, ApiError> {
     let resolved = tranquil_pds::delegation::resolve_identity(&state, &input.controller_did)
@@ -117,7 +137,7 @@ pub async fn add_controller(
         .create_delegation(
             can_add.did(),
             &input.controller_did,
-            &input.granted_scopes,
+            &input.granted_scopes.0,
             can_add.did(),
         )
         .await
@@ -132,7 +152,7 @@ pub async fn add_controller(
                     Some(&input.controller_did),
                     DelegationActionType::GrantCreated,
                     Some(json!({
-                        "granted_scopes": input.granted_scopes.as_str(),
+                        "granted_scopes": input.granted_scopes.0.to_string(),
                         "is_local": resolved.is_local
                     })),
                     None,
@@ -158,7 +178,7 @@ pub struct RemoveControllerInput {
 
 pub async fn remove_controller(
     State(state): State<AppState>,
-    auth: Auth<AccountControl<Active>>,
+    auth: Auth<Requires<ManageDelegation, Active>>,
     Json(input): Json<RemoveControllerInput>,
 ) -> Result<Json<SuccessResponse>, ApiError> {
     match state
@@ -214,18 +234,18 @@ pub async fn remove_controller(
 #[derive(Debug, Deserialize)]
 pub struct UpdateControllerScopesInput {
     pub controller_did: Did,
-    pub granted_scopes: ValidatedDelegationScope,
+    pub granted_scopes: DelegationScopesInput,
 }
 
 pub async fn update_controller_scopes(
     State(state): State<AppState>,
-    auth: Auth<AccountControl<Active>>,
+    auth: Auth<Requires<ManageDelegation, Active>>,
     Json(input): Json<UpdateControllerScopesInput>,
 ) -> Result<Json<SuccessResponse>, ApiError> {
     match state
         .repos
         .delegation
-        .update_delegation_scopes(&auth.did, &input.controller_did, &input.granted_scopes)
+        .update_delegation_scopes(&auth.did, &input.controller_did, &input.granted_scopes.0)
         .await
     {
         Ok(true) => {
@@ -252,7 +272,7 @@ pub async fn update_controller_scopes(
                     Some(&input.controller_did),
                     DelegationActionType::ScopesModified,
                     Some(json!({
-                        "new_scopes": input.granted_scopes.as_str(),
+                        "new_scopes": input.granted_scopes.0.to_string(),
                         "revoked_app_passwords": revoked_app_passwords,
                         "revoked_oauth_tokens": revoked_oauth_tokens
                     })),
@@ -333,7 +353,7 @@ pub async fn get_audit_log(
 pub async fn get_scope_presets()
 -> Json<PresetsOutput<&'static [tranquil_pds::delegation::ScopePreset]>> {
     Json(PresetsOutput {
-        presets: SCOPE_PRESETS,
+        presets: SCOPE_PRESETS.as_slice(),
     })
 }
 
@@ -342,7 +362,7 @@ pub async fn get_scope_presets()
 pub struct CreateDelegatedAccountInput {
     pub handle: String,
     pub email: Option<String>,
-    pub controller_scopes: ValidatedDelegationScope,
+    pub controller_scopes: DelegationScopesInput,
 }
 
 #[derive(Debug, Serialize)]
@@ -355,7 +375,7 @@ pub struct CreateDelegatedAccountOutput {
 pub async fn create_delegated_account(
     State(state): State<AppState>,
     _rate_limit: RateLimited<AccountCreationLimit>,
-    auth: Auth<AccountControl<Active>>,
+    auth: Auth<Requires<ManageDelegation, Active>>,
     Json(input): Json<CreateDelegatedAccountInput>,
 ) -> Result<Json<CreateDelegatedAccountOutput>, ApiError> {
     let can_control = verify_can_control_accounts(&state, &auth).await?;
@@ -389,7 +409,7 @@ pub async fn create_delegated_account(
         email: email.clone(),
         did: did.clone(),
         controller_did: can_control.did().clone(),
-        controller_scopes: input.controller_scopes.as_str().to_string(),
+        controller_scopes: input.controller_scopes.0.clone(),
         encrypted_key_bytes: repo.encrypted_key_bytes,
         encryption_version: tranquil_pds::config::ENCRYPTION_VERSION,
         commit_cid: CidLink::from(&repo.commit_cid),
@@ -435,7 +455,7 @@ pub async fn create_delegated_account(
             DelegationActionType::GrantCreated,
             Some(json!({
                 "account_created": true,
-                "granted_scopes": input.controller_scopes.as_str()
+                "granted_scopes": input.controller_scopes.0.to_string()
             })),
             None,
             None,

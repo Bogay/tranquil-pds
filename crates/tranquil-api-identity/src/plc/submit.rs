@@ -20,11 +20,7 @@ pub async fn submit_plc_operation(
     auth: Auth<Permissive>,
     Json(input): Json<SubmitPlcOperationInput>,
 ) -> Result<Json<EmptyResponse>, ApiError> {
-    tranquil_pds::auth::scope_check::check_identity_scope(
-        &auth.auth_source,
-        auth.scope.as_deref(),
-        tranquil_pds::oauth::scopes::IdentityAttr::Wildcard,
-    )?;
+    auth.check_identity_scope(tranquil_pds::oauth::scopes::IdentityAttr::Any)?;
     let did = &auth.did;
     if did.starts_with("did:web:") {
         return Err(ApiError::InvalidRequest(

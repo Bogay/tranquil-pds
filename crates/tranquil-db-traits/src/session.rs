@@ -1,5 +1,6 @@
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
+use tranquil_scopes::ScopeSet;
 use tranquil_types::{Did, Jti, PasswordHash};
 use uuid::Uuid;
 
@@ -90,7 +91,7 @@ pub struct SessionToken {
     pub refresh_expires_at: DateTime<Utc>,
     pub login_type: LoginType,
     pub mfa_verified: bool,
-    pub scope: Option<String>,
+    pub scope: Option<ScopeSet>,
     pub controller_did: Option<Did>,
     pub app_password_name: Option<String>,
     pub created_at: DateTime<Utc>,
@@ -106,7 +107,7 @@ pub struct SessionTokenCreate {
     pub refresh_expires_at: DateTime<Utc>,
     pub login_type: LoginType,
     pub mfa_verified: bool,
-    pub scope: Option<String>,
+    pub scope: Option<ScopeSet>,
     pub controller_did: Option<Did>,
     pub app_password_name: Option<String>,
 }
@@ -115,7 +116,7 @@ pub struct SessionTokenCreate {
 pub struct SessionForRefresh {
     pub id: SessionId,
     pub did: Did,
-    pub scope: Option<String>,
+    pub scope: Option<ScopeSet>,
     pub controller_did: Option<Did>,
     pub key_bytes: Vec<u8>,
     pub encryption_version: i32,
@@ -137,7 +138,7 @@ pub struct AppPasswordRecord {
     pub password_hash: PasswordHash,
     pub created_at: DateTime<Utc>,
     pub privilege: AppPasswordPrivilege,
-    pub scopes: Option<String>,
+    pub scopes: Option<ScopeSet>,
     pub created_by_controller_did: Option<Did>,
 }
 
@@ -147,7 +148,7 @@ pub struct AppPasswordCreate {
     pub name: String,
     pub password_hash: PasswordHash,
     pub privilege: AppPasswordPrivilege,
-    pub scopes: Option<String>,
+    pub scopes: Option<ScopeSet>,
     pub created_by_controller_did: Option<Did>,
 }
 
@@ -173,7 +174,7 @@ pub const REFRESH_GRACE_PERIOD_SECS: i64 = 2 * 60 * 60;
 #[derive(Debug, Clone)]
 pub struct RefreshGraceReplay {
     pub did: Did,
-    pub scope: Option<String>,
+    pub scope: Option<ScopeSet>,
     pub controller_did: Option<Did>,
     pub access_jti: Jti,
     pub refresh_jti: Jti,

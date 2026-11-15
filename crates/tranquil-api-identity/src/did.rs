@@ -351,11 +351,7 @@ pub async fn update_handle(
     auth: Auth<NotTakendown>,
     Json(input): Json<UpdateHandleInput>,
 ) -> Result<Json<EmptyResponse>, ApiError> {
-    tranquil_pds::auth::scope_check::check_identity_scope(
-        &auth.auth_source,
-        auth.scope.as_deref(),
-        tranquil_pds::oauth::scopes::IdentityAttr::Handle,
-    )?;
+    auth.check_identity_scope(tranquil_pds::oauth::scopes::IdentityAttr::Handle)?;
     let did = auth.did.clone();
     let _rate_limit = check_user_rate_limit_with_message::<HandleUpdateLimit>(
         &state,

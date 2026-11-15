@@ -2703,7 +2703,7 @@ async fn test_delegated_login_flow() {
             &Did::new(delegated_did.clone()).unwrap(),
             &tranquil_types::ClientId::new(delegated_remembered.id.clone()),
             &[tranquil_pds::oauth::db::ScopePreference {
-                scope: "atproto".to_string(),
+                scope: "atproto".parse().unwrap(),
                 granted: true,
             }],
         )

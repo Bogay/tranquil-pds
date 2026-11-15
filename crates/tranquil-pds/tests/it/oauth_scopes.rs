@@ -1043,7 +1043,7 @@ async fn test_remembered_scope_later_unregistered_never_reaches_a_token() {
         async |did, client_id| {
             let prefs =
                 ["atproto", "identity:*"].map(|scope| tranquil_pds::oauth::db::ScopePreference {
-                    scope: scope.to_string(),
+                    scope: scope.parse().unwrap(),
                     granted: true,
                 });
             get_test_repos()
@@ -1088,7 +1088,7 @@ async fn test_remembered_scope_later_unregistered_never_reaches_a_token() {
         .expect("token row should exist");
     let row_scope = row.scope.expect("token row should have a scope");
     assert!(
-        !has_scope(&row_scope, "identity:*"),
+        !has_scope(&row_scope.to_string(), "identity:*"),
         "stored {:?}",
         row_scope
     );

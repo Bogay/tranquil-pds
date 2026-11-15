@@ -51,6 +51,7 @@ fn make_token_data(did: &Did, token_id: &str, created_at: DateTime<Utc>) -> Toke
             client_id,
             redirect_uri: "https://squid.nel.pet/cb".to_string(),
             scope: None,
+            rejected_scopes: Vec::new(),
             state: None,
             code_challenge: "x".to_string(),
             code_challenge_method: CodeChallengeMethod::S256,

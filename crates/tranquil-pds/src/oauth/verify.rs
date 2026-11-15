@@ -15,7 +15,7 @@ use tranquil_types::{ClientId, TokenId};
 use crate::auth::AuthSource;
 use crate::types::Did;
 
-use super::scopes::ScopePermissions;
+use super::scopes::ScopeSet;
 use super::{DPoPVerifier, OAuthError};
 use crate::config::AuthConfig;
 use crate::state::AppState;
@@ -23,7 +23,7 @@ use crate::state::AppState;
 pub struct OAuthTokenInfo {
     pub did: Did,
     pub token_id: TokenId,
-    pub scope: Option<String>,
+    pub scope: ScopeSet,
     pub controller_did: Option<Did>,
 }
 
@@ -31,7 +31,7 @@ pub struct VerifyResult {
     pub did: Did,
     pub token_id: TokenId,
     pub client_id: ClientId,
-    pub scope: Option<String>,
+    pub scope: ScopeSet,
     pub controller_did: Option<Did>,
 }
 
@@ -169,6 +169,12 @@ pub fn extract_oauth_token_info(token: &str) -> Result<OAuthTokenInfo, OAuthErro
         .map(crate::auth::decode_scope)
         .transpose()
         .map_err(|_| OAuthError::InvalidToken("Invalid scope claim encoding".to_string()))?;
+    let scope = match scope.as_deref() {
+        Some(claim) => ScopeSet::parse(claim)
+            .map(|(scopes, _)| scopes)
+            .map_err(|e| OAuthError::InvalidToken(e.to_string()))?,
+        None => ScopeSet::atproto(),
+    };
     let controller_did = payload
         .get("act")
         .and_then(|a| a.get("sub"))
@@ -203,9 +209,8 @@ pub fn generate_dpop_nonce() -> String {
 pub struct OAuthUser {
     pub did: Did,
     pub client_id: Option<ClientId>,
-    pub scope: Option<String>,
+    pub scope: Option<ScopeSet>,
     pub auth_source: AuthSource,
-    pub permissions: ScopePermissions,
 }
 
 pub struct OAuthAuthError {
@@ -294,7 +299,6 @@ impl FromRequestParts<AppState> for OAuthUser {
                 client_id: None,
                 scope: None,
                 auth_source: AuthSource::Session,
-                permissions: ScopePermissions::default(),
             });
         }
         let http_method = parts.method.as_str();
@@ -308,16 +312,12 @@ impl FromRequestParts<AppState> for OAuthUser {
         )
         .await
         {
-            Ok(result) => {
-                let permissions = ScopePermissions::from_scope_string(result.scope.as_deref());
-                Ok(OAuthUser {
-                    did: result.did,
-                    client_id: Some(result.client_id),
-                    scope: result.scope,
-                    auth_source: AuthSource::OAuth,
-                    permissions,
-                })
-            }
+            Ok(result) => Ok(OAuthUser {
+                did: result.did,
+                client_id: Some(result.client_id),
+                scope: Some(result.scope),
+                auth_source: AuthSource::OAuth,
+            }),
             Err(OAuthError::UseDpopNonce(nonce)) => Err(OAuthAuthError {
                 status: StatusCode::UNAUTHORIZED,
                 error: "use_dpop_nonce".to_string(),

@@ -4,6 +4,7 @@
   import { api, ApiError } from '../../lib/api'
   import { toast } from '../../lib/toast.svelte'
   import { formatDate } from '../../lib/date'
+  import { READ_ONLY_SCOPES } from '../../lib/read-only-endpoints'
   import type { Session } from '../../lib/types/api'
 
   interface Props {
@@ -21,8 +22,8 @@
 
   const SCOPE_PRESETS = [
     { id: 'full', label: 'appPasswords.scopeFull', scopes: null },
-    { id: 'readonly', label: 'appPasswords.scopeReadOnly', scopes: 'rpc:app.bsky.*?aud=* rpc:chat.bsky.*?aud=* account:status?action=read' },
-    { id: 'post', label: 'appPasswords.scopePostOnly', scopes: 'repo:app.bsky.feed.post?action=create blob:*/*' },
+    { id: 'readonly', label: 'appPasswords.scopeReadOnly', scopes: READ_ONLY_SCOPES },
+    { id: 'post', label: 'appPasswords.scopePostOnly', scopes: 'atproto repo:app.bsky.feed.post?action=create blob:*/*' },
   ]
 
   function getScopeLabel(scopes: string | null | undefined): string {

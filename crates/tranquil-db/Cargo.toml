@@ -10,6 +10,7 @@ postgres = []
 [dependencies]
 tranquil-db-traits = { workspace = true }
 tranquil-oauth = { workspace = true }
+tranquil-scopes = { workspace = true }
 tranquil-types = { workspace = true }
 futures = { workspace = true }
 async-trait = { workspace = true }

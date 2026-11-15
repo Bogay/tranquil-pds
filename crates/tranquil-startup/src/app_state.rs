@@ -155,6 +155,14 @@ struct TranquilStoreWiring {
 }
 
 fn migrate_delegation_preset_scopes(metastore: &tranquil_store::metastore::Metastore) {
+    const OWNER: &str = concat!(
+        "atproto repo:* blob:*/* rpc:* identity:* account:*?action=manage ",
+        "transition:generic transition:chat.bsky transition:email"
+    );
+    const ADMIN: &str = "atproto repo:* blob:*/* rpc:* account:*?action=manage";
+    const EDITOR: &str =
+        "atproto repo:*?action=create repo:*?action=update repo:*?action=delete blob:*/* rpc:*";
+
     const V1_MARKER: &str = "migration:delegation_preset_scopes_v1";
     const V1_LEGACY_OWNER: &str = "atproto";
     const V1_LEGACY_EDITOR: &str =
@@ -177,29 +185,17 @@ fn migrate_delegation_preset_scopes(metastore: &tranquil_store::metastore::Metas
     let passes: [(&str, &[(&str, &str)]); 3] = [
         (
             V1_MARKER,
-            &[
-                (V1_LEGACY_OWNER, tranquil_pds::delegation::OWNER_FULL_SCOPES),
-                (
-                    V1_LEGACY_EDITOR,
-                    tranquil_pds::delegation::EDITOR_FULL_SCOPES,
-                ),
-            ],
+            &[(V1_LEGACY_OWNER, OWNER), (V1_LEGACY_EDITOR, EDITOR)],
         ),
         (
             V2_MARKER,
             &[
-                (V2_LEGACY_OWNER, tranquil_pds::delegation::OWNER_FULL_SCOPES),
-                (V2_LEGACY_ADMIN, tranquil_pds::delegation::ADMIN_FULL_SCOPES),
-                (
-                    V2_LEGACY_EDITOR,
-                    tranquil_pds::delegation::EDITOR_FULL_SCOPES,
-                ),
+                (V2_LEGACY_OWNER, OWNER),
+                (V2_LEGACY_ADMIN, ADMIN),
+                (V2_LEGACY_EDITOR, EDITOR),
             ],
         ),
-        (
-            V3_MARKER,
-            &[(V3_LEGACY_OWNER, tranquil_pds::delegation::OWNER_FULL_SCOPES)],
-        ),
+        (V3_MARKER, &[(V3_LEGACY_OWNER, OWNER)]),
     ];
 
     let infra = metastore.infra_ops();
@@ -233,6 +229,48 @@ fn migrate_delegation_preset_scopes(metastore: &tranquil_store::metastore::Metas
             tracing::error!(error = ?e, marker, "failed to record delegation scope migration marker, will retry");
             return;
         }
+    }
+}
+
+fn migrate_app_password_scopes(metastore: &tranquil_store::metastore::Metastore) {
+    const MARKER: &str = "migration:app_password_scopes_v1";
+    // Old read-only app passwords rely on `rpc:app.bsky.*` which is not a valid scope.
+    // This rewrites the scope strings to list out the specific methods instead, and excludes
+    // write methods that were previously accidentally included, like `chat.bsky.convo.sendMessage`.
+    const LEGACY_READ_ONLY: &str =
+        "rpc:app.bsky.*?aud=* rpc:chat.bsky.*?aud=* account:status?action=read";
+    const READ_ONLY: &str = include_str!("read_only_app_password_scopes_v1.txt");
+    // App passwords that pre-date the strict type-safe scope introduction don't have the
+    // `atproto` scope. This adds it so they can parse correctly.
+    const ATPROTO: &str = "atproto";
+
+    let infra = metastore.infra_ops();
+    if infra.get_server_config(MARKER).ok().flatten().is_some() {
+        return;
+    }
+
+    let rewritten = metastore
+        .session_ops()
+        .rewrite_scopes(|scopes| match scopes {
+            LEGACY_READ_ONLY => Some(format!("{ATPROTO} {READ_ONLY}")),
+            other if other.split_whitespace().any(|scope| scope == ATPROTO) => None,
+            other => Some(format!("{ATPROTO} {other}")),
+        });
+    match rewritten {
+        Ok(0) => {}
+        Ok(migrated) => tracing::info!(
+            marker = MARKER,
+            migrated,
+            "rewrote the scopes of app passwords and their sessions"
+        ),
+        Err(e) => {
+            tracing::error!(error = ?e, marker = MARKER, "app password scope migration failed, will retry on next start");
+            return;
+        }
+    }
+
+    if let Err(e) = infra.upsert_server_config(MARKER, "done") {
+        tracing::error!(error = ?e, marker = MARKER, "failed to record app password scope migration marker, will retry");
     }
 }
 
@@ -374,6 +412,7 @@ fn wire_tranquil_store(
     }
 
     migrate_delegation_preset_scopes(&metastore);
+    migrate_app_password_scopes(&metastore);
 
     let notifier = bridge.notifier();
     let signal_db = metastore.database().clone();

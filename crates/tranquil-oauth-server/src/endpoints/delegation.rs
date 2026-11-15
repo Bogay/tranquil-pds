@@ -5,7 +5,7 @@ use axum::{
     response::{IntoResponse, Redirect, Response},
 };
 use serde::{Deserialize, Serialize};
-use tranquil_pds::auth::{AccountControl, Active, Auth};
+use tranquil_pds::auth::{Active, Auth, ManageDelegation, Requires};
 use tranquil_pds::delegation::DelegationActionType;
 use tranquil_pds::oauth::client::{build_client_metadata, delegation_oauth_urls};
 use tranquil_pds::oauth::{AuthStage, RequestData};
@@ -488,7 +488,7 @@ pub async fn delegation_auth_token(
     State(state): State<AppState>,
     headers: HeaderMap,
     client_ip: ClientIp,
-    auth: Auth<AccountControl<Active>>,
+    auth: Auth<Requires<ManageDelegation, Active>>,
     Json(form): Json<DelegationTokenAuthSubmit>,
 ) -> Response {
     let controller_did = &auth.did;

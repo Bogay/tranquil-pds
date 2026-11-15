@@ -9,6 +9,7 @@ use tranquil_infra::cache_keys::{
     oauth_client_jwks_cooldown_key, oauth_client_jwks_key, oauth_client_meta_key,
 };
 use tranquil_infra::{Cache, cached_json, write_json};
+use tranquil_scopes::ScopeSet;
 use tranquil_types::{
     ClientId, JwksUri, ReachPolicy, dns_guard, redirect_policy, url_reach_permits,
 };
@@ -30,7 +31,7 @@ pub struct ClientMetadata {
     #[serde(default)]
     pub response_types: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub scope: Option<String>,
+    pub scope: Option<ScopeSet>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub token_endpoint_auth_method: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -124,16 +125,19 @@ impl ClientMetadataCache {
                 redirect_uris.push(value.to_string());
             }
             if key == "scope" && scope.is_none() {
-                scope = Some(value.into());
+                scope = Some(value.into_owned());
             }
         });
         if redirect_uris.is_empty() {
             redirect_uris.push("http://127.0.0.1/".into());
             redirect_uris.push("http://[::1]/".into());
         }
-        if scope.is_none() {
-            scope = Some("atproto".into());
-        }
+        let scope = match scope {
+            Some(text) => ScopeSet::parse(&text)
+                .map(|(scopes, _)| scopes)
+                .map_err(|e| OAuthError::InvalidClient(e.to_string()))?,
+            None => ScopeSet::atproto(),
+        };
         Ok(ClientMetadata {
             client_id: client_id.clone(),
             client_name: Some("Loopback Client".into()),
@@ -142,7 +146,7 @@ impl ClientMetadataCache {
             redirect_uris,
             grant_types: vec!["authorization_code".into(), "refresh_token".into()],
             response_types: vec!["code".into()],
-            scope,
+            scope: Some(scope),
             token_endpoint_auth_method: Some("none".into()),
             dpop_bound_access_tokens: Some(true),
             jwks: None,

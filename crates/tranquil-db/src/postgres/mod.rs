@@ -29,6 +29,7 @@ pub(crate) mod col {
         ColumnRef::new("account_deletion_requests", "did");
     pub const APP_PASSWORDS_CREATED_BY_CONTROLLER_DID: ColumnRef =
         ColumnRef::new("app_passwords", "created_by_controller_did");
+    pub const APP_PASSWORDS_SCOPES: ColumnRef = ColumnRef::new("app_passwords", "scopes");
     pub const BACKLINKS_URI: ColumnRef = ColumnRef::new("backlinks", "uri");
     pub const BLOBS_CID: ColumnRef = ColumnRef::new("blobs", "cid");
     pub const DELEGATION_AUDIT_LOG_ACTOR_DID: ColumnRef =
@@ -48,6 +49,7 @@ pub(crate) mod col {
     pub const OAUTH_TOKEN_CONTROLLER_DID: ColumnRef =
         ColumnRef::new("oauth_token", "controller_did");
     pub const OAUTH_TOKEN_DID: ColumnRef = ColumnRef::new("oauth_token", "did");
+    pub const OAUTH_TOKEN_SCOPE: ColumnRef = ColumnRef::new("oauth_token", "scope");
     pub const PASSKEYS_DID: ColumnRef = ColumnRef::new("passkeys", "did");
     pub const RECORD_BLOBS_BLOB_CID: ColumnRef = ColumnRef::new("record_blobs", "blob_cid");
     pub const RECORD_BLOBS_RECORD_URI: ColumnRef = ColumnRef::new("record_blobs", "record_uri");
@@ -70,6 +72,7 @@ pub(crate) mod col {
     pub const SESSION_TOKENS_CONTROLLER_DID: ColumnRef =
         ColumnRef::new("session_tokens", "controller_did");
     pub const SESSION_TOKENS_DID: ColumnRef = ColumnRef::new("session_tokens", "did");
+    pub const SESSION_TOKENS_SCOPE: ColumnRef = ColumnRef::new("session_tokens", "scope");
     pub const USERS_DID: ColumnRef = ColumnRef::new("users", "did");
     pub const USERS_HANDLE: ColumnRef = ColumnRef::new("users", "handle");
 }
@@ -104,6 +107,27 @@ pub(crate) fn legacy_column<T: FromStr>(value: String, name: ColumnRef) -> Optio
             None
         }
     }
+}
+
+pub(crate) fn scope_set(
+    value: Option<String>,
+    name: ColumnRef,
+) -> Result<Option<tranquil_scopes::ScopeSet>, DbError> {
+    value
+        .map(|raw| match tranquil_scopes::ScopeSet::parse(&raw) {
+            // Old rows can contain scope strings that pre-date the introduction of strict type-safe scopes,
+            // so they're silently dropped here.
+            Ok((scopes, _scope_parse_error)) => Ok(scopes),
+            Err(_) => {
+                tracing::error!(
+                    column = %name,
+                    value = %raw,
+                    "column has a value that isn't valid for its type"
+                );
+                Err(DbError::InvalidColumn(name))
+            }
+        })
+        .transpose()
 }
 
 pub(crate) fn column_vec<T: FromStr>(

@@ -426,7 +426,7 @@ pub fn build_client_metadata(hostname: &str) -> ClientMetadata {
         redirect_uris: vec![urls.redirect_uri],
         grant_types: vec!["authorization_code".to_string()],
         response_types: vec!["code".to_string()],
-        scope: Some("atproto".to_string()),
+        scope: Some(crate::oauth::ScopeSet::atproto()),
         dpop_bound_access_tokens: Some(true),
         token_endpoint_auth_method: Some("none".to_string()),
         application_type: Some("web".to_string()),

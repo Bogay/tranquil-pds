@@ -4,7 +4,6 @@ use std::thread::JoinHandle;
 
 use chrono::{DateTime, Utc};
 use tokio::sync::oneshot;
-use tranquil_db_traits::DbScope;
 use tranquil_db_traits::{
     AccountSearchResult, AccountStatus, AdminAccountInfo, ApplyCommitError, ApplyCommitInput,
     ApplyCommitResult, Backlink, CommitEventData, CommsChannel, CommsMessageType,
@@ -31,6 +30,7 @@ use tranquil_db_traits::{
 use tranquil_oauth::{
     AuthStage, AuthorizedClientData, DeviceData, RequestData, TokenData, VerifiedClientAuth,
 };
+use tranquil_scopes::DelegationScopeSet;
 use tranquil_types::{
     AtUri, AuthorizationCode, CidLink, ClientId, DPoPProofId, DeviceId, Did, Handle, InviteCode,
     Nsid, RefreshToken, RequestId, Rkey, Tid, TokenId,
@@ -666,7 +666,7 @@ pub enum DelegationRequest {
     CreateDelegation {
         delegated_did: Did,
         controller_did: Did,
-        granted_scopes: DbScope,
+        granted_scopes: DelegationScopeSet,
         granted_by: Did,
         tx: Tx<Uuid>,
     },
@@ -679,7 +679,7 @@ pub enum DelegationRequest {
     UpdateDelegationScopes {
         delegated_did: Did,
         controller_did: Did,
-        new_scopes: DbScope,
+        new_scopes: DelegationScopeSet,
         tx: Tx<bool>,
     },
     GetDelegation {
@@ -5791,19 +5791,13 @@ fn dispatch_user<S: StorageIO + 'static>(state: &HandlerState<S>, req: UserReque
         }
         UserRequest::CreateDelegatedAccount { input, tx } => {
             let result = user.create_delegated_account(&input).and_then(|account| {
-                let scope =
-                    tranquil_db_traits::DbScope::new(&input.controller_scopes).map_err(|e| {
-                        tranquil_db_traits::CreateAccountError::Database(format!(
-                            "invalid delegation scope: {e}"
-                        ))
-                    })?;
                 state
                     .metastore
                     .delegation_ops()
                     .create_delegation(
                         &input.did,
                         &input.controller_did,
-                        &scope,
+                        &input.controller_scopes,
                         &input.controller_did,
                     )
                     .map_err(|e| {

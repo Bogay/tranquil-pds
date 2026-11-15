@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use super::col;
 use super::user::map_sqlx_error;
-use super::{column, opt_column};
+use super::{column, opt_column, scope_set};
 
 pub struct PostgresSessionRepository {
     pool: PgPool,
@@ -42,7 +42,7 @@ impl SessionRepository for PostgresSessionRepository {
             data.refresh_expires_at,
             data.login_type.is_legacy(),
             data.mfa_verified,
-            data.scope,
+            data.scope.as_ref().map(ToString::to_string),
             data.controller_did.as_ref().map(|d| d.as_str()),
             data.app_password_name
         )
@@ -81,7 +81,7 @@ impl SessionRepository for PostgresSessionRepository {
                 refresh_expires_at: r.refresh_expires_at,
                 login_type: LoginType::from_legacy_flag(r.legacy_login),
                 mfa_verified: r.mfa_verified,
-                scope: r.scope,
+                scope: scope_set(r.scope, col::SESSION_TOKENS_SCOPE)?,
                 controller_did: opt_column(r.controller_did, col::SESSION_TOKENS_CONTROLLER_DID)?,
                 app_password_name: r.app_password_name,
                 created_at: r.created_at,
@@ -113,7 +113,7 @@ impl SessionRepository for PostgresSessionRepository {
             Ok(SessionForRefresh {
                 id: SessionId::new(r.id),
                 did: column(r.did, col::SESSION_TOKENS_DID)?,
-                scope: r.scope,
+                scope: scope_set(r.scope, col::SESSION_TOKENS_SCOPE)?,
                 controller_did: opt_column(r.controller_did, col::SESSION_TOKENS_CONTROLLER_DID)?,
                 key_bytes: r.key_bytes,
                 encryption_version: r.encryption_version.unwrap_or(0),
@@ -283,7 +283,7 @@ impl SessionRepository for PostgresSessionRepository {
         if r.used_at > grace_cutoff {
             Ok(RefreshGraceLookup::Replay(RefreshGraceReplay {
                 did: column(r.did, col::SESSION_TOKENS_DID)?,
-                scope: r.scope,
+                scope: scope_set(r.scope, col::SESSION_TOKENS_SCOPE)?,
                 controller_did: opt_column(r.controller_did, col::SESSION_TOKENS_CONTROLLER_DID)?,
                 access_jti: Jti::from(r.access_jti),
                 refresh_jti: Jti::from(r.refresh_jti),
@@ -325,7 +325,7 @@ impl SessionRepository for PostgresSessionRepository {
                     password_hash: PasswordHash::new(r.password_hash),
                     created_at: r.created_at,
                     privilege: AppPasswordPrivilege::from_privileged_flag(r.privileged),
-                    scopes: r.scopes,
+                    scopes: scope_set(r.scopes, col::APP_PASSWORDS_SCOPES)?,
                     created_by_controller_did: opt_column(
                         r.created_by_controller_did,
                         col::APP_PASSWORDS_CREATED_BY_CONTROLLER_DID,
@@ -362,7 +362,7 @@ impl SessionRepository for PostgresSessionRepository {
                     password_hash: PasswordHash::new(r.password_hash),
                     created_at: r.created_at,
                     privilege: AppPasswordPrivilege::from_privileged_flag(r.privileged),
-                    scopes: r.scopes,
+                    scopes: scope_set(r.scopes, col::APP_PASSWORDS_SCOPES)?,
                     created_by_controller_did: opt_column(
                         r.created_by_controller_did,
                         col::APP_PASSWORDS_CREATED_BY_CONTROLLER_DID,
@@ -398,7 +398,7 @@ impl SessionRepository for PostgresSessionRepository {
                 password_hash: PasswordHash::new(r.password_hash),
                 created_at: r.created_at,
                 privilege: AppPasswordPrivilege::from_privileged_flag(r.privileged),
-                scopes: r.scopes,
+                scopes: scope_set(r.scopes, col::APP_PASSWORDS_SCOPES)?,
                 created_by_controller_did: opt_column(
                     r.created_by_controller_did,
                     col::APP_PASSWORDS_CREATED_BY_CONTROLLER_DID,
@@ -419,7 +419,7 @@ impl SessionRepository for PostgresSessionRepository {
             data.name,
             data.password_hash.as_str(),
             data.privilege.is_privileged(),
-            data.scopes,
+            data.scopes.as_ref().map(ToString::to_string),
             data.created_by_controller_did.as_ref().map(|d| d.as_str())
         )
         .fetch_one(&self.pool)

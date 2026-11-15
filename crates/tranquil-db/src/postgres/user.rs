@@ -2731,7 +2731,7 @@ impl UserRepository for PostgresUserRepository {
                VALUES ($1, $2, $3, $4)"#,
             input.did.as_str(),
             input.controller_did.as_str(),
-            &input.controller_scopes,
+            input.controller_scopes.to_string(),
             input.controller_did.as_str()
         )
         .execute(&mut *tx)

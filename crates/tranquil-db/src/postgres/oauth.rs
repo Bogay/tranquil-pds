@@ -12,14 +12,15 @@ use tranquil_oauth::{
     REGISTRATION_FLOW_EXTENDED_EXPIRY_SECS, RequestData, SessionId as OAuthSessionId, TokenData,
     VerifiedClientAuth,
 };
+use tranquil_scopes::ScopeSet;
 use tranquil_types::{
     AuthorizationCode, ClientId, DPoPProofId, DeviceId, Did, RefreshToken, RequestId, TokenId,
 };
 use uuid::Uuid;
 
 use super::col;
-use super::column;
 use super::user::map_sqlx_error;
+use super::{column, scope_set};
 
 fn to_json<T: serde::Serialize>(value: &T) -> Result<serde_json::Value, DbError> {
     serde_json::to_value(value).map_err(|e| {
@@ -70,7 +71,7 @@ impl OAuthRepository for PostgresOAuthRepository {
             data.details,
             data.code.as_deref(),
             data.current_refresh_token.as_deref(),
-            data.scope,
+            data.scope.as_ref().map(ToString::to_string),
             data.controller_did.as_ref().map(|d| d.as_str()),
         )
         .fetch_one(&self.pool)
@@ -109,7 +110,7 @@ impl OAuthRepository for PostgresOAuthRepository {
                 details: r.details,
                 code: r.code.map(AuthorizationCode::from),
                 current_refresh_token: r.current_refresh_token.map(RefreshToken::from),
-                scope: r.scope,
+                scope: scope_set(r.scope, col::OAUTH_TOKEN_SCOPE)?,
                 controller_did: r
                     .controller_did
                     .map(|s| s.parse())
@@ -155,7 +156,7 @@ impl OAuthRepository for PostgresOAuthRepository {
                     details: r.details,
                     code: r.code.map(AuthorizationCode::from),
                     current_refresh_token: r.current_refresh_token.map(RefreshToken::from),
-                    scope: r.scope,
+                    scope: scope_set(r.scope, col::OAUTH_TOKEN_SCOPE)?,
                     controller_did: r
                         .controller_did
                         .map(|s| s.parse())
@@ -285,7 +286,7 @@ impl OAuthRepository for PostgresOAuthRepository {
                     details: r.details,
                     code: r.code.map(AuthorizationCode::from),
                     current_refresh_token: r.current_refresh_token.map(RefreshToken::from),
-                    scope: r.scope,
+                    scope: scope_set(r.scope, col::OAUTH_TOKEN_SCOPE)?,
                     controller_did: r
                         .controller_did
                         .map(|s| s.parse())
@@ -645,7 +646,7 @@ impl OAuthRepository for PostgresOAuthRepository {
     async fn update_request_scope(
         &self,
         request_id: &RequestId,
-        scope: &str,
+        scope: &ScopeSet,
     ) -> Result<(), DbError> {
         sqlx::query!(
             r#"
@@ -654,7 +655,7 @@ impl OAuthRepository for PostgresOAuthRepository {
             WHERE id = $1
             "#,
             request_id.as_str(),
-            scope
+            scope.to_string()
         )
         .execute(&self.pool)
         .await
@@ -1008,9 +1009,11 @@ impl OAuthRepository for PostgresOAuthRepository {
 
         Ok(rows
             .into_iter()
-            .map(|r| ScopePreference {
-                scope: r.scope,
-                granted: r.granted,
+            .filter_map(|r| {
+                Some(ScopePreference {
+                    scope: r.scope.parse().ok()?,
+                    granted: r.granted,
+                })
             })
             .collect())
     }
@@ -1030,7 +1033,7 @@ impl OAuthRepository for PostgresOAuthRepository {
                 "#,
                 did.as_str(),
                 client_id.as_str(),
-                pref.scope,
+                pref.scope.to_string(),
                 pref.granted
             )
             .execute(&self.pool)

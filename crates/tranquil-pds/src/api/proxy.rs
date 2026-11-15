@@ -296,12 +296,7 @@ async fn proxy_handler(
                         .into_response();
                 };
                 let scope_aud = format!("{}#{}", resolved.did, service_id);
-                if let Err(e) = crate::auth::scope_check::check_rpc_scope(
-                    &auth_user.auth_source,
-                    auth_user.scope.as_deref(),
-                    &scope_aud,
-                    &method_nsid,
-                ) {
+                if let Err(e) = auth_user.check_rpc_scope(&scope_aud, &method_nsid) {
                     return e.into_response();
                 }
 

@@ -1,9 +1,10 @@
 use async_trait::async_trait;
 use sqlx::PgPool;
 use tranquil_db_traits::{
-    AuditLogEntry, ControllerInfo, DbError, DbScope, DelegatedAccountInfo, DelegationActionType,
+    AuditLogEntry, ControllerInfo, DbError, DelegatedAccountInfo, DelegationActionType,
     DelegationGrant, DelegationRepository,
 };
+use tranquil_scopes::DelegationScopeSet;
 use tranquil_types::Did;
 use uuid::Uuid;
 
@@ -82,7 +83,7 @@ impl DelegationRepository for PostgresDelegationRepository {
         &self,
         delegated_did: &Did,
         controller_did: &Did,
-        granted_scopes: &DbScope,
+        granted_scopes: &DelegationScopeSet,
         granted_by: &Did,
     ) -> Result<Uuid, DbError> {
         let id = sqlx::query_scalar!(
@@ -93,7 +94,7 @@ impl DelegationRepository for PostgresDelegationRepository {
             "#,
             delegated_did.as_str(),
             controller_did.as_str(),
-            granted_scopes.as_str(),
+            granted_scopes.to_string(),
             granted_by.as_str()
         )
         .fetch_one(&self.pool)
@@ -130,7 +131,7 @@ impl DelegationRepository for PostgresDelegationRepository {
         &self,
         delegated_did: &Did,
         controller_did: &Did,
-        new_scopes: &DbScope,
+        new_scopes: &DelegationScopeSet,
     ) -> Result<bool, DbError> {
         let result = sqlx::query!(
             r#"
@@ -138,7 +139,7 @@ impl DelegationRepository for PostgresDelegationRepository {
             SET granted_scopes = $1
             WHERE delegated_did = $2 AND controller_did = $3 AND revoked_at IS NULL
             "#,
-            new_scopes.as_str(),
+            new_scopes.to_string(),
             delegated_did.as_str(),
             controller_did.as_str()
         )
@@ -173,7 +174,7 @@ impl DelegationRepository for PostgresDelegationRepository {
                 id: r.id,
                 delegated_did: column(r.delegated_did, col::ACCOUNT_DELEGATIONS_DELEGATED_DID)?,
                 controller_did: column(r.controller_did, col::ACCOUNT_DELEGATIONS_CONTROLLER_DID)?,
-                granted_scopes: DbScope::from_db(r.granted_scopes),
+                granted_scopes: DelegationScopeSet::parse(&r.granted_scopes).0,
                 granted_at: r.granted_at,
                 granted_by: column(r.granted_by, col::ACCOUNT_DELEGATIONS_GRANTED_BY)?,
                 revoked_at: r.revoked_at,
@@ -215,7 +216,7 @@ impl DelegationRepository for PostgresDelegationRepository {
                 Ok(ControllerInfo {
                     did: column(r.controller_did, col::ACCOUNT_DELEGATIONS_CONTROLLER_DID)?,
                     handle: r.handle.and_then(|h| legacy_column(h, col::USERS_HANDLE)),
-                    granted_scopes: DbScope::from_db(r.granted_scopes),
+                    granted_scopes: DelegationScopeSet::parse(&r.granted_scopes).0,
                     granted_at: r.granted_at,
                     is_active: r.is_active,
                     is_local: r.is_local,
@@ -254,7 +255,7 @@ impl DelegationRepository for PostgresDelegationRepository {
                 Ok(DelegatedAccountInfo {
                     did: column(r.did, col::USERS_DID)?,
                     handle: legacy_column(r.handle, col::USERS_HANDLE),
-                    granted_scopes: DbScope::from_db(r.granted_scopes),
+                    granted_scopes: DelegationScopeSet::parse(&r.granted_scopes).0,
                     granted_at: r.granted_at,
                 })
             })

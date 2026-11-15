@@ -8,6 +8,7 @@ use tranquil_pds::oauth::{
 };
 use tranquil_pds::rate_limit::{OAuthParLimit, OAuthRateLimited};
 use tranquil_pds::state::AppState;
+use tranquil_scopes::ScopeSet;
 use tranquil_types::{ClientId, JwkThumbprint};
 
 const PAR_EXPIRY_SECONDS: i64 = 600;
@@ -88,7 +89,7 @@ pub async fn pushed_authorization_request(
         &determine_client_auth(&request)?,
     )
     .await?;
-    let validated_scope = normalize_scope(&request.scope)?;
+    let (scope, rejected_scopes) = parse_requested_scope(request.scope.as_deref())?;
     let request_id = RequestId::generate();
     let expires_at = Utc::now() + Duration::seconds(PAR_EXPIRY_SECONDS);
     let response_mode = parse_response_mode(request.response_mode.as_deref())?;
@@ -97,7 +98,8 @@ pub async fn pushed_authorization_request(
         response_type,
         client_id: request.client_id.clone(),
         redirect_uri: request.redirect_uri,
-        scope: validated_scope,
+        scope: Some(scope),
+        rejected_scopes,
         state: request.state,
         code_challenge: code_challenge.clone(),
         code_challenge_method,
@@ -170,21 +172,16 @@ fn determine_client_auth(request: &ParRequest) -> Result<ClientAuth, OAuthError>
     Ok(ClientAuth::None)
 }
 
-fn normalize_scope(requested_scope: &Option<String>) -> Result<Option<String>, OAuthError> {
-    let scope_str = match requested_scope {
-        Some(s) if !s.is_empty() => s,
-        _ => return Ok(Some("atproto".to_string())),
+fn parse_requested_scope(requested: Option<&str>) -> Result<(ScopeSet, Vec<String>), OAuthError> {
+    let Some(requested) = requested.filter(|text| !text.trim().is_empty()) else {
+        return Ok((ScopeSet::atproto(), Vec::new()));
     };
-    let requested_scopes: Vec<&str> = scope_str.split_whitespace().collect();
-    if requested_scopes.is_empty() {
-        return Ok(Some("atproto".to_string()));
-    }
-    if !requested_scopes.contains(&"atproto") {
-        return Err(OAuthError::InvalidScope(
-            "The atproto scope is required".to_string(),
-        ));
-    }
-    Ok(Some(requested_scopes.join(" ")))
+    let (scopes, rejected) = ScopeSet::parse(requested)
+        .map_err(|_| OAuthError::InvalidScope("The atproto scope is required".to_string()))?;
+    Ok((
+        scopes,
+        rejected.into_iter().map(|error| error.raw).collect(),
+    ))
 }
 
 fn parse_response_type(value: &str) -> Result<ResponseType, OAuthError> {
@@ -241,40 +238,31 @@ fn parse_prompt(value: Option<&str>) -> Result<Option<Prompt>, OAuthError> {
 mod tests {
     use super::*;
 
-    fn normalized(scope: Option<&str>) -> Result<Option<String>, OAuthError> {
-        normalize_scope(&scope.map(str::to_string))
-    }
-
     #[test]
     fn absent_or_blank_scope_defaults_to_atproto() {
-        assert_eq!(normalized(None).unwrap().as_deref(), Some("atproto"));
-        assert_eq!(normalized(Some("")).unwrap().as_deref(), Some("atproto"));
-        assert_eq!(normalized(Some("   ")).unwrap().as_deref(), Some("atproto"));
+        [None, Some(""), Some("   ")]
+            .into_iter()
+            .for_each(|requested| {
+                let (scopes, rejected) = parse_requested_scope(requested).unwrap();
+                assert_eq!(scopes.to_string(), "atproto");
+                assert!(rejected.is_empty());
+            });
     }
 
     #[test]
     fn scope_without_atproto_is_invalid() {
         assert!(matches!(
-            normalized(Some("repo:*?action=create blob:*/*")),
+            parse_requested_scope(Some("repo:*?action=create blob:*/*")),
             Err(OAuthError::InvalidScope(_))
         ));
     }
 
     #[test]
-    fn atproto_need_not_come_first() {
-        assert_eq!(
-            normalized(Some("repo:*?action=create  atproto"))
-                .unwrap()
-                .as_deref(),
-            Some("repo:*?action=create atproto")
-        );
-    }
-
-    #[test]
     fn unrecognized_scopes_still_pass_par() {
-        assert_eq!(
-            normalized(Some("atproto chat")).unwrap().as_deref(),
-            Some("atproto chat")
-        );
+        let (scopes, rejected) =
+            parse_requested_scope(Some("repo:*?action=create atproto chat")).unwrap();
+
+        assert_eq!(scopes.to_string(), "atproto repo:*?action=create");
+        assert_eq!(rejected, vec!["chat".to_string()]);
     }
 }

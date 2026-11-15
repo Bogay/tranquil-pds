@@ -210,7 +210,11 @@ pub async fn authorize_get(
         return respond!(Json(AuthorizeResponse {
             client_id: request_data.parameters.client_id.clone(),
             client_name: client_name.clone(),
-            scope: request_data.parameters.scope.clone(),
+            scope: request_data
+                .parameters
+                .scope
+                .as_ref()
+                .map(ToString::to_string),
             redirect_uri: request_data.parameters.redirect_uri.clone(),
             state: request_data.parameters.state.clone(),
             login_hint: request_data.parameters.login_hint.clone(),
@@ -335,7 +339,11 @@ pub async fn authorize_get_json(
     Ok(Json(AuthorizeResponse {
         client_id: request_data.parameters.client_id.clone(),
         client_name: None,
-        scope: request_data.parameters.scope.clone(),
+        scope: request_data
+            .parameters
+            .scope
+            .as_ref()
+            .map(ToString::to_string),
         redirect_uri: request_data.parameters.redirect_uri.clone(),
         state: request_data.parameters.state.clone(),
         login_hint: request_data.parameters.login_hint.clone(),
@@ -733,15 +741,11 @@ pub async fn authorize_post(
     {
         return show_login_error("An error occurred. Please try again.", json_response);
     }
-    let requested_scope_str = request_data
-        .parameters
-        .scope
-        .as_deref()
-        .unwrap_or("atproto");
-    let requested_scopes: Vec<String> = requested_scope_str
-        .split_whitespace()
-        .map(|s| s.to_string())
-        .collect();
+    let requested_scopes: Vec<tranquil_scopes::Scope> =
+        scope_resolution::requested_scopes(&request_data.parameters)
+            .iter()
+            .cloned()
+            .collect();
     let needs_consent = should_show_consent(
         state.repos.oauth.as_ref(),
         &user.did,

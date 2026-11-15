@@ -1,5 +1,6 @@
 use super::super::OAuthError;
 use tranquil_db_traits::OAuthRepository;
+use tranquil_scopes::Scope;
 use tranquil_types::{ClientId, Did};
 
 pub use tranquil_db_traits::ScopePreference;
@@ -8,7 +9,7 @@ pub async fn should_show_consent(
     oauth_repo: &dyn OAuthRepository,
     did: &Did,
     client_id: &ClientId,
-    requested_scopes: &[String],
+    requested_scopes: &[Scope],
 ) -> Result<bool, OAuthError> {
     if requested_scopes.is_empty() {
         return Ok(false);
@@ -22,10 +23,10 @@ pub async fn should_show_consent(
         return Ok(true);
     }
 
-    let stored_scopes: std::collections::HashSet<&str> =
-        stored_prefs.iter().map(|p| p.scope.as_str()).collect();
+    let stored_scopes: std::collections::BTreeSet<&Scope> =
+        stored_prefs.iter().map(|p| &p.scope).collect();
 
     Ok(requested_scopes
         .iter()
-        .any(|scope| !stored_scopes.contains(scope.as_str())))
+        .any(|scope| !stored_scopes.contains(scope)))
 }

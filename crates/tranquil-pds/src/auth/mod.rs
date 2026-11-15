@@ -5,7 +5,7 @@ use std::time::Duration;
 use crate::AccountStatus;
 use crate::api::ApiError;
 use crate::cache::Cache;
-use crate::oauth::scopes::ScopePermissions;
+use crate::oauth::scopes::{InsufficientScope, MissingAtproto, Scope, ScopeSet};
 use crate::types::{Did, PasswordHash};
 use tranquil_db_traits::{OAuthRepository, UserRepository};
 
@@ -16,7 +16,6 @@ pub mod legacy_2fa;
 pub mod login_identifier;
 pub mod mfa_verified;
 pub mod reauth;
-pub mod scope_check;
 pub mod scope_verified;
 pub mod service;
 pub mod verification_token;
@@ -26,8 +25,10 @@ pub use login_identifier::{BareLoginIdentifier, NormalizedLoginIdentifier};
 
 pub use account_verified::{AccountVerified, require_not_migrated, require_verified_or_delegated};
 pub use extractor::{
-    AccountControl, Active, Admin, AnyUser, Auth, AuthAny, AuthError, AuthPolicy, AuthScheme,
-    ExtractedToken, NotTakendown, Permissive, ServiceAuth, extract_auth_token_from_header,
+    Active, Admin, AnyUser, Auth, AuthAny, AuthError, AuthPolicy, AuthScheme, ExtractedToken,
+    ManageAdmin, ManageAppPasswords, ManageDelegation, ManageDeletion, ManageIdentity,
+    ManageNotificationPrefs, ManagePasskeys, ManagePassword, ManageSessions, ManageSso, ManageTotp,
+    NotTakendown, Permissive, RequiredScope, Requires, ServiceAuth, extract_auth_token_from_header,
     extract_bearer_token_from_header, extract_jti_from_headers,
 };
 pub use mfa_verified::{
@@ -201,12 +202,30 @@ impl AuthSource {
     }
 }
 
+fn session_scope(claim: Option<&str>) -> Result<Option<ScopeSet>, MissingAtproto> {
+    claim
+        .filter(|claim| *claim != TokenScope::Access.as_str())
+        .map(|claim| ScopeSet::parse(claim).map(|(scopes, _)| scopes))
+        .transpose()
+}
+
+pub fn legacy_session_scopes(with_chat: bool) -> ScopeSet {
+    use crate::oauth::scopes::Transition;
+
+    let scopes = ScopeSet::atproto().with(Scope::Transition(Transition::Generic));
+    match with_chat {
+        true => scopes.with(Scope::Transition(Transition::ChatBsky)),
+        false => scopes,
+    }
+}
+
 pub struct AuthenticatedUser {
     pub did: Did,
     pub key_bytes: Option<Vec<u8>>,
     pub is_admin: bool,
     pub status: AccountStatus,
-    pub scope: Option<String>,
+    // Sessions made with account password don't have scopes.
+    pub scope: Option<ScopeSet>,
     pub controller_did: Option<Did>,
     pub auth_source: AuthSource,
 }
@@ -255,18 +274,19 @@ impl AuthenticatedUser {
 }
 
 impl AuthenticatedUser {
-    pub fn permissions(&self) -> ScopePermissions {
-        if let Some(ref scope) = self.scope
-            && scope != TokenScope::Access.as_str()
-        {
-            return ScopePermissions::from_scope_string(Some(scope));
+    pub fn allows(&self, required: &Scope) -> bool {
+        self.scope
+            .as_ref()
+            .is_none_or(|scopes| scopes.allows(required))
+    }
+
+    pub fn require_scope(&self, required: &Scope) -> Result<(), InsufficientScope> {
+        match self.allows(required) {
+            true => Ok(()),
+            false => Err(InsufficientScope {
+                required: required.clone(),
+            }),
         }
-        if !self.is_oauth() {
-            return ScopePermissions::from_scope_string(Some(
-                "transition:generic transition:chat.bsky",
-            ));
-        }
-        ScopePermissions::from_scope_string(self.scope.as_deref())
     }
 
     pub fn is_takendown(&self) -> bool {
@@ -501,12 +521,16 @@ async fn validate_bearer_token_with_options_internal(
                         };
                         let status =
                             AccountStatus::from_db_fields(takedown_ref.as_deref(), deactivated_at);
+                        // Scope strings that pre-date the type-safe scope work could be invalid.
+                        // To trigger a refresh, we return TokenExired.
+                        let scope = session_scope(token_data.claims.scope.as_deref())
+                            .map_err(|_| TokenValidationError::TokenExpired)?;
                         return Ok(AuthenticatedUser {
                             did: did.clone(),
                             key_bytes: Some(decrypted_key),
                             is_admin,
                             status,
-                            scope: token_data.claims.scope.clone(),
+                            scope,
                             controller_did,
                             auth_source: AuthSource::Session,
                         });
@@ -551,7 +575,7 @@ async fn validate_bearer_token_with_options_internal(
                 key_bytes,
                 is_admin: oauth_token.is_admin,
                 status,
-                scope: oauth_info.scope,
+                scope: Some(oauth_info.scope),
                 controller_did: oauth_info.controller_did,
                 auth_source: AuthSource::OAuth,
             });
@@ -643,7 +667,7 @@ pub async fn validate_token_with_dpop(
                 key_bytes,
                 is_admin: user_info.is_admin,
                 status,
-                scope: result.scope,
+                scope: Some(result.scope),
                 controller_did: result.controller_did,
                 auth_source: AuthSource::OAuth,
             })

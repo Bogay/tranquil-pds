@@ -19,6 +19,13 @@ const SUBSET_SET_NSID: &str = "io.atcr.authSubsetApp";
 const PERMISSION_SET_CREATE_DELETE_SCOPE: &str =
     "repo:io.atcr.manifest?action=create&action=delete";
 const CREATE_ONLY_GRANT: &str = "atproto repo:*?action=create blob:*/*";
+const OWNER_FULL_SCOPES: &str = concat!(
+    "atproto repo:* blob:*/* rpc:* identity:* account:*?action=manage ",
+    "transition:generic transition:chat.bsky transition:email"
+);
+const ADMIN_FULL_SCOPES: &str = "atproto repo:* blob:*/* rpc:* account:*?action=manage";
+const EDITOR_FULL_SCOPES: &str =
+    "atproto repo:*?action=create repo:*?action=update repo:*?action=delete blob:*/* rpc:*";
 
 fn disable_rate_limiting_once() {
     static ONCE: std::sync::Once = std::sync::Once::new();
@@ -110,13 +117,7 @@ async fn create_delegated_session_with_scope(
     redirect_uri: &str,
     scope: &str,
 ) -> (DelegatedSession, Value, MockServer) {
-    create_delegated_session_with_grant(
-        handle_prefix,
-        redirect_uri,
-        scope,
-        tranquil_pds::delegation::OWNER_FULL_SCOPES,
-    )
-    .await
+    create_delegated_session_with_grant(handle_prefix, redirect_uri, scope, OWNER_FULL_SCOPES).await
 }
 
 async fn create_delegated_session_with_grant(
@@ -450,7 +451,7 @@ async fn test_delegated_editor_grant_keeps_collapsed_permission_set() {
         "pse",
         "https://example.com/permset-editor-callback",
         &scope,
-        tranquil_pds::delegation::EDITOR_FULL_SCOPES,
+        EDITOR_FULL_SCOPES,
     )
     .await;
 
@@ -481,7 +482,10 @@ async fn test_delegated_editor_grant_keeps_collapsed_permission_set() {
     )
     .expect("JWT scope claim should decode");
     assert!(
-        jwt_scope.contains(PERMISSION_SET_MULTI_ACTION_SCOPE),
+        tranquil_pds::oauth::ScopeSet::parse(&jwt_scope)
+            .unwrap()
+            .0
+            .contains(&PERMISSION_SET_MULTI_ACTION_SCOPE.parse().unwrap()),
         "delegated intersection must narrow the collapsed repo scope rather than discard it, \
          expected '{}' in decoded scope, got: {}",
         PERMISSION_SET_MULTI_ACTION_SCOPE,
@@ -605,7 +609,7 @@ async fn test_grant_row_keeps_include_jwt_carries_expanded() {
         .scope
         .expect("stored token row should have a scope");
     assert!(
-        row_scope.contains(&format!("include:{}", PERMISSION_SET_NSID)),
+        row_scope.contains(&format!("include:{}", PERMISSION_SET_NSID).parse().unwrap()),
         "Stored oauth_token.scope row should still preserve the include: token, got: {}",
         row_scope
     );
@@ -837,7 +841,7 @@ async fn test_consent_post_errors_when_set_unresolvable() {
         .bearer_auth(&controller_jwt)
         .json(&json!({
             "handle": delegated_handle,
-            "controllerScopes": tranquil_pds::delegation::OWNER_FULL_SCOPES
+            "controllerScopes": OWNER_FULL_SCOPES
         }))
         .send()
         .await
@@ -966,7 +970,7 @@ async fn test_consent_post_succeeds_when_unapproved_set_fails() {
         .bearer_auth(&controller_jwt)
         .json(&json!({
             "handle": delegated_handle,
-            "controllerScopes": tranquil_pds::delegation::OWNER_FULL_SCOPES
+            "controllerScopes": OWNER_FULL_SCOPES
         }))
         .send()
         .await
@@ -1110,7 +1114,7 @@ async fn test_consent_remember_persists_set_preference() {
         .bearer_auth(&controller_jwt)
         .json(&json!({
             "handle": delegated_handle,
-            "controllerScopes": tranquil_pds::delegation::OWNER_FULL_SCOPES
+            "controllerScopes": OWNER_FULL_SCOPES
         }))
         .send()
         .await
@@ -1217,7 +1221,7 @@ async fn test_consent_remember_persists_set_preference() {
     let include_token = format!("include:{}", REMEMBER_SET_NSID);
     let set_pref = stored_prefs
         .iter()
-        .find(|p| p.scope == include_token)
+        .find(|p| p.scope.to_string() == include_token)
         .unwrap_or_else(|| {
             panic!(
                 "expected a stored scope preference for '{}', got: {:?}",
@@ -1230,9 +1234,10 @@ async fn test_consent_remember_persists_set_preference() {
         set_pref
     );
     assert!(
-        !stored_prefs
-            .iter()
-            .any(|p| p.scope.starts_with("repo:") || p.scope.starts_with("rpc:")),
+        !stored_prefs.iter().any(|p| matches!(
+            p.scope,
+            tranquil_pds::oauth::Scope::Repo(_) | tranquil_pds::oauth::Scope::Rpc(_)
+        )),
         "remember must not store the expanded granular scopes as preferences, got: {:?}",
         stored_prefs
     );
@@ -1473,7 +1478,7 @@ async fn test_consent_post_drops_unpresented_scope() {
         .bearer_auth(&controller_jwt)
         .json(&json!({
             "handle": delegated_handle,
-            "controllerScopes": tranquil_pds::delegation::OWNER_FULL_SCOPES
+            "controllerScopes": OWNER_FULL_SCOPES
         }))
         .send()
         .await
@@ -1603,13 +1608,13 @@ async fn test_consent_post_drops_unpresented_scope() {
         .scope
         .expect("stored token row should have a scope");
     assert!(
-        !row_scope.contains("com.evil.collection"),
+        !row_scope.to_string().contains("com.evil.collection"),
         "Stored oauth_token.scope row must not contain a scope that was never presented \
          to the resource owner, got: {}",
         row_scope
     );
     assert!(
-        row_scope.contains(&format!("include:{}", PERMISSION_SET_NSID)),
+        row_scope.contains(&format!("include:{}", PERMISSION_SET_NSID).parse().unwrap()),
         "Stored oauth_token.scope row should still preserve the legitimately approved \
          include: token, got: {}",
         row_scope
@@ -1622,8 +1627,8 @@ async fn test_delegated_admin_app_password_is_limited_to_grant() {
     let (session, _, _mock) = create_delegated_session_with_grant(
         "apwadmin",
         "https://example.com/apw-admin",
-        tranquil_pds::delegation::ADMIN_FULL_SCOPES,
-        tranquil_pds::delegation::ADMIN_FULL_SCOPES,
+        ADMIN_FULL_SCOPES,
+        ADMIN_FULL_SCOPES,
     )
     .await;
     let http_client = client();

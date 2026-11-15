@@ -1,5 +1,8 @@
 use super::*;
-use tranquil_scopes::{ParsedScope, parse_scope};
+use std::collections::{BTreeMap, BTreeSet};
+use tranquil_pds::delegation::ScopePreset;
+use tranquil_pds::oauth::permission_set_resolver::ResolveFailure;
+use tranquil_scopes::{Coverage, Scope, ScopeSet, Transition};
 use tranquil_types::Nsid;
 
 #[derive(Debug, Serialize)]
@@ -40,14 +43,14 @@ pub struct FailedSetInfo {
     pub given_nsid: String,
     #[serde(rename = "aud", skip_serializing_if = "Option::is_none")]
     pub given_aud: Option<String>,
-    pub reason: tranquil_scopes::ResolveFailure,
+    pub reason: ResolveFailure,
 }
 
 #[derive(Debug, Serialize)]
 pub struct RejectedScopeInfo {
     // The scope exactly as the client requested it, which may be invalid or malformed.
     pub scope: String,
-    pub reason: tranquil_scopes::ScopeRejection,
+    pub reason: scope_resolution::ScopeRejection,
 }
 
 #[derive(Debug, Serialize)]
@@ -137,12 +140,7 @@ pub async fn consent_get(
         .get(&request_data.parameters.client_id)
         .await
         .ok();
-    let requested_scope_str = request_data
-        .parameters
-        .scope
-        .as_deref()
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or("atproto");
+    let requested = scope_resolution::requested_scopes(&request_data.parameters);
 
     let controller_did: Option<Did> = flow_with_user.controller_did().cloned();
     let delegation_grant =
@@ -155,54 +153,50 @@ pub async fn consent_get(
         Some(grant) => scope_resolution::Authority::Delegated(&grant.granted_scopes),
         None => scope_resolution::Authority::FullSelf,
     };
-    let effective = scope_resolution::resolve_effective_scopes(
+    let effective = scope_resolution::resolve(
         &*state.cache,
-        requested_scope_str,
+        &requested,
+        &request_data.parameters.rejected_scopes,
         authority,
-        client_metadata.as_ref().and_then(|m| m.scope.as_deref()),
+        client_metadata.as_ref().and_then(|m| m.scope.as_ref()),
     )
     .await;
-    let requested_scopes: Vec<&str> = effective.permitted.split_whitespace().collect();
     let preferences = state
         .repos
         .oauth
         .get_scope_preferences(&did, &request_data.parameters.client_id)
         .await
         .unwrap_or_default();
-    let pref_map: std::collections::HashMap<_, _> = preferences
-        .iter()
-        .map(|p| (p.scope.as_str(), p.granted))
-        .collect();
-    let presented_item_strings = effective.outcome.unexpanded_scopes();
+    let pref_map: BTreeMap<&Scope, bool> =
+        preferences.iter().map(|p| (&p.scope, p.granted)).collect();
+    let presented: Vec<Scope> = effective.granted.iter().cloned().collect();
     let show_consent = should_show_consent(
         state.repos.oauth.as_ref(),
         &did,
         &request_data.parameters.client_id,
-        &presented_item_strings,
+        &presented,
     )
     .await
     .unwrap_or(true);
-    let has_granular_scopes = requested_scopes.iter().any(|s| is_granular_scope(s));
-    let has_transition_generic = requested_scopes
-        .iter()
-        .any(|s| matches!(parse_scope(s), ParsedScope::TransitionGeneric));
+    let transition_generic = Scope::Transition(Transition::Generic);
+    let has_granular_scopes = effective.resolved.scopes().iter().any(is_granular_scope);
+    let has_transition_generic = effective.resolved.scopes().contains(&transition_generic);
 
-    let grant_scope_str: Option<&str> =
-        delegation_grant.as_ref().map(|g| g.granted_scopes.as_str());
-    let coverage_of = |scope: &str| -> tranquil_pds::delegation::GrantCoverage {
-        match grant_scope_str {
-            Some(g) => tranquil_pds::delegation::grant_coverage(g, scope),
-            None => tranquil_pds::delegation::GrantCoverage::Full,
+    let coverage_of = |scope: &Scope| -> Coverage {
+        match delegation_grant.as_ref() {
+            Some(grant) => grant.granted_scopes.coverage(scope),
+            None => Coverage::Full,
         }
     };
 
-    let make_scope_info = |scope: &str| -> ScopeInfo {
+    let make_scope_info = |scope: &Scope| -> ScopeInfo {
         let (restricted, effective_scope) = match coverage_of(scope) {
-            tranquil_pds::delegation::GrantCoverage::Full => (false, None),
-            tranquil_pds::delegation::GrantCoverage::Narrowed(narrowed) => (false, Some(narrowed)),
-            tranquil_pds::delegation::GrantCoverage::Withheld => (true, None),
+            Coverage::Full => (false, None),
+            Coverage::Narrowed(narrowed) => (false, Some(narrowed)),
+            Coverage::Withheld => (true, None),
         };
-        let described = effective_scope.as_deref().unwrap_or(scope);
+        let described = effective_scope.as_ref().unwrap_or(scope).to_string();
+        let described = described.as_str();
         let (category, required, description, display_name) =
             if let Some(def) = tranquil_pds::oauth::scopes::SCOPE_DEFINITIONS.get(described) {
                 let desc = if described == "atproto" && has_granular_scopes {
@@ -222,13 +216,6 @@ pub async fn consent_get(
                     desc,
                     name,
                 )
-            } else if described.starts_with("ref:") {
-                (
-                    "Reference".to_string(),
-                    false,
-                    "Referenced scope".to_string(),
-                    described.to_string(),
-                )
             } else {
                 (
                     "Other".to_string(),
@@ -239,7 +226,8 @@ pub async fn consent_get(
             };
         let granted = pref_map.get(scope).copied();
         let superseded = has_transition_generic
-            && tranquil_scopes::superseded_by_transition_generic(&parse_scope(scope));
+            && *scope != transition_generic
+            && transition_generic.covers(scope);
         ScopeInfo {
             scope: scope.to_string(),
             category,
@@ -249,33 +237,32 @@ pub async fn consent_get(
             granted,
             restricted,
             superseded,
-            effective_scope,
+            effective_scope: effective_scope.as_ref().map(ToString::to_string),
         }
     };
 
     let scopes: Vec<ScopeInfo> = effective
-        .outcome
-        .passthrough
+        .granted
         .iter()
-        .map(|s| make_scope_info(s))
+        .filter(|scope| !matches!(scope, Scope::Include(_)))
+        .map(&make_scope_info)
         .collect();
 
     let permission_sets: Vec<PermissionSetInfo> = effective
-        .outcome
-        .sets
+        .bundles
         .iter()
-        .map(|g| {
-            let include_scope = g.include_token();
-            let expanded: Vec<ScopeInfo> = g.expanded.iter().map(|s| make_scope_info(s)).collect();
+        .map(|bundle| {
+            let include = Scope::Include(bundle.include.clone());
+            let expanded: Vec<ScopeInfo> = bundle.scopes.iter().map(&make_scope_info).collect();
             let restricted = !expanded.is_empty() && expanded.iter().all(|s| s.restricted);
             let superseded = !expanded.is_empty() && expanded.iter().all(|s| s.superseded);
             PermissionSetInfo {
-                nsid: g.nsid.clone(),
-                aud: g.aud.clone(),
-                title: g.title.clone(),
-                detail: g.detail.clone(),
-                granted: pref_map.get(include_scope.as_str()).copied(),
-                include_scope,
+                nsid: bundle.include.nsid().clone(),
+                aud: bundle.include.aud().map(ToString::to_string),
+                title: bundle.title.clone(),
+                detail: bundle.detail.clone(),
+                granted: pref_map.get(&include).copied(),
+                include_scope: include.to_string(),
                 expanded,
                 restricted,
                 superseded,
@@ -284,18 +271,16 @@ pub async fn consent_get(
         .collect();
 
     let failed_sets: Vec<FailedSetInfo> = effective
-        .outcome
         .failures
         .iter()
         .map(|f| FailedSetInfo {
-            given_nsid: f.given_nsid.clone(),
-            given_aud: f.given_aud.clone(),
+            given_nsid: f.include.nsid().to_string(),
+            given_aud: f.include.aud().map(ToString::to_string),
             reason: f.reason.clone(),
         })
         .collect();
 
     let rejected_scopes: Vec<RejectedScopeInfo> = effective
-        .outcome
         .rejected
         .iter()
         .map(|r| RejectedScopeInfo {
@@ -325,10 +310,7 @@ pub async fn consent_get(
                 .map(|h| h.to_string());
 
             let level = if let Some(ref grant) = delegation_grant {
-                let preset = tranquil_pds::delegation::SCOPE_PRESETS
-                    .iter()
-                    .find(|p| p.scopes == grant.granted_scopes.as_str());
-                preset
+                ScopePreset::matching(&grant.granted_scopes)
                     .map(|p| p.label.to_string())
                     .unwrap_or_else(|| "Custom".to_string())
             } else {
@@ -424,11 +406,7 @@ pub async fn consent_post(
     };
 
     let did = flow_with_user.did().clone();
-    let original_scope_str = request_data
-        .parameters
-        .scope
-        .as_deref()
-        .unwrap_or("atproto");
+    let requested = scope_resolution::requested_scopes(&request_data.parameters);
 
     let delegation_grant =
         match controller_delegation_grant(&state, &did, flow_with_user.controller_did()).await {
@@ -446,28 +424,24 @@ pub async fn consent_post(
         .await
         .ok()
         .and_then(|m| m.scope);
-    let effective = scope_resolution::resolve_effective_scopes(
+    let effective = scope_resolution::resolve(
         &*state.cache,
-        original_scope_str,
+        &requested,
+        &request_data.parameters.rejected_scopes,
         authority,
-        client_scope.as_deref(),
+        client_scope.as_ref(),
     )
     .await;
-    let include_token = |nsid: &str, aud: &Option<String>| -> String {
-        match aud {
-            Some(a) => format!("include:{}?aud={}", nsid, a),
-            None => format!("include:{}", nsid),
-        }
-    };
+    let approved: BTreeSet<Scope> = form
+        .approved_scopes
+        .iter()
+        .filter_map(|scope| scope.parse().ok())
+        .collect();
     let approved_failed_sets: Vec<String> = effective
-        .outcome
         .failures
         .iter()
-        .filter(|f| {
-            form.approved_scopes
-                .contains(&include_token(&f.given_nsid, &f.given_aud))
-        })
-        .map(|f| f.given_nsid.clone())
+        .filter(|f| approved.contains(&Scope::Include(f.include.clone())))
+        .map(|f| f.include.nsid().to_string())
         .collect();
     if !approved_failed_sets.is_empty() {
         return json_error(
@@ -479,31 +453,25 @@ pub async fn consent_post(
             ),
         );
     }
-    let presented_items = effective.outcome.unexpanded_scopes();
-    let atproto_was_requested = presented_items.iter().any(|s| s == "atproto");
-    if atproto_was_requested && !form.approved_scopes.contains(&"atproto".to_string()) {
+    let Ok(final_approved) = ScopeSet::new(
+        approved
+            .iter()
+            .filter(|scope| effective.granted.contains(scope))
+            .cloned(),
+    ) else {
         return json_error(
             StatusCode::BAD_REQUEST,
             "invalid_request",
             "The atproto scope was requested and must be approved",
         );
-    }
-    let mut final_approved: Vec<String> = form.approved_scopes.clone();
-    final_approved.retain(|s| presented_items.iter().any(|p| p == s) || s == "atproto");
-    if final_approved.is_empty() {
-        return json_error(
-            StatusCode::BAD_REQUEST,
-            "invalid_request",
-            "At least one scope must be approved",
-        );
-    }
-    let approved_scope_str = final_approved.join(" ");
+    };
     if form.remember {
-        let preferences: Vec<ScopePreference> = presented_items
+        let preferences: Vec<ScopePreference> = effective
+            .granted
             .iter()
-            .map(|s| ScopePreference {
-                scope: s.clone(),
-                granted: form.approved_scopes.contains(s),
+            .map(|scope| ScopePreference {
+                scope: scope.clone(),
+                granted: approved.contains(scope),
             })
             .collect();
         let _ = state
@@ -515,7 +483,7 @@ pub async fn consent_post(
     if let Err(e) = state
         .repos
         .oauth
-        .update_request_scope(&consent_post_request_id, &approved_scope_str)
+        .update_request_scope(&consent_post_request_id, &final_approved)
         .await
     {
         tracing::warn!("Failed to update request scope: {:?}", e);

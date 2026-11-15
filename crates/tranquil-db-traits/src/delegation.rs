@@ -5,14 +5,14 @@ use tranquil_types::{Did, Handle};
 use uuid::Uuid;
 
 use crate::DbError;
-use crate::scope::DbScope;
+use tranquil_scopes::DelegationScopeSet;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DelegationGrant {
     pub id: Uuid,
     pub delegated_did: Did,
     pub controller_did: Did,
-    pub granted_scopes: DbScope,
+    pub granted_scopes: DelegationScopeSet,
     pub granted_at: DateTime<Utc>,
     pub granted_by: Did,
     pub revoked_at: Option<DateTime<Utc>>,
@@ -25,7 +25,7 @@ pub struct DelegatedAccountInfo {
     pub did: Did,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handle: Option<Handle>,
-    pub granted_scopes: DbScope,
+    pub granted_scopes: DelegationScopeSet,
     pub granted_at: DateTime<Utc>,
 }
 
@@ -35,7 +35,7 @@ pub struct ControllerInfo {
     pub did: Did,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handle: Option<Handle>,
-    pub granted_scopes: DbScope,
+    pub granted_scopes: DelegationScopeSet,
     pub granted_at: DateTime<Utc>,
     pub is_active: bool,
     pub is_local: bool,
@@ -76,7 +76,7 @@ pub trait DelegationRepository: Send + Sync {
         &self,
         delegated_did: &Did,
         controller_did: &Did,
-        granted_scopes: &DbScope,
+        granted_scopes: &DelegationScopeSet,
         granted_by: &Did,
     ) -> Result<Uuid, DbError>;
 
@@ -91,7 +91,7 @@ pub trait DelegationRepository: Send + Sync {
         &self,
         delegated_did: &Did,
         controller_did: &Did,
-        new_scopes: &DbScope,
+        new_scopes: &DelegationScopeSet,
     ) -> Result<bool, DbError>;
 
     async fn get_delegation(

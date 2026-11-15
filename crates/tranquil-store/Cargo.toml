@@ -24,6 +24,7 @@ tranquil-blockstore = { workspace = true }
 tranquil-db-traits = { workspace = true }
 tranquil-io = { workspace = true }
 tranquil-oauth = { workspace = true }
+tranquil-scopes = { workspace = true }
 tranquil-types = { workspace = true }
 jacquard-repo = { workspace = true }
 cid = { workspace = true }

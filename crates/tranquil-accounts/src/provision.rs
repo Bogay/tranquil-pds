@@ -4,6 +4,7 @@ use k256::ecdsa::SigningKey;
 use std::sync::Arc;
 use tranquil_db_traits::CommsChannel;
 use tranquil_pds::api::error::ApiError;
+use tranquil_pds::oauth::scopes::ScopeSet;
 use tranquil_pds::oauth::{REGISTRATION_FLOW_EXTENDED_EXPIRY_SECS, RequestId};
 use tranquil_pds::repo_ops::create_signed_commit;
 use tranquil_pds::state::AppState;
@@ -269,7 +270,7 @@ pub async fn create_and_store_session(
     state: &AppState,
     did: &Did,
     signing_key_bytes: &[u8],
-    scope: &str,
+    scope: &ScopeSet,
     controller_did: Option<&Did>,
 ) -> Result<SessionResult, ApiError> {
     let access_meta = tranquil_pds::auth::create_access_token_with_metadata(did, signing_key_bytes)
@@ -292,7 +293,7 @@ pub async fn create_and_store_session(
         refresh_expires_at: refresh_meta.expires_at,
         login_type: tranquil_db_traits::LoginType::Modern,
         mfa_verified: false,
-        scope: Some(scope.to_string()),
+        scope: Some(scope.clone()),
         controller_did: controller_did.cloned(),
         app_password_name: None,
     };

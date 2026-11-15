@@ -8,7 +8,6 @@ mod invite_code;
 mod oauth;
 mod repo;
 mod repositories;
-mod scope;
 mod sequence;
 mod session;
 mod sso;
@@ -45,7 +44,6 @@ pub use repo::{
     RepoRepository, RepoSeqEvent, RepoWithoutRev, SequencedEvent, UserWithoutBlocks,
 };
 pub use repositories::Repositories;
-pub use scope::{DbScope, InvalidScopeError};
 pub use sequence::{SequenceNumber, deserialize_optional_sequence};
 pub use session::{
     AppPasswordCreate, AppPasswordPrivilege, AppPasswordRecord, LoginType,

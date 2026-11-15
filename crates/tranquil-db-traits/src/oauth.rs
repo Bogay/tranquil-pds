@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use tranquil_oauth::{
     AuthStage, AuthorizedClientData, DeviceData, RequestData, TokenData, VerifiedClientAuth,
 };
+use tranquil_scopes::{Scope, ScopeSet};
 use tranquil_types::{
     AuthorizationCode, ClientId, DPoPProofId, DeviceId, Did, Handle, RefreshToken, RequestId,
     TokenId,
@@ -45,7 +46,7 @@ impl std::fmt::Display for TokenFamilyId {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ScopePreference {
-    pub scope: String,
+    pub scope: Scope,
     pub granted: bool,
 }
 
@@ -211,7 +212,7 @@ pub trait OAuthRepository: Send + Sync {
     async fn update_request_scope(
         &self,
         request_id: &RequestId,
-        scope: &str,
+        scope: &ScopeSet,
     ) -> Result<(), DbError>;
     async fn set_delegation(
         &self,

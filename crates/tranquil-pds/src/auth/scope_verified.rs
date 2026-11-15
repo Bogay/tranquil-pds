@@ -4,9 +4,7 @@ use std::ops::Deref;
 use axum::response::{IntoResponse, Response};
 
 use crate::api::error::ApiError;
-use crate::oauth::scopes::{
-    AccountAction, AccountAttr, IdentityAttr, RepoAction, ScopePermissions,
-};
+use crate::oauth::scopes::{AccountAction, AccountAttr, IdentityAttr, RepoAction, Scope};
 use crate::types::{Did, Nsid};
 
 use super::AuthenticatedUser;
@@ -230,7 +228,6 @@ impl<'a> BatchWriteScopes<'a> {
 
 pub fn verify_batch_write_scopes<'a, T, C, F>(
     auth: &'a impl VerifyScope,
-    user: &'a AuthenticatedUser,
     writes: &[T],
     get_collection: F,
     classify: C,
@@ -239,51 +236,24 @@ where
     F: Fn(&T) -> &Nsid,
     C: Fn(&T) -> WriteOpKind,
 {
-    use std::collections::HashSet;
+    use std::collections::BTreeSet;
 
-    let create_collections: HashSet<&Nsid> = writes
+    let required: BTreeSet<(RepoAction, &Nsid)> = writes
         .iter()
-        .filter(|w| matches!(classify(w), WriteOpKind::Create))
-        .map(&get_collection)
+        .map(|write| (classify(write).action(), get_collection(write)))
         .collect();
 
-    let update_collections: HashSet<&Nsid> = writes
+    let user = auth.as_ref();
+    required
         .iter()
-        .filter(|w| matches!(classify(w), WriteOpKind::Update))
-        .map(&get_collection)
-        .collect();
+        .try_for_each(|(action, collection)| require(user, &Scope::repo(*action, collection)))?;
 
-    let delete_collections: HashSet<&Nsid> = writes
-        .iter()
-        .filter(|w| matches!(classify(w), WriteOpKind::Delete))
-        .map(&get_collection)
-        .collect();
-
-    if auth.needs_scope_check() {
-        create_collections.iter().try_for_each(|c| {
-            auth.permissions()
-                .assert_repo(RepoAction::Create, c)
-                .map_err(|e| ScopeVerificationError::new(e.to_string()))
-        })?;
-
-        update_collections.iter().try_for_each(|c| {
-            auth.permissions()
-                .assert_repo(RepoAction::Update, c)
-                .map_err(|e| ScopeVerificationError::new(e.to_string()))
-        })?;
-
-        delete_collections.iter().try_for_each(|c| {
-            auth.permissions()
-                .assert_repo(RepoAction::Delete, c)
-                .map_err(|e| ScopeVerificationError::new(e.to_string()))
-        })?;
-    }
-
+    let has = |action: RepoAction| required.iter().any(|(a, _)| *a == action);
     Ok(BatchWriteScopes {
         user,
-        has_creates: !create_collections.is_empty(),
-        has_updates: !update_collections.is_empty(),
-        has_deletes: !delete_collections.is_empty(),
+        has_creates: has(RepoAction::Create),
+        has_updates: has(RepoAction::Update),
+        has_deletes: has(RepoAction::Delete),
     })
 }
 
@@ -294,209 +264,105 @@ pub enum WriteOpKind {
     Delete,
 }
 
-pub trait VerifyScope {
-    fn needs_scope_check(&self) -> bool;
-    fn permissions(&self) -> ScopePermissions;
-
-    fn verify_repo_create<'a>(
-        &'a self,
-        collection: &Nsid,
-    ) -> Result<ScopeVerified<'a, RepoCreate>, ScopeVerificationError>
-    where
-        Self: AsRef<AuthenticatedUser>,
-    {
-        if !self.needs_scope_check() {
-            return Ok(ScopeVerified {
-                user: self.as_ref(),
-                _action: PhantomData,
-            });
+impl WriteOpKind {
+    fn action(self) -> RepoAction {
+        match self {
+            Self::Create => RepoAction::Create,
+            Self::Update => RepoAction::Update,
+            Self::Delete => RepoAction::Delete,
         }
-        self.permissions()
-            .assert_repo(RepoAction::Create, collection)
-            .map_err(|e| ScopeVerificationError::new(e.to_string()))?;
-        Ok(ScopeVerified {
-            user: self.as_ref(),
-            _action: PhantomData,
-        })
+    }
+}
+
+fn require(user: &AuthenticatedUser, required: &Scope) -> Result<(), ScopeVerificationError> {
+    user.require_scope(required)
+        .map_err(|e| ScopeVerificationError::new(e.to_string()))
+}
+
+fn verified<A: ScopeAction>(user: &AuthenticatedUser) -> ScopeVerified<'_, A> {
+    ScopeVerified {
+        user,
+        _action: PhantomData,
+    }
+}
+
+pub trait VerifyScope: AsRef<AuthenticatedUser> {
+    fn verify_repo_create(
+        &self,
+        collection: &Nsid,
+    ) -> Result<ScopeVerified<'_, RepoCreate>, ScopeVerificationError> {
+        let user = self.as_ref();
+        require(user, &Scope::repo(RepoAction::Create, collection))?;
+        Ok(verified(user))
     }
 
-    fn verify_repo_update<'a>(
-        &'a self,
+    fn verify_repo_update(
+        &self,
         collection: &Nsid,
-    ) -> Result<ScopeVerified<'a, RepoUpdate>, ScopeVerificationError>
-    where
-        Self: AsRef<AuthenticatedUser>,
-    {
-        if !self.needs_scope_check() {
-            return Ok(ScopeVerified {
-                user: self.as_ref(),
-                _action: PhantomData,
-            });
-        }
-        self.permissions()
-            .assert_repo(RepoAction::Update, collection)
-            .map_err(|e| ScopeVerificationError::new(e.to_string()))?;
-        Ok(ScopeVerified {
-            user: self.as_ref(),
-            _action: PhantomData,
-        })
+    ) -> Result<ScopeVerified<'_, RepoUpdate>, ScopeVerificationError> {
+        let user = self.as_ref();
+        require(user, &Scope::repo(RepoAction::Update, collection))?;
+        Ok(verified(user))
     }
 
-    fn verify_repo_delete<'a>(
-        &'a self,
+    fn verify_repo_delete(
+        &self,
         collection: &Nsid,
-    ) -> Result<ScopeVerified<'a, RepoDelete>, ScopeVerificationError>
-    where
-        Self: AsRef<AuthenticatedUser>,
-    {
-        if !self.needs_scope_check() {
-            return Ok(ScopeVerified {
-                user: self.as_ref(),
-                _action: PhantomData,
-            });
-        }
-        self.permissions()
-            .assert_repo(RepoAction::Delete, collection)
-            .map_err(|e| ScopeVerificationError::new(e.to_string()))?;
-        Ok(ScopeVerified {
-            user: self.as_ref(),
-            _action: PhantomData,
-        })
+    ) -> Result<ScopeVerified<'_, RepoDelete>, ScopeVerificationError> {
+        let user = self.as_ref();
+        require(user, &Scope::repo(RepoAction::Delete, collection))?;
+        Ok(verified(user))
     }
 
-    fn verify_repo_upsert<'a>(
-        &'a self,
+    fn verify_repo_upsert(
+        &self,
         collection: &Nsid,
-    ) -> Result<ScopeVerified<'a, RepoUpsert>, ScopeVerificationError>
-    where
-        Self: AsRef<AuthenticatedUser>,
-    {
-        if !self.needs_scope_check() {
-            return Ok(ScopeVerified {
-                user: self.as_ref(),
-                _action: PhantomData,
-            });
-        }
-        self.permissions()
-            .assert_repo(RepoAction::Create, collection)
-            .map_err(|e| ScopeVerificationError::new(e.to_string()))?;
-        self.permissions()
-            .assert_repo(RepoAction::Update, collection)
-            .map_err(|e| ScopeVerificationError::new(e.to_string()))?;
-        Ok(ScopeVerified {
-            user: self.as_ref(),
-            _action: PhantomData,
-        })
+    ) -> Result<ScopeVerified<'_, RepoUpsert>, ScopeVerificationError> {
+        let user = self.as_ref();
+        require(user, &Scope::repo(RepoAction::Create, collection))?;
+        require(user, &Scope::repo(RepoAction::Update, collection))?;
+        Ok(verified(user))
     }
 
-    fn verify_blob_upload<'a>(
-        &'a self,
+    fn verify_blob_upload(
+        &self,
         mime_type: &str,
-    ) -> Result<ScopeVerified<'a, BlobUpload>, ScopeVerificationError>
-    where
-        Self: AsRef<AuthenticatedUser>,
-    {
-        if !self.needs_scope_check() {
-            return Ok(ScopeVerified {
-                user: self.as_ref(),
-                _action: PhantomData,
-            });
+    ) -> Result<ScopeVerified<'_, BlobUpload>, ScopeVerificationError> {
+        let user = self.as_ref();
+        if user.scope.is_none() {
+            return Ok(verified(user));
         }
-        self.permissions()
-            .assert_blob(mime_type)
-            .map_err(|e| ScopeVerificationError::new(e.to_string()))?;
-        Ok(ScopeVerified {
-            user: self.as_ref(),
-            _action: PhantomData,
-        })
+        let required = Scope::blob(mime_type).ok_or_else(|| {
+            ScopeVerificationError::new(format!("`{mime_type}` is not a MIME type"))
+        })?;
+        require(user, &required)?;
+        Ok(verified(user))
     }
 
-    fn verify_rpc<'a>(
-        &'a self,
-        aud: &str,
-        lxm: &Nsid,
-    ) -> Result<ScopeVerified<'a, RpcCall>, ScopeVerificationError>
-    where
-        Self: AsRef<AuthenticatedUser>,
-    {
-        if !self.needs_scope_check() {
-            return Ok(ScopeVerified {
-                user: self.as_ref(),
-                _action: PhantomData,
-            });
-        }
-        self.permissions()
-            .assert_rpc(aud, lxm)
-            .map_err(|e| ScopeVerificationError::new(e.to_string()))?;
-        Ok(ScopeVerified {
-            user: self.as_ref(),
-            _action: PhantomData,
-        })
-    }
-
-    fn verify_account_read<'a>(
-        &'a self,
+    fn verify_account_read(
+        &self,
         attr: AccountAttr,
-    ) -> Result<ScopeVerified<'a, AccountRead>, ScopeVerificationError>
-    where
-        Self: AsRef<AuthenticatedUser>,
-    {
-        if !self.needs_scope_check() {
-            return Ok(ScopeVerified {
-                user: self.as_ref(),
-                _action: PhantomData,
-            });
-        }
-        self.permissions()
-            .assert_account(attr, AccountAction::Read)
-            .map_err(|e| ScopeVerificationError::new(e.to_string()))?;
-        Ok(ScopeVerified {
-            user: self.as_ref(),
-            _action: PhantomData,
-        })
+    ) -> Result<ScopeVerified<'_, AccountRead>, ScopeVerificationError> {
+        let user = self.as_ref();
+        require(user, &Scope::account(attr, AccountAction::Read))?;
+        Ok(verified(user))
     }
 
-    fn verify_account_manage<'a>(
-        &'a self,
+    fn verify_account_manage(
+        &self,
         attr: AccountAttr,
-    ) -> Result<ScopeVerified<'a, AccountManage>, ScopeVerificationError>
-    where
-        Self: AsRef<AuthenticatedUser>,
-    {
-        if !self.needs_scope_check() {
-            return Ok(ScopeVerified {
-                user: self.as_ref(),
-                _action: PhantomData,
-            });
-        }
-        self.permissions()
-            .assert_account(attr, AccountAction::Manage)
-            .map_err(|e| ScopeVerificationError::new(e.to_string()))?;
-        Ok(ScopeVerified {
-            user: self.as_ref(),
-            _action: PhantomData,
-        })
+    ) -> Result<ScopeVerified<'_, AccountManage>, ScopeVerificationError> {
+        let user = self.as_ref();
+        require(user, &Scope::account(attr, AccountAction::Manage))?;
+        Ok(verified(user))
     }
 
-    fn verify_identity<'a>(
-        &'a self,
+    fn verify_identity(
+        &self,
         attr: IdentityAttr,
-    ) -> Result<ScopeVerified<'a, IdentityAccess>, ScopeVerificationError>
-    where
-        Self: AsRef<AuthenticatedUser>,
-    {
-        if !self.needs_scope_check() {
-            return Ok(ScopeVerified {
-                user: self.as_ref(),
-                _action: PhantomData,
-            });
-        }
-        self.permissions()
-            .assert_identity(attr)
-            .map_err(|e| ScopeVerificationError::new(e.to_string()))?;
-        Ok(ScopeVerified {
-            user: self.as_ref(),
-            _action: PhantomData,
-        })
+    ) -> Result<ScopeVerified<'_, IdentityAccess>, ScopeVerificationError> {
+        let user = self.as_ref();
+        require(user, &Scope::identity(attr))?;
+        Ok(verified(user))
     }
 }

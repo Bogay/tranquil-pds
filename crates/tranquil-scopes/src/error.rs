@@ -1,39 +1,42 @@
-use axum::http::StatusCode;
-use axum::response::{IntoResponse, Response};
-use serde_json::json;
+use crate::scope::Scope;
 
-#[derive(Debug, Clone)]
-pub enum ScopeError {
-    InsufficientScope { required: String, message: String },
-    InvalidScope(String),
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ParseFailure {
+    #[error("unknown resource")]
+    UnknownResource,
+    #[error("parameter is not written as name=value")]
+    MalformedParam,
+    #[error("invalid percent-encoding")]
+    InvalidEncoding,
+    #[error("unknown parameter `{0}`")]
+    UnknownParam(String),
+    #[error("parameter `{0}` given more than once")]
+    RepeatedParam(&'static str),
+    #[error("`{0}` given both positionally and by name")]
+    PositionalAndNamed(&'static str),
+    #[error("unexpected positional value")]
+    UnexpectedPositional,
+    #[error("missing `{0}`")]
+    MissingParam(&'static str),
+    #[error("invalid value `{value}` for `{param}`")]
+    InvalidValue { param: &'static str, value: String },
+    #[error("`lxm` and `aud` cannot both be wildcards")]
+    RpcTooBroad,
 }
 
-impl std::fmt::Display for ScopeError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            ScopeError::InsufficientScope { message, .. } => write!(f, "{}", message),
-            ScopeError::InvalidScope(msg) => write!(f, "Invalid scope: {}", msg),
-        }
-    }
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("invalid scope `{raw}`: {reason}")]
+pub struct ScopeParseError {
+    pub raw: String,
+    pub reason: ParseFailure,
 }
 
-impl std::error::Error for ScopeError {}
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("the `atproto` scope is required")]
+pub struct MissingAtproto;
 
-impl IntoResponse for ScopeError {
-    fn into_response(self) -> Response {
-        let (status, error_code, message) = match &self {
-            ScopeError::InsufficientScope { message, .. } => {
-                (StatusCode::FORBIDDEN, "InsufficientScope", message.clone())
-            }
-            ScopeError::InvalidScope(msg) => (StatusCode::BAD_REQUEST, "InvalidScope", msg.clone()),
-        };
-        (
-            status,
-            axum::Json(json!({
-                "error": error_code,
-                "message": message
-            })),
-        )
-            .into_response()
-    }
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("Insufficient scope: requires {required}")]
+pub struct InsufficientScope {
+    pub required: Scope,
 }

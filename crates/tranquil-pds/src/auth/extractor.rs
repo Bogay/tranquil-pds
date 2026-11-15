@@ -9,11 +9,10 @@ use tracing::{debug, error, info};
 
 use super::{
     AccountStatus, AuthSource, AuthenticatedUser, ServiceTokenClaims, ServiceTokenVerifier,
-    is_service_token, scope_check::requires_scope_check, scope_verified::VerifyScope,
-    validate_bearer_token_for_service_auth,
+    is_service_token, scope_verified::VerifyScope, validate_bearer_token_for_service_auth,
 };
 use crate::api::error::ApiError;
-use crate::oauth::scopes::{AccountAction, AccountAttr, RepoAction, ScopePermissions};
+use crate::oauth::scopes::{AccountAction, AccountAttr, IdentityAttr, RepoAction, Scope};
 use crate::state::AppState;
 use crate::types::Did;
 use crate::util::build_full_url;
@@ -170,25 +169,60 @@ impl AuthPolicy for Admin {
         if !user.is_admin {
             return Err(AuthError::AdminRequired);
         }
-        require_account_control(user)
+        require_scope(user, &ManageAdmin::scope())
     }
 }
 
-fn require_account_control(user: &AuthenticatedUser) -> Result<(), AuthError> {
-    if !requires_scope_check(&user.auth_source, user.scope.as_deref()) {
-        return Ok(());
-    }
-    user.permissions()
-        .assert_account(AccountAttr::Wildcard, AccountAction::Manage)
+fn require_scope(user: &AuthenticatedUser, required: &Scope) -> Result<(), AuthError> {
+    user.require_scope(required)
         .map_err(|e| AuthError::InsufficientScope(e.to_string()))
 }
 
-pub struct AccountControl<P: AuthPolicy>(PhantomData<P>);
+pub trait RequiredScope: Send + Sync + 'static {
+    fn scope() -> Scope;
+}
 
-impl<P: AuthPolicy> AuthPolicy for AccountControl<P> {
+macro_rules! manage_account_scope {
+    ($($name:ident => $attr:ident),* $(,)?) => {
+        $(
+            pub struct $name;
+
+            impl RequiredScope for $name {
+                fn scope() -> Scope {
+                    Scope::account(AccountAttr::$attr, AccountAction::Manage)
+                }
+            }
+        )*
+    };
+}
+
+manage_account_scope! {
+    ManagePassword => Password,
+    ManagePasskeys => Passkey,
+    ManageTotp => Totp,
+    ManageAppPasswords => AppPassword,
+    ManageSessions => Session,
+    ManageDelegation => Delegation,
+    ManageSso => Sso,
+    ManageNotificationPrefs => NotificationPrefs,
+    ManageDeletion => Deletion,
+    ManageAdmin => Admin,
+}
+
+pub struct ManageIdentity;
+
+impl RequiredScope for ManageIdentity {
+    fn scope() -> Scope {
+        Scope::identity(IdentityAttr::Any)
+    }
+}
+
+pub struct Requires<S: RequiredScope, P: AuthPolicy>(PhantomData<(S, P)>);
+
+impl<S: RequiredScope, P: AuthPolicy> AuthPolicy for Requires<S, P> {
     fn validate(user: &AuthenticatedUser) -> Result<(), AuthError> {
         P::validate(user)?;
-        require_account_control(user)
+        require_scope(user, &S::scope())
     }
 }
 
@@ -215,6 +249,41 @@ impl AuthenticatedUser {
             return Err(ApiError::AdminRequired);
         }
         Ok(self)
+    }
+
+    pub fn check_scope(&self, required: &Scope) -> Result<(), ApiError> {
+        self.require_scope(required)
+            .map_err(|e| ApiError::InsufficientScope(Some(e.to_string())))
+    }
+
+    pub fn check_repo_scope(
+        &self,
+        action: RepoAction,
+        collection: &crate::types::Nsid,
+    ) -> Result<(), ApiError> {
+        self.check_scope(&Scope::repo(action, collection))
+    }
+
+    pub fn check_account_scope(
+        &self,
+        attr: AccountAttr,
+        action: AccountAction,
+    ) -> Result<(), ApiError> {
+        self.check_scope(&Scope::account(attr, action))
+    }
+
+    pub fn check_identity_scope(&self, attr: IdentityAttr) -> Result<(), ApiError> {
+        self.check_scope(&Scope::identity(attr))
+    }
+
+    pub fn check_rpc_scope(&self, aud: &str, lxm: &crate::types::Nsid) -> Result<(), ApiError> {
+        if self.scope.is_none() {
+            return Ok(());
+        }
+        let required = Scope::rpc(aud, lxm).ok_or_else(|| {
+            ApiError::InsufficientScope(Some(format!("`{aud}` is not a service audience")))
+        })?;
+        self.check_scope(&required)
     }
 }
 
@@ -255,7 +324,7 @@ async fn verify_oauth_token_and_build_user(
                 ),
                 is_admin: user_info.is_admin,
                 status,
-                scope: result.scope,
+                scope: Some(result.scope),
                 controller_did: result.controller_did,
                 auth_source: AuthSource::OAuth,
             })
@@ -350,40 +419,6 @@ impl<P: AuthPolicy> Auth<P> {
     pub fn into_inner(self) -> AuthenticatedUser {
         self.0
     }
-
-    pub fn needs_scope_check(&self) -> bool {
-        requires_scope_check(&self.0.auth_source, self.0.scope.as_deref())
-    }
-
-    pub fn permissions(&self) -> ScopePermissions {
-        self.0.permissions()
-    }
-
-    pub fn check_repo_scope(
-        &self,
-        action: RepoAction,
-        collection: &crate::types::Nsid,
-    ) -> Result<(), ApiError> {
-        if !self.needs_scope_check() {
-            return Ok(());
-        }
-        self.permissions()
-            .assert_repo(action, collection)
-            .map_err(|e| ApiError::InsufficientScope(Some(e.to_string())))
-    }
-
-    pub fn check_account_scope(
-        &self,
-        attr: AccountAttr,
-        action: AccountAction,
-    ) -> Result<(), ApiError> {
-        if !self.needs_scope_check() {
-            return Ok(());
-        }
-        self.permissions()
-            .assert_account(attr, action)
-            .map_err(|e| ApiError::InsufficientScope(Some(e.to_string())))
-    }
 }
 
 impl<P: AuthPolicy> std::ops::Deref for Auth<P> {
@@ -400,15 +435,7 @@ impl<P: AuthPolicy> AsRef<AuthenticatedUser> for Auth<P> {
     }
 }
 
-impl<P: AuthPolicy> VerifyScope for Auth<P> {
-    fn needs_scope_check(&self) -> bool {
-        requires_scope_check(&self.0.auth_source, self.0.scope.as_deref())
-    }
-
-    fn permissions(&self) -> ScopePermissions {
-        self.0.permissions()
-    }
-}
+impl<P: AuthPolicy> VerifyScope for Auth<P> {}
 
 impl<P: AuthPolicy> FromRequestParts<AppState> for Auth<P> {
     type Rejection = AuthError;

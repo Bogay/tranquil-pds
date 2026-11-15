@@ -131,7 +131,15 @@ impl OAuthOps {
             details: None,
             code: None,
             current_refresh_token: refresh_token,
-            scope: Some(v.scope.clone()).filter(|s| !s.is_empty()),
+            scope: (!v.scope.is_empty())
+                .then(|| {
+                    tranquil_scopes::ScopeSet::parse(&v.scope)
+                        .map(|(scopes, _)| scopes)
+                        .map_err(|_| {
+                            MetastoreError::CorruptData("oauth token scopes without atproto")
+                        })
+                })
+                .transpose()?,
             controller_did: v
                 .controller_did
                 .as_ref()
@@ -257,7 +265,11 @@ impl OAuthOps {
                 .as_ref()
                 .map(|r| r.to_string())
                 .unwrap_or_default(),
-            scope: data.scope.clone().unwrap_or_default(),
+            scope: data
+                .scope
+                .as_ref()
+                .map(ToString::to_string)
+                .unwrap_or_default(),
             expires_at_ms: data.expires_at.timestamp_millis(),
             created_at_ms: data.created_at.timestamp_millis(),
             updated_at_ms: now_ms,
@@ -1331,8 +1343,28 @@ impl OAuthOps {
             "corrupt scope preferences",
         )?;
 
+        // We can't deserialize straight to `ScopeSet` since an old scope string is
+        // not guaranteed to be valid. By going to `String` first we can call
+        // `parse` and drop invalid scopes.
+        #[derive(serde::Deserialize)]
+        struct StoredPreference {
+            scope: String,
+            granted: bool,
+        }
+
         match val {
-            Some(v) => serde_json::from_str(&v.prefs_json)
+            Some(v) => serde_json::from_str::<Vec<StoredPreference>>(&v.prefs_json)
+                .map(|stored| {
+                    stored
+                        .into_iter()
+                        .filter_map(|pref| {
+                            Some(ScopePreference {
+                                scope: pref.scope.parse().ok()?,
+                                granted: pref.granted,
+                            })
+                        })
+                        .collect()
+                })
                 .map_err(|_| MetastoreError::CorruptData("corrupt scope prefs json")),
             None => Ok(Vec::new()),
         }
@@ -1666,6 +1698,7 @@ fn default_parameters(client_id: &str) -> tranquil_oauth::AuthorizationRequestPa
         client_id: tranquil_types::ClientId::new(client_id),
         redirect_uri: String::new(),
         scope: None,
+        rejected_scopes: Vec::new(),
         state: None,
         code_challenge: String::new(),
         code_challenge_method: tranquil_oauth::CodeChallengeMethod::S256,

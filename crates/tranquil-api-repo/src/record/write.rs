@@ -13,6 +13,7 @@ use tranquil_pds::auth::{
     Active, Auth, AuthSource, RepoScopeAction, ScopeVerified, VerifyScope, require_not_migrated,
     require_verified_or_delegated,
 };
+use tranquil_pds::oauth::scopes::ScopeSet;
 use tranquil_pds::repo_ops::{
     FinalizeParams, RecordOp, begin_repo_write, extract_backlinks, extract_blob_cids,
     finalize_repo_write, with_repair_retry,
@@ -26,7 +27,7 @@ pub struct RepoWriteAuth {
     pub did: Did,
     pub user_id: Uuid,
     pub auth_source: AuthSource,
-    pub scope: Option<String>,
+    pub scope: Option<ScopeSet>,
     pub controller_did: Option<Did>,
 }
 

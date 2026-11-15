@@ -11,6 +11,10 @@ use tranquil_pds::oauth::{
     verify_client_auth,
 };
 use tranquil_pds::state::AppState;
+use tranquil_scopes::{DelegationScopeSet, ResolvedScopeSet, ScopeSet};
+use tranquil_types::Did;
+
+use crate::endpoints::authorize::scope_resolution::{self, Authority, Resolution};
 
 const ACCESS_TOKEN_EXPIRY_SECONDS: u64 = 300;
 const REFRESH_TOKEN_IDLE_DAYS_PUBLIC: i64 = 14;
@@ -116,55 +120,22 @@ pub async fn handle_authorization_code_grant(
     let now = Utc::now();
 
     let controller_did = authorized.controller_did.clone();
-    let requested_scope = authorized.parameters.scope.clone();
-
-    let granted_scopes: Option<tranquil_db_traits::DbScope> =
-        if let Some(ref controller) = controller_did {
-            let grant = state
-                .repos
-                .delegation
-                .get_delegation(&did, controller)
-                .await
-                .ok()
-                .flatten()
-                .ok_or_else(|| {
-                    OAuthError::InvalidGrant("Delegation grant not found or revoked".to_string())
-                })?;
-            Some(grant.granted_scopes.clone())
-        } else {
-            None
-        };
-    let authority = match granted_scopes.as_ref() {
-        Some(g) => crate::endpoints::authorize::scope_resolution::Authority::Delegated(g),
-        None => crate::endpoints::authorize::scope_resolution::Authority::FullSelf,
-    };
-    let requested_for_resolve = requested_scope.as_deref().unwrap_or("atproto");
-    let effective = crate::endpoints::authorize::scope_resolution::resolve_effective_scopes(
+    let ceiling = delegation_ceiling(&state, &did, controller_did.as_ref()).await?;
+    let effective = scope_resolution::resolve(
         &*state.cache,
-        requested_for_resolve,
-        authority,
-        client_metadata.scope.as_deref(),
+        &scope_resolution::requested_scopes(&authorized.parameters),
+        &[],
+        authority(ceiling.as_ref()),
+        client_metadata.scope.as_ref(),
     )
     .await;
-    if !effective.outcome.failures.is_empty() {
-        let names: Vec<String> = effective
-            .outcome
-            .failures
-            .iter()
-            .map(|f| f.given_nsid.clone())
-            .collect();
-        return Err(OAuthError::InvalidScope(format!(
-            "Could not resolve permission set(s): {}",
-            names.join(", ")
-        )));
-    }
-    let resolved_scope = effective.permitted;
+    require_resolved_sets(&effective, "Could not resolve permission set(s)")?;
 
     let access_token = create_access_token_with_delegation(
         &token_id,
         &did,
         dpop_jkt.as_ref(),
-        Some(resolved_scope.as_str()),
+        &effective.resolved,
         controller_did.as_ref(),
     )?;
     let mut stored_parameters = authorized.parameters.clone();
@@ -182,10 +153,9 @@ pub async fn handle_authorization_code_grant(
         details: None,
         code: None,
         current_refresh_token: Some(refresh_token.clone()),
-        // Filtered but unexpanded: a remembered consent skips the consent screen, so the raw
-        // request can still hold scopes the client no longer registers. Sets stay as `include:`
-        // tokens so refresh re-resolves them.
-        scope: Some(effective.outcome.unexpanded_scopes().join(" ")),
+        // Store the unresolved scopes in the session, with the bundles left in, so that a refresh can
+        // renew the bundle resolution and grant expanded scopes, in accordance with the spec.
+        scope: Some(effective.granted.clone()),
         controller_did: controller_did.clone(),
     };
     state
@@ -227,59 +197,72 @@ pub async fn handle_authorization_code_grant(
             },
             expires_in: ACCESS_TOKEN_EXPIRY_SECONDS,
             refresh_token: Some(refresh_token),
-            scope: Some(resolved_scope.clone()),
+            scope: Some(effective.resolved.to_string()),
             sub: Some(did),
         }),
     ))
 }
 
+async fn delegation_ceiling(
+    state: &AppState,
+    did: &Did,
+    controller_did: Option<&Did>,
+) -> Result<Option<DelegationScopeSet>, OAuthError> {
+    let Some(controller) = controller_did else {
+        return Ok(None);
+    };
+    state
+        .repos
+        .delegation
+        .get_delegation(did, controller)
+        .await
+        .ok()
+        .flatten()
+        .map(|grant| Some(grant.granted_scopes))
+        .ok_or_else(|| {
+            OAuthError::InvalidGrant("Delegation grant not found or revoked".to_string())
+        })
+}
+
+fn authority(ceiling: Option<&DelegationScopeSet>) -> Authority<'_> {
+    match ceiling {
+        Some(ceiling) => Authority::Delegated(ceiling),
+        None => Authority::FullSelf,
+    }
+}
+
+fn require_resolved_sets(resolution: &Resolution, message: &str) -> Result<(), OAuthError> {
+    if resolution.failures.is_empty() {
+        return Ok(());
+    }
+    let names: Vec<String> = resolution
+        .failures
+        .iter()
+        .map(|f| f.include.nsid().to_string())
+        .collect();
+    Err(OAuthError::InvalidScope(format!(
+        "{message}: {}",
+        names.join(", ")
+    )))
+}
+
 async fn recompute_resolved_scope(
     state: &AppState,
     token_data: &TokenData,
-) -> Result<String, OAuthError> {
-    let requested = token_data.scope.as_deref().unwrap_or("atproto");
-    let granted_scopes: Option<tranquil_db_traits::DbScope> =
-        if let Some(ref controller) = token_data.controller_did {
-            let grant = state
-                .repos
-                .delegation
-                .get_delegation(&token_data.did, controller)
-                .await
-                .ok()
-                .flatten()
-                .ok_or_else(|| {
-                    OAuthError::InvalidGrant("Delegation grant not found or revoked".to_string())
-                })?;
-            Some(grant.granted_scopes.clone())
-        } else {
-            None
-        };
-    let authority = match granted_scopes.as_ref() {
-        Some(g) => crate::endpoints::authorize::scope_resolution::Authority::Delegated(g),
-        None => crate::endpoints::authorize::scope_resolution::Authority::FullSelf,
-    };
-    // No client metadata check here: `token_data.scope` was already filtered against it when
-    // the token was issued, so there is nothing for a re-check to remove.
-    let effective = crate::endpoints::authorize::scope_resolution::resolve_effective_scopes(
+) -> Result<ResolvedScopeSet, OAuthError> {
+    let requested = token_data.scope.clone().unwrap_or_else(ScopeSet::atproto);
+    let ceiling =
+        delegation_ceiling(state, &token_data.did, token_data.controller_did.as_ref()).await?;
+    let effective = scope_resolution::resolve(
         &*state.cache,
-        requested,
-        authority,
+        &requested,
+        &[],
+        authority(ceiling.as_ref()),
         None,
     )
     .await;
-    if !effective.outcome.failures.is_empty() {
-        let names: Vec<String> = effective
-            .outcome
-            .failures
-            .iter()
-            .map(|f| f.given_nsid.clone())
-            .collect();
-        return Err(OAuthError::InvalidScope(format!(
-            "Permission set(s) expired and unresolvable: {}",
-            names.join(", ")
-        )));
-    }
-    Ok(effective.permitted)
+    require_resolved_sets(&effective, "Permission set(s) expired and unresolvable")?;
+    Ok(effective.resolved)
 }
 
 async fn revoke_reused_token_family(
@@ -475,7 +458,7 @@ pub async fn handle_refresh_token_grant(
         &token_data.token_id,
         &token_data.did,
         dpop_jkt.as_ref(),
-        Some(resolved.as_str()),
+        &resolved,
         token_data.controller_did.as_ref(),
     )?;
     let mut response_headers = HeaderMap::new();
@@ -496,7 +479,7 @@ pub async fn handle_refresh_token_grant(
             },
             expires_in: ACCESS_TOKEN_EXPIRY_SECONDS,
             refresh_token: Some(new_refresh_token),
-            scope: Some(resolved),
+            scope: Some(resolved.to_string()),
             sub: Some(token_data.did),
         }),
     ))

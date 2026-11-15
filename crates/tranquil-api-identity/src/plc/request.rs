@@ -10,11 +10,7 @@ pub async fn request_plc_operation_signature(
     State(state): State<AppState>,
     auth: Auth<Permissive>,
 ) -> Result<Json<EmptyResponse>, ApiError> {
-    tranquil_pds::auth::scope_check::check_identity_scope(
-        &auth.auth_source,
-        auth.scope.as_deref(),
-        tranquil_pds::oauth::scopes::IdentityAttr::Wildcard,
-    )?;
+    auth.check_identity_scope(tranquil_pds::oauth::scopes::IdentityAttr::Any)?;
     let user = state
         .repos
         .user

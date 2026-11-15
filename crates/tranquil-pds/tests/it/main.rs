@@ -69,7 +69,6 @@ mod repo_blob;
 mod repo_conformance;
 mod repo_lifecycle;
 mod ripple_cluster;
-mod scope_edge_cases;
 mod security_fixes;
 mod server;
 mod session_management;

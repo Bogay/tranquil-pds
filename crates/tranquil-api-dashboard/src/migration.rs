@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tranquil_pds::api::ApiError;
 use tranquil_pds::api::error::DbResultExt;
-use tranquil_pds::auth::{AccountControl, Active, Auth};
+use tranquil_pds::auth::{Active, Auth, ManageIdentity, Requires};
 use tranquil_pds::state::AppState;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -32,7 +32,7 @@ pub struct UpdateDidDocumentOutput {
 
 pub async fn update_did_document(
     State(state): State<AppState>,
-    auth: Auth<AccountControl<Active>>,
+    auth: Auth<Requires<ManageIdentity, Active>>,
     Json(input): Json<UpdateDidDocumentInput>,
 ) -> Result<Json<UpdateDidDocumentOutput>, ApiError> {
     if !auth.did.starts_with("did:web:") {

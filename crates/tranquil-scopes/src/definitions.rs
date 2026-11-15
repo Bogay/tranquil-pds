@@ -118,13 +118,7 @@ pub fn get_scope_definition(scope: &str) -> Option<&'static ScopeDefinition> {
 
 #[allow(dead_code)]
 pub fn is_valid_scope(scope: &str) -> bool {
-    if SCOPE_DEFINITIONS.contains_key(scope) {
-        return true;
-    }
-    if scope.starts_with("ref:") {
-        return true;
-    }
-    false
+    SCOPE_DEFINITIONS.contains_key(scope)
 }
 
 #[allow(dead_code)]
@@ -138,11 +132,8 @@ pub fn get_required_scopes() -> Vec<&'static str> {
 
 #[allow(dead_code)]
 pub fn format_scope_for_display(scope: &str) -> String {
-    if let Some(def) = get_scope_definition(scope) {
-        def.description.to_string()
-    } else if scope.starts_with("ref:") {
-        "Referenced scope".to_string()
-    } else {
-        format!("Access to {}", scope)
+    match get_scope_definition(scope) {
+        Some(def) => def.description.to_string(),
+        None => format!("Access to {}", scope),
     }
 }

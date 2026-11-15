@@ -2,7 +2,8 @@ use bcrypt::hash;
 use chrono::{DateTime, Utc};
 use tracing::error;
 use tranquil_db_traits::SessionRepository;
-use tranquil_pds::api::error::ApiError;
+use tranquil_pds::api::error::{ApiError, DbResultExt};
+use tranquil_pds::oauth::scopes::ScopeSet;
 use tranquil_pds::types::{Did, PasswordHash};
 
 #[cfg(not(feature = "low-bcrypt-cost"))]
@@ -15,7 +16,7 @@ pub enum CredentialMatch {
     MainPassword,
     AppPassword {
         name: String,
-        scopes: Option<String>,
+        scopes: Option<ScopeSet>,
         controller_did: Option<Did>,
     },
 }
@@ -25,34 +26,30 @@ pub async fn verify_credential(
     user_id: uuid::Uuid,
     password: &str,
     password_hash: Option<&PasswordHash>,
-) -> Option<CredentialMatch> {
+) -> Result<Option<CredentialMatch>, ApiError> {
     let main_valid = password_hash
         .map(|h| tranquil_pds::auth::verify_password(password, h))
         .unwrap_or(false);
     if main_valid {
-        return Some(CredentialMatch::MainPassword);
+        return Ok(Some(CredentialMatch::MainPassword));
     }
     let app_passwords = session_repo
         .get_app_passwords_for_login(user_id)
         .await
-        .unwrap_or_default();
-    app_passwords
+        .log_db_err("loading app passwords")?;
+    Ok(app_passwords
         .into_iter()
         .find(|app| tranquil_pds::auth::verify_password(password, &app.password_hash))
         .map(|app| {
             let scopes = app.scopes.unwrap_or_else(|| {
-                if app.privilege.is_privileged() {
-                    "transition:generic transition:chat.bsky".to_string()
-                } else {
-                    "transition:generic".to_string()
-                }
+                tranquil_pds::auth::legacy_session_scopes(app.privilege.is_privileged())
             });
             CredentialMatch::AppPassword {
                 name: app.name,
                 scopes: Some(scopes),
                 controller_did: app.created_by_controller_did,
             }
-        })
+        }))
 }
 
 pub fn hash_or_internal_error(value: &str) -> Result<PasswordHash, ApiError> {

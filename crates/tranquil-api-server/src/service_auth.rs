@@ -10,6 +10,7 @@ use std::sync::LazyLock;
 use tracing::{error, info, warn};
 use tranquil_pds::api::error::ApiError;
 use tranquil_pds::auth::extractor::{Auth, Permissive};
+use tranquil_pds::oauth::scopes::{Scope, Transition};
 use tranquil_pds::state::AppState;
 use tranquil_pds::types::DidRef;
 use tranquil_types::Nsid;
@@ -114,22 +115,14 @@ pub async fn get_service_auth(
     let lxm = params.lxm.as_ref();
 
     if let Some(method) = lxm {
-        if let Err(e) = tranquil_pds::auth::scope_check::check_rpc_scope(
-            &auth.auth_source,
-            auth.scope.as_deref(),
-            params.aud.as_str(),
-            method,
-        ) {
+        if let Err(e) = auth.check_rpc_scope(params.aud.as_str(), method) {
             return e.into_response();
         }
-    } else if auth.needs_scope_check() {
-        let permissions = auth.permissions();
-        if !permissions.has_full_access() {
-            return ApiError::InvalidRequest(
-                "Tokens with granular scopes must specify an lxm parameter".into(),
-            )
-            .into_response();
-        }
+    } else if !auth.allows(&Scope::Transition(Transition::Generic)) {
+        return ApiError::InvalidRequest(
+            "Tokens with granular scopes must specify an lxm parameter".into(),
+        )
+        .into_response();
     }
 
     if auth.status.is_takendown() && lxm != Some(&*CREATE_ACCOUNT_NSID) {

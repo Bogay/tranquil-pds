@@ -537,11 +537,11 @@ async fn test_granular_scope_repo_create_only() {
 }
 
 #[tokio::test]
-async fn test_granular_scope_wildcard_collection() {
+async fn test_granular_scope_several_collections() {
     let url = base_url().await;
     let http_client = client();
     let (token, did, _) = get_oauth_token_with_scope(
-        "atproto repo:app.bsky.*?action=create&action=update&action=delete blob:*/*",
+        "atproto repo?collection=app.bsky.feed.post&collection=app.bsky.feed.like blob:*/*",
     )
     .await;
     let now = chrono::Utc::now().to_rfc3339();
@@ -551,7 +551,7 @@ async fn test_granular_scope_wildcard_collection() {
         .json(&json!({
             "repo": &did,
             "collection": "app.bsky.feed.post",
-            "record": { "$type": "app.bsky.feed.post", "text": "wildcard test", "createdAt": now }
+            "record": { "$type": "app.bsky.feed.post", "text": "collection test", "createdAt": now }
         }))
         .send()
         .await
@@ -559,7 +559,7 @@ async fn test_granular_scope_wildcard_collection() {
     assert_eq!(
         post_res.status(),
         StatusCode::OK,
-        "Should allow app.bsky.feed.post with app.bsky.* scope"
+        "Should allow a collection the scope lists"
     );
     let body: Value = post_res.json().await.unwrap();
     let uri = body["uri"].as_str().unwrap();
@@ -590,7 +590,7 @@ async fn test_granular_scope_wildcard_collection() {
     assert_eq!(
         other_res.status(),
         StatusCode::FORBIDDEN,
-        "Should NOT allow com.example.* with app.bsky.* scope"
+        "Should NOT allow a collection the scope does not list"
     );
 }
 

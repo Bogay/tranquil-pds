@@ -117,17 +117,13 @@ async fn store_authorization_code(
     }
 }
 
-fn is_granular_scope(s: &str) -> bool {
-    s.starts_with("repo:")
-        || s.starts_with("repo?")
-        || s == "repo"
-        || s.starts_with("blob:")
-        || s.starts_with("blob?")
-        || s == "blob"
-        || s.starts_with("rpc:")
-        || s.starts_with("rpc?")
-        || s.starts_with("account:")
-        || s.starts_with("identity:")
+fn is_granular_scope(scope: &tranquil_scopes::Scope) -> bool {
+    use tranquil_scopes::Scope;
+
+    matches!(
+        scope,
+        Scope::Repo(_) | Scope::Blob(_) | Scope::Rpc(_) | Scope::Account(_) | Scope::Identity(_)
+    )
 }
 
 pub(crate) fn extract_device_cookie(headers: &HeaderMap) -> Option<tranquil_types::DeviceId> {

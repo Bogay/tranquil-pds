@@ -356,7 +356,6 @@ pub async fn apply_writes(
 
     let batch_proof = verify_batch_write_scopes(
         &auth,
-        &auth,
         &input.writes,
         |w| match w {
             WriteOp::Create { collection, .. } => collection,

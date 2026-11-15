@@ -1,6 +1,8 @@
 pub use tranquil_scopes::{
-    AccountAction, AccountAttr, AccountScope, BlobScope, IdentityAttr, IdentityScope, IncludeScope,
-    ParsedScope, RepoAction, RepoScope, RpcScope, SCOPE_DEFINITIONS, ScopeCategory,
-    ScopeDefinition, ScopeError, ScopeExpansionError, ScopePermissions, format_scope_for_display,
-    get_required_scopes, get_scope_definition, is_valid_scope, parse_scope, parse_scope_string,
+    Accept, AccountAction, AccountAttr, AccountScope, Audience, Authority, BlobScope, Collection,
+    Coverage, DelegationScope, DelegationScopeSet, IdentityAttr, IdentityScope, IncludeScope,
+    InsufficientScope, Lxm, MissingAtproto, NonEmptySet, ParseFailure, RepoAction, RepoScope,
+    ResolvedScopeSet, RpcScope, SCOPE_DEFINITIONS, Scope, ScopeCategory, ScopeDefinition,
+    ScopeParseError, ScopeSet, Transition, format_scope_for_display, get_required_scopes,
+    get_scope_definition, is_valid_scope,
 };

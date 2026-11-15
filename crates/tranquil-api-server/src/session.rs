@@ -15,6 +15,7 @@ use tranquil_db_traits::SessionId;
 use tranquil_pds::api::error::ApiError;
 use tranquil_pds::api::{EmptyResponse, SuccessResponse};
 use tranquil_pds::auth::{Active, Auth, NormalizedLoginIdentifier, Permissive};
+use tranquil_pds::oauth::scopes::{AccountAction, AccountAttr, Scope};
 use tranquil_pds::rate_limit::{
     LoginLimit, RateLimited, RefreshSessionLimit, TotpVerifyLimit,
     check_user_rate_limit_with_message,
@@ -116,7 +117,7 @@ pub async fn create_session(
         &input.password,
         row.password_hash.as_ref(),
     )
-    .await;
+    .await?;
     let (app_password_name, app_password_scopes, app_password_controller) = match credential {
         Some(tranquil_accounts::credentials::CredentialMatch::MainPassword) => (None, None, None),
         Some(tranquil_accounts::credentials::CredentialMatch::AppPassword {
@@ -284,7 +285,7 @@ pub async fn create_session(
     let access_meta = match tranquil_pds::auth::create_access_token_with_delegation(
         &row.did,
         &key_bytes,
-        app_password_scopes.as_deref(),
+        app_password_scopes.as_ref(),
         app_password_controller.as_ref(),
         None,
     ) {
@@ -417,8 +418,9 @@ pub async fn get_session(
     State(state): State<AppState>,
     auth: Auth<Permissive>,
 ) -> Result<Json<GetSessionOutput>, ApiError> {
-    let permissions = auth.permissions();
-    let can_read_email = permissions.allows_email_read();
+    let can_read_email = auth.scope.as_ref().is_some_and(|scopes| {
+        scopes.allows(&Scope::account(AccountAttr::Email, AccountAction::Read))
+    });
 
     let did_for_doc = auth.did.clone();
     let did_resolver = state.did_resolver.clone();
@@ -598,7 +600,7 @@ pub async fn refresh_session(
     let new_access_meta = match tranquil_pds::auth::create_access_token_with_delegation(
         &session_row.did,
         &key_bytes,
-        session_row.scope.as_deref(),
+        session_row.scope.as_ref(),
         session_row.controller_did.as_ref(),
         None,
     ) {
@@ -770,7 +772,7 @@ fn remint_grace_tokens(
     let access_jwt = tranquil_pds::auth::create_access_token_with_jti(
         &replay.did,
         key_bytes,
-        replay.scope.as_deref(),
+        replay.scope.as_ref(),
         replay.controller_did.as_ref(),
         None,
         &replay.access_jti,
@@ -938,7 +940,7 @@ pub async fn confirm_signup(
         &state,
         &row.did,
         &key_bytes,
-        "transition:generic transition:chat.bsky",
+        &tranquil_pds::auth::legacy_session_scopes(true),
         None,
     )
     .await

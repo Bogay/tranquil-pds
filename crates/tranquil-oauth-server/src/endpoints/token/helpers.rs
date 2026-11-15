@@ -6,6 +6,7 @@ use sha2::Sha256;
 use subtle::ConstantTimeEq;
 use tranquil_pds::config::AuthConfig;
 use tranquil_pds::oauth::OAuthError;
+use tranquil_scopes::ResolvedScopeSet;
 
 const ACCESS_TOKEN_EXPIRY_SECONDS: i64 = 300;
 
@@ -34,7 +35,7 @@ pub fn create_access_token_with_delegation(
     session_id: &tranquil_types::TokenId,
     sub: &tranquil_types::Did,
     dpop_jkt: Option<&tranquil_types::JwkThumbprint>,
-    scope: Option<&str>,
+    scope: &ResolvedScopeSet,
     controller_did: Option<&tranquil_types::Did>,
 ) -> Result<String, OAuthError> {
     use serde_json::json;
@@ -43,7 +44,7 @@ pub fn create_access_token_with_delegation(
     let issuer = format!("https://{}", pds_hostname);
     let now = Utc::now().timestamp();
     let exp = now + ACCESS_TOKEN_EXPIRY_SECONDS;
-    let actual_scope = tranquil_pds::auth::encode_scope(scope.unwrap_or("atproto"))
+    let actual_scope = tranquil_pds::auth::encode_scope(&scope.to_string())
         .map_err(|_| OAuthError::InvalidScope("Scope too large".to_string()))?;
     let mut payload = json!({
         "iss": issuer,

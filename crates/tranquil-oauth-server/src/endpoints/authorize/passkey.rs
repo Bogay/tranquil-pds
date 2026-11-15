@@ -708,15 +708,11 @@ pub async fn passkey_finish(
     }
 
     tracing::info!(did = %did, "Passkey authentication successful");
-    let requested_scope_str = request_data
-        .parameters
-        .scope
-        .as_deref()
-        .unwrap_or("atproto");
-    let requested_scopes: Vec<String> = requested_scope_str
-        .split_whitespace()
-        .map(|s| s.to_string())
-        .collect();
+    let requested_scopes: Vec<tranquil_scopes::Scope> =
+        scope_resolution::requested_scopes(&request_data.parameters)
+            .iter()
+            .cloned()
+            .collect();
 
     let needs_consent = should_show_consent(
         state.repos.oauth.as_ref(),

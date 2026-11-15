@@ -4,7 +4,7 @@ use serde_json::json;
 use tracing::info;
 use tranquil_db_traits::{CommsChannel, CommsMessageType, CommsStatus};
 use tranquil_pds::api::error::{ApiError, DbResultExt};
-use tranquil_pds::auth::{AccountControl, Active, Auth};
+use tranquil_pds::auth::{Active, Auth, ManageNotificationPrefs, Requires};
 use tranquil_pds::comms::{NotificationError, VerificationTarget};
 use tranquil_pds::state::AppState;
 use tranquil_types::{Did, Handle};
@@ -289,7 +289,7 @@ async fn process_messaging_channel_update(
 
 pub async fn update_notification_prefs(
     State(state): State<AppState>,
-    auth: Auth<AccountControl<Active>>,
+    auth: Auth<Requires<ManageNotificationPrefs, Active>>,
     Json(input): Json<UpdateNotificationPrefsInput>,
 ) -> Result<Json<UpdateNotificationPrefsOutput>, ApiError> {
     let user_row = state

@@ -1070,7 +1070,7 @@ pub struct CreateDelegatedAccountInput {
     pub email: Option<String>,
     pub did: Did,
     pub controller_did: Did,
-    pub controller_scopes: String,
+    pub controller_scopes: tranquil_scopes::DelegationScopeSet,
     pub encrypted_key_bytes: Vec<u8>,
     pub encryption_version: i32,
     pub commit_cid: CidLink,

@@ -1077,7 +1077,7 @@ impl<S: StorageIO + 'static> tranquil_db_traits::DelegationRepository for Metast
         &self,
         delegated_did: &Did,
         controller_did: &Did,
-        granted_scopes: &tranquil_db_traits::DbScope,
+        granted_scopes: &tranquil_scopes::DelegationScopeSet,
         granted_by: &Did,
     ) -> Result<Uuid, DbError> {
         let (tx, rx) = oneshot::channel();
@@ -1115,7 +1115,7 @@ impl<S: StorageIO + 'static> tranquil_db_traits::DelegationRepository for Metast
         &self,
         delegated_did: &Did,
         controller_did: &Did,
-        new_scopes: &tranquil_db_traits::DbScope,
+        new_scopes: &tranquil_scopes::DelegationScopeSet,
     ) -> Result<bool, DbError> {
         let (tx, rx) = oneshot::channel();
         self.pool.send(MetastoreRequest::Delegation(
@@ -2820,13 +2820,13 @@ impl<S: StorageIO + 'static> tranquil_db_traits::OAuthRepository for MetastoreCl
     async fn update_request_scope(
         &self,
         request_id: &RequestId,
-        scope: &str,
+        scope: &tranquil_scopes::ScopeSet,
     ) -> Result<(), DbError> {
         let (tx, rx) = oneshot::channel();
         self.pool
             .send(MetastoreRequest::OAuth(OAuthRequest::UpdateRequestScope {
                 request_id: request_id.clone(),
-                scope: scope.to_owned(),
+                scope: scope.to_string(),
                 tx,
             }))?;
         recv(rx).await

@@ -1,12 +1,12 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use tranquil_scopes::{IncludeScope, Scope, ScopeSet, expand_bundle};
+
+use super::permission_set_fetch::{ScopeExpansionError, fetch_bundle};
 use crate::cache::Cache;
 use crate::cache_keys::permission_set_key;
-use serde::{Deserialize, Serialize};
-use std::time::Duration;
-use tranquil_scopes::{
-    ExpansionOutcome, FailedSet, ParsedScope, RejectedScope, ResolveFailure, ResolvedSetGroup,
-    ScopeExpansionError, ScopeRejection, fetch_and_expand, parse_include_scope, parse_scope,
-};
-use tranquil_types::Nsid;
 
 #[derive(Serialize, Deserialize)]
 struct CachedPermissionSet {
@@ -28,110 +28,142 @@ fn is_stale(refreshed_at: i64) -> bool {
     now_secs().saturating_sub(refreshed_at) >= STALE_AFTER_SECS
 }
 
-pub async fn expand_scopes(cache: &dyn Cache, scope_string: &str) -> ExpansionOutcome {
-    let mut outcome = ExpansionOutcome::default();
-    for tok in scope_string.split_whitespace() {
-        match tok.strip_prefix("include:") {
-            None if matches!(parse_scope(tok), ParsedScope::Unknown(_)) => {
-                outcome.rejected.push(RejectedScope {
-                    scope: tok.to_string(),
-                    reason: ScopeRejection::Unrecognized,
-                })
-            }
-            None => outcome.passthrough.push(tok.to_string()),
-            Some(rest) => {
-                let (nsid, aud) = parse_include_scope(rest);
-                match resolve_one(cache, nsid, aud).await {
-                    Ok(group) => outcome.sets.push(group),
-                    Err(reason) => outcome.failures.push(FailedSet {
-                        given_nsid: nsid.to_string(),
-                        given_aud: aud.map(str::to_string),
-                        reason,
-                    }),
-                }
-            }
-        }
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResolveFailure {
+    // Couldn't connect to PDS
+    Unreachable,
+    // Connected to PDS, but the lexicon record doesn't exist
+    NotFound,
+    // A lexicon exists, but it isn't a `permission-set` (e.g. a query or record type).
+    NotAPermissionSet,
+    // Lexicon doc was malformed (no main, no permissions)
+    MalformedLexicon,
+    // The doc is valid, but grants nothing usable (i.e. empty permissions, or permissions are from a different namespace)
+    EmptyPermissions,
+}
+
+#[derive(Debug, Clone)]
+pub struct ResolvedBundle {
+    pub include: IncludeScope,
+    pub title: Option<String>,
+    pub detail: Option<String>,
+    pub scopes: BTreeSet<Scope>,
+}
+
+#[derive(Debug, Clone)]
+pub struct FailedBundle {
+    pub include: IncludeScope,
+    pub reason: ResolveFailure,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct BundleResolution {
+    pub bundles: Vec<ResolvedBundle>,
+    pub failures: Vec<FailedBundle>,
+}
+
+impl BundleResolution {
+    pub fn contents(&self) -> BTreeMap<IncludeScope, BTreeSet<Scope>> {
+        self.bundles
+            .iter()
+            .map(|bundle| (bundle.include.clone(), bundle.scopes.clone()))
+            .collect()
     }
-    outcome
+}
+
+pub async fn resolve_bundles(cache: &dyn Cache, scopes: &ScopeSet) -> BundleResolution {
+    let results = futures::future::join_all(
+        scopes
+            .includes()
+            .map(|include| async move { (include, resolve_one(cache, include).await) }),
+    )
+    .await;
+
+    results.into_iter().fold(
+        BundleResolution::default(),
+        |mut resolution, (include, result)| {
+            match result {
+                Ok(bundle) => resolution.bundles.push(bundle),
+                Err(reason) => resolution.failures.push(FailedBundle {
+                    include: include.clone(),
+                    reason,
+                }),
+            }
+            resolution
+        },
+    )
+}
+
+fn bundle_from(include: &IncludeScope, cached: CachedPermissionSet) -> ResolvedBundle {
+    ResolvedBundle {
+        include: include.clone(),
+        title: cached.title,
+        detail: cached.detail,
+        scopes: cached
+            .scope
+            .split_whitespace()
+            .filter_map(|scope| scope.parse().ok())
+            .collect(),
+    }
+}
+
+async fn fetch_and_expand(
+    include: &IncludeScope,
+) -> Result<CachedPermissionSet, ScopeExpansionError> {
+    let fetched = fetch_bundle(include.nsid()).await?;
+    let scopes = expand_bundle(include, &fetched.permissions);
+    if scopes.is_empty() {
+        return Err(ScopeExpansionError::EmptyPermissions);
+    }
+    Ok(CachedPermissionSet {
+        scope: scopes
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<String>>()
+            .join(" "),
+        title: fetched.title,
+        detail: fetched.detail,
+        refreshed_at: now_secs(),
+    })
 }
 
 async fn resolve_one(
     cache: &dyn Cache,
-    nsid: &str,
-    aud: Option<&str>,
-) -> Result<ResolvedSetGroup, ResolveFailure> {
-    let parsed = Nsid::new(nsid).map_err(|_| ResolveFailure::Malformed)?;
-    let key = permission_set_key(&parsed, aud);
+    include: &IncludeScope,
+) -> Result<ResolvedBundle, ResolveFailure> {
+    let key = permission_set_key(include.nsid(), include.aud().map(|aud| aud.as_str()));
 
     let cached = cache
         .get(&key)
         .await
         .and_then(|json| serde_json::from_str::<CachedPermissionSet>(&json).ok());
 
-    if let Some(v) = &cached
-        && !is_stale(v.refreshed_at)
-    {
-        return Ok(group_from(
-            parsed,
-            aud,
-            v.scope.clone(),
-            v.title.clone(),
-            v.detail.clone(),
-        ));
-    }
-
-    match fetch_and_expand(&parsed, aud).await {
-        Ok(fetched) => {
-            let stored = CachedPermissionSet {
-                scope: fetched.expanded.clone(),
-                title: fetched.title.clone(),
-                detail: fetched.detail.clone(),
-                refreshed_at: now_secs(),
-            };
-            if let Ok(json) = serde_json::to_string(&stored) {
-                let _ = cache
-                    .set(
-                        &key,
-                        &json,
-                        Duration::from_secs(PERMISSION_SET_CACHE_TTL_SECS),
-                    )
-                    .await;
+    match cached {
+        Some(fresh) if !is_stale(fresh.refreshed_at) => Ok(bundle_from(include, fresh)),
+        stale => match fetch_and_expand(include).await {
+            Ok(fetched) => {
+                if let Ok(json) = serde_json::to_string(&fetched) {
+                    let _ = cache
+                        .set(
+                            &key,
+                            &json,
+                            Duration::from_secs(PERMISSION_SET_CACHE_TTL_SECS),
+                        )
+                        .await;
+                }
+                Ok(bundle_from(include, fetched))
             }
-            Ok(group_from(
-                parsed,
-                aud,
-                fetched.expanded,
-                fetched.title,
-                fetched.detail,
-            ))
-        }
-        Err(e) => match cached {
-            Some(v) => Ok(group_from(parsed, aud, v.scope, v.title, v.detail)),
-            None => Err(map_err(&e)),
+            Err(error) => stale
+                .map(|cached| bundle_from(include, cached))
+                .ok_or_else(|| map_err(&error)),
         },
-    }
-}
-
-fn group_from(
-    nsid: Nsid,
-    aud: Option<&str>,
-    scope: String,
-    title: Option<String>,
-    detail: Option<String>,
-) -> ResolvedSetGroup {
-    ResolvedSetGroup {
-        nsid,
-        aud: aud.map(str::to_string),
-        title,
-        detail,
-        expanded: scope.split_whitespace().map(str::to_string).collect(),
     }
 }
 
 fn map_err(e: &ScopeExpansionError) -> ResolveFailure {
     use ScopeExpansionError as E;
     match e {
-        E::InvalidNsid(_) => ResolveFailure::Malformed,
         E::RecordNotFound => ResolveFailure::NotFound,
         E::UnexpectedType(_) => ResolveFailure::NotAPermissionSet,
         E::MissingDefinition(_) => ResolveFailure::MalformedLexicon,
@@ -143,14 +175,18 @@ fn map_err(e: &ScopeExpansionError) -> ResolveFailure {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
+    use crate::types::Nsid;
     use tranquil_infra::MemoryCache;
+    use tranquil_scopes::RepoAction;
 
     const SEED_TTL: Duration = Duration::from_secs(3600);
 
-    async fn seed_at(cache: &MemoryCache, nsid: &str, scope: &str, refreshed_at: i64) {
-        let key =
-            crate::cache_keys::permission_set_key(&tranquil_types::Nsid::new(nsid).unwrap(), None);
+    fn scopes(text: &str) -> ScopeSet {
+        ScopeSet::parse(text).unwrap().0
+    }
+
+    async fn seed_at(cache: &MemoryCache, include: &IncludeScope, scope: &str, refreshed_at: i64) {
+        let key = permission_set_key(include.nsid(), include.aud().map(|aud| aud.as_str()));
         let val = serde_json::to_string(&CachedPermissionSet {
             scope: scope.to_string(),
             title: Some("Basic".into()),
@@ -161,109 +197,51 @@ mod tests {
         let _ = cache.set(&key, &val, SEED_TTL).await;
     }
 
-    async fn seed(cache: &MemoryCache, nsid: &str, scope: &str) {
-        seed_at(cache, nsid, scope, now_secs()).await;
-    }
-
     #[tokio::test]
-    async fn cache_hit_expands_without_network() {
+    async fn cache_hit_resolves_without_network() {
         let cache = MemoryCache::new();
-        seed(
+        let requested = scopes("atproto include:io.atcr.authFullApp");
+        let include = requested.includes().next().unwrap();
+        seed_at(
             &cache,
-            "io.atcr.authFullApp",
-            "repo:io.atcr.manifest?action=create identity:*",
+            include,
+            "repo:io.atcr.manifest?action=create",
+            now_secs(),
         )
         .await;
-        let out = expand_scopes(&cache, "atproto include:io.atcr.authFullApp").await;
-        assert!(out.failures.is_empty());
-        assert_eq!(out.passthrough, vec!["atproto".to_string()]);
-        assert_eq!(out.sets.len(), 1);
-        assert_eq!(out.sets[0].nsid, "io.atcr.authFullApp");
-        assert!(
-            out.flat_scopes()
-                .iter()
-                .any(|s| s == "repo:io.atcr.manifest?action=create")
+
+        let resolution = resolve_bundles(&cache, &requested).await;
+
+        assert!(resolution.failures.is_empty());
+        assert_eq!(resolution.bundles.len(), 1);
+        assert_eq!(
+            resolution.bundles[0].scopes,
+            BTreeSet::from([Scope::repo(
+                RepoAction::Create,
+                &Nsid::new("io.atcr.manifest").unwrap()
+            )])
         );
     }
 
     #[tokio::test]
     async fn stale_entry_is_served_when_refresh_fails() {
         let cache = MemoryCache::new();
+        let requested = scopes("atproto include:nonexistent.fake.permissionSet");
+        let include = requested.includes().next().unwrap();
         seed_at(
             &cache,
-            "nonexistent.fake.permissionSet",
+            include,
             "repo:nonexistent.fake.record?action=create",
             now_secs() - STALE_AFTER_SECS - 1,
         )
         .await;
-        let out = expand_scopes(&cache, "include:nonexistent.fake.permissionSet").await;
+
+        let resolution = resolve_bundles(&cache, &requested).await;
+
         assert!(
-            out.failures.is_empty(),
+            resolution.failures.is_empty(),
             "stale entry should survive an unresolvable publisher"
         );
-        assert_eq!(out.sets.len(), 1);
-        assert!(
-            out.flat_scopes()
-                .iter()
-                .any(|s| s == "repo:nonexistent.fake.record?action=create")
-        );
-    }
-
-    #[tokio::test]
-    async fn entry_without_refreshed_at_is_treated_as_stale_but_usable() {
-        let cache = MemoryCache::new();
-        let key = crate::cache_keys::permission_set_key(
-            &tranquil_types::Nsid::new("nonexistent.fake.permissionSet").unwrap(),
-            None,
-        );
-        // Shape written before `refreshed_at` existed.
-        let legacy =
-            r#"{"scope":"repo:nonexistent.fake.record?action=create","title":null,"detail":null}"#;
-        let _ = cache.set(&key, legacy, SEED_TTL).await;
-        let out = expand_scopes(&cache, "include:nonexistent.fake.permissionSet").await;
-        assert!(out.failures.is_empty());
-        assert_eq!(out.sets.len(), 1);
-    }
-
-    #[tokio::test]
-    async fn passthrough_scopes_untouched() {
-        let cache = MemoryCache::new();
-        let out = expand_scopes(&cache, "atproto repo:app.bsky.feed.post?action=create").await;
-        assert!(out.failures.is_empty());
-        assert!(out.sets.is_empty());
-        assert_eq!(out.flat_scopes().len(), 2);
-    }
-
-    #[tokio::test]
-    async fn cache_miss_unresolvable_is_a_failure() {
-        let cache = MemoryCache::new();
-        let out = expand_scopes(&cache, "include:nonexistent.fake.permissionSet").await;
-        assert_eq!(out.sets.len(), 0);
-        assert_eq!(out.failures.len(), 1);
-        assert_eq!(out.failures[0].given_nsid, "nonexistent.fake.permissionSet");
-    }
-
-    #[tokio::test]
-    async fn unrecognized_scopes_are_rejected_not_passed_through() {
-        let cache = MemoryCache::new();
-        let out = expand_scopes(&cache, "atproto chat").await;
-        assert_eq!(out.passthrough, vec!["atproto".to_string()]);
-        assert!(
-            !out.flat_scopes().iter().any(|s| s == "chat"),
-            "an unrecognized scope must never reach the effective scope set"
-        );
-        assert_eq!(out.rejected.len(), 1);
-        assert_eq!(out.rejected[0].scope, "chat");
-        assert_eq!(out.rejected[0].reason, ScopeRejection::Unrecognized);
-    }
-
-    #[tokio::test]
-    async fn structurally_invalid_granular_scopes_are_rejected() {
-        let cache = MemoryCache::new();
-        let out = expand_scopes(&cache, "atproto rpc:*?aud=*").await;
-        assert_eq!(out.passthrough, vec!["atproto".to_string()]);
-        assert_eq!(out.rejected.len(), 1);
-        assert_eq!(out.rejected[0].scope, "rpc:*?aud=*");
-        assert_eq!(out.rejected[0].reason, ScopeRejection::Unrecognized);
+        assert_eq!(resolution.bundles.len(), 1);
     }
 }

@@ -10,6 +10,7 @@ use chrono::{DateTime, Duration, Utc};
 use hmac::{Hmac, Mac};
 use k256::ecdsa::{Signature, SigningKey, signature::Signer};
 use sha2::Sha256;
+use tranquil_scopes::ScopeSet;
 use tranquil_types::{Did, DidRef, Jti, Nsid};
 
 type HmacSha256 = Hmac<Sha256>;
@@ -26,16 +27,23 @@ pub fn create_access_token_with_metadata(did: &Did, key_bytes: &[u8]) -> Result<
     create_access_token_with_scope_metadata(did, key_bytes, None, None)
 }
 
+fn access_scope_claim(scopes: Option<&ScopeSet>) -> String {
+    match scopes {
+        Some(scopes) => scopes.to_string(),
+        None => TokenScope::Access.as_str().to_string(),
+    }
+}
+
 pub fn create_access_token_with_scope_metadata(
     did: &Did,
     key_bytes: &[u8],
-    scopes: Option<&str>,
+    scopes: Option<&ScopeSet>,
     hostname: Option<&str>,
 ) -> Result<TokenWithMetadata> {
-    let scope = scopes.unwrap_or(TokenScope::Access.as_str());
+    let scope = access_scope_claim(scopes);
     create_signed_token_with_metadata(
         did,
-        scope,
+        &scope,
         TokenType::Access,
         key_bytes,
         Duration::minutes(120),
@@ -46,15 +54,15 @@ pub fn create_access_token_with_scope_metadata(
 pub fn create_access_token_with_delegation(
     did: &Did,
     key_bytes: &[u8],
-    scopes: Option<&str>,
+    scopes: Option<&ScopeSet>,
     controller_did: Option<&Did>,
     hostname: Option<&str>,
 ) -> Result<TokenWithMetadata> {
-    let scope = scopes.unwrap_or(TokenScope::Access.as_str());
+    let scope = access_scope_claim(scopes);
     let act = controller_did.map(|c| ActClaim { sub: c.clone() });
     create_signed_token_with_act(
         did,
-        scope,
+        &scope,
         TokenType::Access,
         key_bytes,
         Duration::minutes(120),
@@ -83,17 +91,17 @@ pub fn create_refresh_token_with_metadata(
 pub fn create_access_token_with_jti(
     did: &Did,
     key_bytes: &[u8],
-    scopes: Option<&str>,
+    scopes: Option<&ScopeSet>,
     controller_did: Option<&Did>,
     hostname: Option<&str>,
     jti: &Jti,
     expires_at: DateTime<Utc>,
 ) -> Result<String> {
-    let scope = scopes.unwrap_or(TokenScope::Access.as_str());
+    let scope = access_scope_claim(scopes);
     let act = controller_did.map(|c| ActClaim { sub: c.clone() });
     Ok(create_signed_token_pinned(
         did,
-        scope,
+        &scope,
         TokenType::Access,
         key_bytes,
         expires_at,

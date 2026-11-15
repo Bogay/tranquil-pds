@@ -6,7 +6,7 @@ use tranquil_db_traits::{SessionId, TokenFamilyId};
 use tranquil_pds::api::error::{ApiError, DbResultExt};
 use tranquil_pds::api::{EmptyResponse, PreferredLocaleOutput, SuccessResponse};
 use tranquil_pds::auth::{
-    AccountControl, Active, Auth, require_legacy_session_mfa, require_reauth_window,
+    Active, Auth, ManageSessions, Requires, require_legacy_session_mfa, require_reauth_window,
 };
 use tranquil_pds::state::AppState;
 use tranquil_types::{Locale, TokenId};
@@ -38,7 +38,7 @@ pub struct ListSessionsOutput {
 pub async fn list_sessions(
     State(state): State<AppState>,
     headers: HeaderMap,
-    auth: Auth<AccountControl<Active>>,
+    auth: Auth<Requires<ManageSessions, Active>>,
 ) -> Result<Json<ListSessionsOutput>, ApiError> {
     let current_jti = tranquil_pds::auth::extract_jti_from_headers(&headers);
 
@@ -103,7 +103,7 @@ pub struct RevokeSessionInput {
 
 pub async fn revoke_session(
     State(state): State<AppState>,
-    auth: Auth<AccountControl<Active>>,
+    auth: Auth<Requires<ManageSessions, Active>>,
     Json(input): Json<RevokeSessionInput>,
 ) -> Result<Json<EmptyResponse>, ApiError> {
     if let Some(jwt_id) = input.session_id.strip_prefix("jwt:") {
@@ -153,7 +153,7 @@ pub async fn revoke_session(
 pub async fn revoke_all_sessions(
     State(state): State<AppState>,
     headers: HeaderMap,
-    auth: Auth<AccountControl<Active>>,
+    auth: Auth<Requires<ManageSessions, Active>>,
 ) -> Result<Json<SuccessResponse>, ApiError> {
     let jti = tranquil_pds::auth::extract_jti_from_headers(&headers)
         .ok_or(ApiError::InvalidToken(None))?;
@@ -229,7 +229,7 @@ pub struct UpdateLegacyLoginOutput {
 
 pub async fn update_legacy_login_preference(
     State(state): State<AppState>,
-    auth: Auth<AccountControl<Active>>,
+    auth: Auth<Requires<ManageSessions, Active>>,
     Json(input): Json<UpdateLegacyLoginInput>,
 ) -> Result<Json<UpdateLegacyLoginOutput>, ApiError> {
     let session_mfa = require_legacy_session_mfa(&state, &auth).await?;
@@ -263,7 +263,7 @@ pub struct UpdateLocaleInput {
 
 pub async fn update_locale(
     State(state): State<AppState>,
-    auth: Auth<AccountControl<Active>>,
+    auth: Auth<Requires<ManageSessions, Active>>,
     Json(input): Json<UpdateLocaleInput>,
 ) -> Result<Json<PreferredLocaleOutput>, ApiError> {
     if Locale::from_str(&input.preferred_locale).is_err() {
