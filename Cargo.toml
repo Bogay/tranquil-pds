@@ -22,6 +22,7 @@ members = [
     "crates/tranquil-api",
     "crates/tranquil-lexicon",
     "crates/tranquil-signal",
+    "crates/tranquil-space",
     "crates/tranquil-store",
     "crates/tranquil-io",
     "crates/tranquil-blockstore",
