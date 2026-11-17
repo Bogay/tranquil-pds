@@ -2,7 +2,7 @@ use super::helpers::{create_access_token_with_delegation, verify_pkce};
 use super::types::{TokenGrant, TokenResponse, TokenType, ValidatedTokenRequest};
 use axum::Json;
 use axum::http::{HeaderMap, Method};
-use chrono::{Duration, Utc};
+use chrono::{DateTime, Duration, Utc};
 use tranquil_db_traits::{RefreshTokenLookup, TokenFamilyId};
 use tranquil_pds::config::AuthConfig;
 use tranquil_pds::oauth::{
@@ -13,8 +13,10 @@ use tranquil_pds::oauth::{
 use tranquil_pds::state::AppState;
 
 const ACCESS_TOKEN_EXPIRY_SECONDS: u64 = 300;
-const REFRESH_TOKEN_EXPIRY_DAYS_CONFIDENTIAL: i64 = 60;
-const REFRESH_TOKEN_EXPIRY_DAYS_PUBLIC: i64 = 14;
+const REFRESH_TOKEN_IDLE_DAYS_PUBLIC: i64 = 14;
+const REFRESH_TOKEN_IDLE_DAYS_CONFIDENTIAL: i64 = 90;
+const SESSION_LIFETIME_DAYS_PUBLIC: i64 = 14;
+const SESSION_LIFETIME_DAYS_CONFIDENTIAL: i64 = 730;
 
 pub async fn handle_authorization_code_grant(
     state: AppState,
@@ -165,11 +167,6 @@ pub async fn handle_authorization_code_grant(
         Some(resolved_scope.as_str()),
         controller_did.as_ref(),
     )?;
-    let refresh_expiry_days = if matches!(client_auth, VerifiedClientAuth::None) {
-        REFRESH_TOKEN_EXPIRY_DAYS_PUBLIC
-    } else {
-        REFRESH_TOKEN_EXPIRY_DAYS_CONFIDENTIAL
-    };
     let mut stored_parameters = authorized.parameters.clone();
     stored_parameters.dpop_jkt = dpop_jkt.clone();
     let token_data = TokenData {
@@ -177,7 +174,7 @@ pub async fn handle_authorization_code_grant(
         token_id: token_id.clone(),
         created_at: now,
         updated_at: now,
-        expires_at: now + Duration::days(refresh_expiry_days),
+        expires_at: refresh_token_expires_at(&client_auth, now, now),
         client_id: authorized.client_id.clone(),
         client_auth: Some(client_auth),
         device_id: authorized.device_id.clone(),
@@ -317,6 +314,21 @@ fn ensure_client_auth_binding(
     }
 }
 
+fn refresh_token_expires_at(
+    client_auth: &VerifiedClientAuth,
+    created_at: DateTime<Utc>,
+    now: DateTime<Utc>,
+) -> DateTime<Utc> {
+    let (idle_days, lifetime_days) = match client_auth {
+        VerifiedClientAuth::None => (REFRESH_TOKEN_IDLE_DAYS_PUBLIC, SESSION_LIFETIME_DAYS_PUBLIC),
+        _ => (
+            REFRESH_TOKEN_IDLE_DAYS_CONFIDENTIAL,
+            SESSION_LIFETIME_DAYS_CONFIDENTIAL,
+        ),
+    };
+    (now + Duration::days(idle_days)).min(created_at + Duration::days(lifetime_days))
+}
+
 pub async fn handle_refresh_token_grant(
     state: AppState,
     _headers: HeaderMap,
@@ -424,12 +436,20 @@ pub async fn handle_refresh_token_grant(
         None
     };
     let new_refresh_token = RefreshToken::generate();
-    let refresh_expiry_days = if matches!(client_auth, VerifiedClientAuth::None) {
-        REFRESH_TOKEN_EXPIRY_DAYS_PUBLIC
-    } else {
-        REFRESH_TOKEN_EXPIRY_DAYS_CONFIDENTIAL
-    };
-    let new_expires_at = Utc::now() + Duration::days(refresh_expiry_days);
+    let now = Utc::now();
+    let new_expires_at = refresh_token_expires_at(&client_auth, token_data.created_at, now);
+    if new_expires_at <= now {
+        tracing::warn!(refresh_token_prefix = %token_prefix, "Session has reached its maximum lifetime");
+        state
+            .repos
+            .oauth
+            .delete_token_family(db_id)
+            .await
+            .map_err(tranquil_pds::oauth::db_err_to_oauth)?;
+        return Err(OAuthError::InvalidGrant(
+            "Session has reached its maximum lifetime".to_string(),
+        ));
+    }
     let rotated = state
         .repos
         .oauth
