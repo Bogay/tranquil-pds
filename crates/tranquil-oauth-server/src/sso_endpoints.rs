@@ -433,7 +433,7 @@ async fn handle_sso_login(
         .await
     {
         Ok(Some(info)) => {
-            tranquil_api::server::verification_blocks_login(&info.channel_verification)
+            tranquil_accounts::verification::verification_blocks_login(&info.channel_verification)
         }
         Ok(None) => {
             tracing::error!("User not found for SSO login: {}", identity.did);
@@ -987,9 +987,9 @@ pub async fn complete_registration(
         })
         .map(|e| e.trim().to_string())
         .filter(|e| !e.is_empty());
-    let target = tranquil_api::common::extract_verification_recipient(
+    let target = tranquil_accounts::verification::extract_verification_recipient(
         verification_channel,
-        &tranquil_api::common::ChannelInput {
+        &tranquil_accounts::verification::ChannelInput {
             email: effective_email.as_deref(),
             discord_username: input.discord_username.as_deref(),
             telegram_username: input.telegram_username.as_deref(),
@@ -1256,7 +1256,7 @@ pub async fn complete_registration(
 
     let app_password = generate_app_password();
     let app_password_name = "bsky.app".to_string();
-    let app_password_hash = tranquil_api::common::hash_or_internal_error(&app_password)?;
+    let app_password_hash = tranquil_accounts::credentials::hash_or_internal_error(&app_password)?;
 
     let app_password_data = tranquil_db_traits::AppPasswordCreate {
         user_id: create_result.user_id,

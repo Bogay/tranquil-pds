@@ -16,12 +16,13 @@ lsm-tree = "3"
 flume = "0.11"
 tokio = { workspace = true, features = ["sync", "rt", "time"] }
 bytes = "1"
-memmap2 = "0.9"
 tracing = { workspace = true }
 chrono = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
+tranquil-blockstore = { workspace = true }
 tranquil-db-traits = { workspace = true }
+tranquil-io = { workspace = true }
 tranquil-oauth = { workspace = true }
 tranquil-types = { workspace = true }
 jacquard-repo = { workspace = true }
@@ -42,11 +43,11 @@ tikv-jemallocator = { version = "0.6", optional = true }
 libc = "0.2"
 
 [features]
-test-harness = ["dep:tempfile"]
+test-harness = ["dep:tempfile", "tranquil-io/test-harness"]
 jemalloc = ["dep:tikv-jemallocator"]
 gauntlet-cli = ["test-harness", "dep:clap", "dep:toml", "dep:tracing-subscriber", "jemalloc"]
 gauntlet-jemalloc-prof = []
-skip-fsync = []
+skip-fsync = ["tranquil-io/skip-fsync"]
 
 [[bin]]
 name = "tranquil-gauntlet"

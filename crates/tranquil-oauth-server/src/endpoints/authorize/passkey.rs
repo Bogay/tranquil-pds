@@ -25,7 +25,7 @@ pub async fn check_user_has_passkeys(
     };
 
     let has_passkeys = match user {
-        Ok(Some(u)) => tranquil_api::server::has_passkeys_for_user(&state, &u.did).await,
+        Ok(Some(u)) => tranquil_accounts::mfa::has_passkeys_for_user(&state, &u.did).await,
         _ => false,
     };
 
@@ -64,8 +64,8 @@ pub async fn check_user_security_status(
         Option<String>,
     ) = match user {
         Ok(Some(u)) => {
-            let passkeys = tranquil_api::server::has_passkeys_for_user(&state, &u.did).await;
-            let totp = tranquil_api::server::has_totp_enabled(&state, &u.did).await;
+            let passkeys = tranquil_accounts::mfa::has_passkeys_for_user(&state, &u.did).await;
+            let totp = tranquil_accounts::mfa::has_totp_enabled(&state, &u.did).await;
             let has_pw = u.password_hash.is_some();
             let has_controllers = state
                 .repos
@@ -286,8 +286,9 @@ async fn passkey_start_named(
             .into_response();
     }
 
-    if tranquil_api::server::verification_blocks_login(&user.channel_verification) {
-        let resend_info = tranquil_api::server::auto_resend_verification(&state, &user.did).await;
+    if tranquil_accounts::verification::verification_blocks_login(&user.channel_verification) {
+        let resend_info =
+            tranquil_accounts::verification::auto_resend_verification(&state, &user.did).await;
         return (
             StatusCode::FORBIDDEN,
             Json(serde_json::json!({

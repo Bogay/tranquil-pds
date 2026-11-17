@@ -7,8 +7,8 @@ use cid::Cid;
 use jacquard_repo::error::RepoError;
 use jacquard_repo::repo::CommitData;
 use jacquard_repo::storage::BlockStore;
-use tranquil_store::blockstore::{RepairOutcome, TranquilBlockStore};
-use tranquil_store::{RealIO, SystemClock};
+use tranquil_blockstore::{RepairOutcome, TranquilBlockStore};
+use tranquil_io::{RealIO, SystemClock};
 
 #[derive(Clone)]
 pub enum AnyBlockStore {
@@ -45,8 +45,7 @@ impl AnyBlockStore {
     ) -> Result<RepairOutcome, RepoError> {
         match self {
             Self::Postgres(s) => {
-                let nodes =
-                    tranquil_store::blockstore::rebuild_mst_nodes(entries, expected_root).await?;
+                let nodes = tranquil_blockstore::rebuild_mst_nodes(entries, expected_root).await?;
                 let nodes_total = nodes.len();
                 let cids: Vec<Cid> = nodes.iter().map(|(cid, _)| *cid).collect();
                 let present = s.get_many(&cids).await?;
@@ -65,7 +64,7 @@ impl AnyBlockStore {
                 })
             }
             Self::TranquilStore(s) => {
-                tranquil_store::blockstore::rebuild_and_repair_mst(s, entries, expected_root).await
+                tranquil_blockstore::rebuild_and_repair_mst(s, entries, expected_root).await
             }
         }
     }

@@ -1,0 +1,360 @@
+use axum::{Json, extract::State};
+use serde::Deserialize;
+use serde_json::json;
+use std::time::Duration;
+use tracing::{error, info, warn};
+use tranquil_db_traits::CommsChannel;
+use tranquil_pds::api::error::{ApiError, DbResultExt};
+use tranquil_pds::api::{EmptyResponse, TokenRequiredResponse};
+use tranquil_pds::auth::{Auth, NotTakendown};
+use tranquil_pds::oauth::scopes::{AccountAction, AccountAttr};
+use tranquil_pds::rate_limit::{EmailUpdateLimit, RateLimited};
+use tranquil_pds::state::AppState;
+
+use tranquil_accounts::email_update::{EMAIL_UPDATE_TTL, PendingEmailUpdate, hash_token};
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RequestEmailUpdateInput {
+    #[serde(default)]
+    pub new_email: Option<String>,
+}
+
+pub async fn request_email_update(
+    State(state): State<AppState>,
+    _rate_limit: RateLimited<EmailUpdateLimit>,
+    auth: Auth<NotTakendown>,
+    input: Option<Json<RequestEmailUpdateInput>>,
+) -> Result<Json<TokenRequiredResponse>, ApiError> {
+    auth.check_account_scope(AccountAttr::Email, AccountAction::Manage)?;
+
+    let user = state
+        .repos
+        .user
+        .get_email_info_by_did(&auth.did)
+        .await
+        .log_db_err("getting email info")?
+        .ok_or(ApiError::AccountNotFound)?;
+
+    let token_required = user.email.is_some() && user.email_verified;
+
+    if token_required {
+        let token = tranquil_pds::auth::email_token::create_email_token(
+            state.cache.as_ref(),
+            &auth.did,
+            tranquil_pds::auth::email_token::EmailTokenPurpose::UpdateEmail,
+        )
+        .await
+        .map_err(|e| {
+            error!("Failed to create email update token: {:?}", e);
+            ApiError::InternalError(Some("Failed to generate verification code".into()))
+        })?;
+
+        if let Some(Json(inp)) = &input
+            && let Some(new_email) = inp.new_email.as_deref()
+            && let Ok(address) = tranquil_types::EmailAddress::new(new_email)
+        {
+            let pending = PendingEmailUpdate {
+                new_email: address.as_str().to_string(),
+                token_hash: hash_token(&token),
+                authorized: false,
+            };
+            let cache_key = tranquil_pds::cache_keys::email_update_key(&auth.did);
+            if let Ok(json) = serde_json::to_string(&pending)
+                && let Err(e) = state.cache.set(&cache_key, &json, EMAIL_UPDATE_TTL).await
+            {
+                warn!("Failed to cache pending email update: {:?}", e);
+            }
+        }
+
+        let hostname = &tranquil_config::get().server.hostname;
+        match tranquil_pds::comms::comms_repo::enqueue_notice(
+            state.repos.user.as_ref(),
+            state.repos.infra.as_ref(),
+            user.id,
+            tranquil_pds::comms::Notice::ShortTokenEmail {
+                token: &token,
+                valid_for: Duration::from_secs(tranquil_pds::auth::email_token::TOKEN_TTL_SECS),
+            },
+            hostname,
+        )
+        .await
+        {
+            Ok(Some(_)) => {}
+            Ok(None) => {
+                return Err(ApiError::InvalidRequest(
+                    "We couldn't deliver the confirmation code to your notification channels. Please contact the PDS owner."
+                        .into(),
+                ));
+            }
+            Err(e) => {
+                warn!("Failed to enqueue email update notification: {:?}", e);
+            }
+        }
+    }
+
+    info!("Email update requested for user {}", user.id);
+    Ok(Json(TokenRequiredResponse { token_required }))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfirmEmailInput {
+    pub email: String,
+    pub token: String,
+}
+
+pub async fn confirm_email(
+    State(state): State<AppState>,
+    _rate_limit: RateLimited<EmailUpdateLimit>,
+    auth: Auth<NotTakendown>,
+    Json(input): Json<ConfirmEmailInput>,
+) -> Result<Json<EmptyResponse>, ApiError> {
+    auth.check_account_scope(AccountAttr::Email, AccountAction::Manage)?;
+
+    let did = &auth.did;
+    let user = state
+        .repos
+        .user
+        .get_email_info_by_did(did)
+        .await
+        .log_db_err("getting email info")?
+        .ok_or(ApiError::AccountNotFound)?;
+
+    let Some(email) = &user.email else {
+        return Err(ApiError::InvalidEmail);
+    };
+    let provided_email = tranquil_types::EmailAddress::new(input.email.trim())?;
+    if provided_email.as_str() != email.to_lowercase() {
+        return Err(ApiError::InvalidEmail);
+    }
+
+    if user.email_verified {
+        return Ok(Json(EmptyResponse {}));
+    }
+
+    let confirmation_code =
+        tranquil_pds::auth::verification_token::normalize_token_input(input.token.trim());
+
+    let verified = tranquil_pds::auth::verification_token::verify_signup_token(
+        &confirmation_code,
+        CommsChannel::Email,
+        provided_email.as_str(),
+    );
+
+    match verified {
+        Ok(token_data) => {
+            if token_data.did != *did {
+                return Err(ApiError::InvalidToken(None));
+            }
+        }
+        Err(tranquil_pds::auth::verification_token::VerifyError::Expired) => {
+            return Err(ApiError::ExpiredToken(None));
+        }
+        Err(_) => {
+            return Err(ApiError::InvalidToken(None));
+        }
+    }
+
+    state
+        .repos
+        .user
+        .set_email_verified(user.id, true)
+        .await
+        .log_db_err("confirming email")?;
+
+    info!("Email confirmed for user {}", user.id);
+    Ok(Json(EmptyResponse {}))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateEmailInput {
+    pub email: String,
+    #[serde(default)]
+    pub email_auth_factor: Option<bool>,
+    pub token: Option<String>,
+}
+
+pub async fn update_email(
+    State(state): State<AppState>,
+    auth: Auth<NotTakendown>,
+    Json(input): Json<UpdateEmailInput>,
+) -> Result<Json<EmptyResponse>, ApiError> {
+    auth.check_account_scope(AccountAttr::Email, AccountAction::Manage)?;
+
+    let did = &auth.did;
+    let user = state
+        .repos
+        .user
+        .get_email_info_by_did(did)
+        .await
+        .log_db_err("getting email info")?
+        .ok_or(ApiError::AccountNotFound)?;
+
+    let user_id = user.id;
+    let current_email = user.email.clone();
+    let email_verified = user.email_verified;
+    let new_email = tranquil_types::EmailAddress::new(input.email.trim()).map_err(|_| {
+        ApiError::InvalidRequest(
+            "This email address is not supported, please use a different email.".into(),
+        )
+    })?;
+    let email_unchanged = current_email
+        .as_ref()
+        .map(|c| new_email.as_str() == c.to_lowercase())
+        .unwrap_or(false);
+
+    if email_unchanged {
+        if let Some(email_auth_factor) = input.email_auth_factor {
+            if email_verified {
+                let token = input
+                    .token
+                    .as_ref()
+                    .filter(|t| !t.is_empty())
+                    .ok_or(ApiError::TokenRequired)?;
+
+                tranquil_pds::auth::email_token::validate_email_token(
+                    state.cache.as_ref(),
+                    did,
+                    tranquil_pds::auth::email_token::EmailTokenPurpose::UpdateEmail,
+                    token,
+                )
+                .await
+                .map_err(|e| match e {
+                    tranquil_pds::auth::email_token::TokenError::ExpiredToken => {
+                        ApiError::ExpiredToken(None)
+                    }
+                    _ => ApiError::InvalidToken(None),
+                })?;
+            }
+
+            state
+                .repos
+                .infra
+                .upsert_account_preference(user_id, "email_auth_factor", json!(email_auth_factor))
+                .await
+                .map_err(|e| {
+                    error!("Failed to update email_auth_factor preference: {}", e);
+                    ApiError::InternalError(Some("Failed to update 2FA setting".into()))
+                })?;
+        }
+        return Ok(Json(EmptyResponse {}));
+    }
+
+    if email_verified {
+        let mut authorized_via_link = false;
+
+        let cache_key = tranquil_pds::cache_keys::email_update_key(did);
+        if let Some(pending_json) = state.cache.get(&cache_key).await
+            && let Ok(pending) = serde_json::from_str::<PendingEmailUpdate>(&pending_json)
+            && pending.authorized
+            && pending.new_email == new_email.as_str()
+        {
+            authorized_via_link = true;
+            let _ = state.cache.delete(&cache_key).await;
+            info!(did = %did, "Email update completed via link authorization");
+        }
+
+        if !authorized_via_link {
+            let token = input
+                .token
+                .as_ref()
+                .filter(|t| !t.is_empty())
+                .ok_or(ApiError::TokenRequired)?;
+
+            let short_token_result = tranquil_pds::auth::email_token::validate_email_token(
+                state.cache.as_ref(),
+                did,
+                tranquil_pds::auth::email_token::EmailTokenPurpose::UpdateEmail,
+                token,
+            )
+            .await;
+
+            if let Err(e) = short_token_result {
+                let confirmation_token =
+                    tranquil_pds::auth::verification_token::normalize_token_input(token.trim());
+
+                let current_email_lower = current_email
+                    .as_ref()
+                    .map(|e| e.to_lowercase())
+                    .unwrap_or_default();
+
+                let verified = tranquil_pds::auth::verification_token::verify_channel_update_token(
+                    &confirmation_token,
+                    CommsChannel::Email,
+                    &current_email_lower,
+                );
+
+                match verified {
+                    Ok(token_data) => {
+                        if token_data.did != *did {
+                            return Err(ApiError::InvalidToken(None));
+                        }
+                    }
+                    Err(tranquil_pds::auth::verification_token::VerifyError::Expired) => {
+                        return Err(match e {
+                            tranquil_pds::auth::email_token::TokenError::ExpiredToken => {
+                                ApiError::ExpiredToken(None)
+                            }
+                            _ => ApiError::InvalidToken(None),
+                        });
+                    }
+                    Err(_) => {
+                        return Err(match e {
+                            tranquil_pds::auth::email_token::TokenError::ExpiredToken => {
+                                ApiError::ExpiredToken(None)
+                            }
+                            _ => ApiError::InvalidToken(None),
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    state
+        .repos
+        .user
+        .update_email(user_id, new_email.as_str())
+        .await
+        .log_db_err("updating email")?;
+
+    let verification_token = tranquil_pds::auth::verification_token::generate_signup_token(
+        did,
+        CommsChannel::Email,
+        new_email.as_str(),
+    );
+    let formatted_token =
+        tranquil_pds::auth::verification_token::format_token_for_display(&verification_token);
+    let hostname = &tranquil_config::get().server.hostname;
+    let target = tranquil_pds::comms::VerificationTarget::Email(new_email.clone());
+    if let Err(e) = tranquil_pds::comms::comms_repo::enqueue_signup_verification(
+        state.repos.user.as_ref(),
+        state.repos.infra.as_ref(),
+        user_id,
+        &target,
+        &formatted_token,
+        hostname,
+    )
+    .await
+    {
+        warn!("Failed to send verification email to new address: {:?}", e);
+    }
+
+    if let Err(e) = state
+        .repos
+        .infra
+        .upsert_account_preference(
+            user_id,
+            "email_auth_factor",
+            json!(input.email_auth_factor.unwrap_or(false)),
+        )
+        .await
+    {
+        warn!("Failed to update email_auth_factor preference: {}", e);
+    }
+
+    info!("Email updated for user {}", user_id);
+    Ok(Json(EmptyResponse {}))
+}

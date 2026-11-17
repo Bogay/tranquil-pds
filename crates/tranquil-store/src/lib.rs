@@ -1,26 +1,24 @@
 pub mod archival;
 pub mod backup;
-pub mod blockstore;
-pub mod bloom;
-pub mod clock;
 pub mod consistency;
 pub mod eventlog;
-pub mod fsync_order;
 #[cfg(any(test, feature = "test-harness"))]
 pub mod gauntlet;
 #[cfg(any(test, feature = "test-harness"))]
 mod harness;
-mod io;
 pub mod metastore;
 mod record;
-#[cfg(any(test, feature = "test-harness"))]
-mod sim;
 
-pub use blockstore::BlocksSynced;
+pub use tranquil_blockstore as blockstore;
+pub use tranquil_io::clock;
+use tranquil_io::io;
+#[cfg(any(test, feature = "test-harness"))]
+use tranquil_io::sim;
+
+pub use blockstore::{BlocksSynced, PostBlockstoreHook};
 #[cfg(any(test, feature = "test-harness"))]
 pub use clock::SimClock;
 pub use clock::{Clock, LogicalNanos, SystemClock};
-pub use fsync_order::PostBlockstoreHook;
 #[cfg(any(test, feature = "test-harness"))]
 pub use harness::{
     CrashTestResult, PristineComparisonResult, run_crash_test, run_pristine_comparison,

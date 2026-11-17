@@ -4,4 +4,4 @@ pub mod postgres;
 pub use tranquil_db_traits::*;
 
 #[cfg(feature = "postgres")]
-pub use postgres::PostgresRepositories;
+pub use postgres::postgres_repositories;

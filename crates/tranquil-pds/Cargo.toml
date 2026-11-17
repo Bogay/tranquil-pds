@@ -15,9 +15,9 @@ tranquil-auth = { workspace = true }
 tranquil-oauth = { workspace = true }
 tranquil-comms = { workspace = true }
 tranquil-signal = { workspace = true }
-tranquil-db = { workspace = true, features = ["postgres"] }
 tranquil-db-traits = { workspace = true }
-tranquil-store = { workspace = true }
+tranquil-blockstore = { workspace = true }
+tranquil-io = { workspace = true }
 tranquil-lexicon = { workspace = true, features = ["resolve"] }
 
 aes-gcm = { workspace = true }
@@ -81,7 +81,6 @@ webauthn-rs-proto = { workspace = true }
 bsky = ["bsky-support"]
 bsky-support = []
 external-infra = []
-postgres = ["tranquil-db/postgres"]
 s3 = ["tranquil-storage/s3"]
 valkey = ["tranquil-cache/valkey"]
 frontend = []
@@ -89,6 +88,9 @@ native-tls-roots = ["tranquil-oauth/native-tls-roots"]
 
 [dev-dependencies]
 tranquil-infra = { workspace = true, features = ["testing"] }
+tranquil-db = { workspace = true, features = ["postgres"] }
+tranquil-lifecycle = { workspace = true }
+tranquil-store = { workspace = true }
 tempfile = "3"
 ciborium = { workspace = true }
 ctor = { workspace = true }

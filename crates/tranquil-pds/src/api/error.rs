@@ -132,7 +132,7 @@ impl ApiError {
     }
 
     pub fn detail_is_repo_corruption(detail: &str) -> bool {
-        detail.contains(tranquil_store::blockstore::BLOCK_CORRUPTION_MARKER)
+        detail.contains(tranquil_blockstore::BLOCK_CORRUPTION_MARKER)
             || detail.contains(MST_NODE_MISSING_MARKER)
     }
 

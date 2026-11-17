@@ -8,11 +8,9 @@ use tracing::{error, info, warn};
 use tranquil_pds::BUILD_VERSION;
 use tranquil_pds::comms::{CommsService, DiscordSender, EmailSender, SignalSender, TelegramSender};
 
+use tranquil_lifecycle::scheduled::start_scheduled_tasks;
 use tranquil_pds::crawlers::{Crawlers, start_crawlers_service};
-use tranquil_pds::scheduled::{
-    backfill_record_blob_refs, backfill_repo_rev, backfill_user_blocks, start_scheduled_tasks,
-};
-use tranquil_pds::state::AppState;
+use tranquil_pds::scheduled::{backfill_record_blob_refs, backfill_repo_rev, backfill_user_blocks};
 
 mod http3;
 mod tls;
@@ -183,7 +181,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     spawn_signal_handler(shutdown.clone());
 
-    let mut state = AppState::new(shutdown.clone()).await?;
+    let mut state = tranquil_lifecycle::app_state::from_config(shutdown.clone()).await?;
 
     let signal_slot = Arc::new(tranquil_signal::SignalSlot::default());
     state = state.with_signal_sender(signal_slot.clone());

@@ -23,6 +23,20 @@ members = [
     "crates/tranquil-lexicon",
     "crates/tranquil-signal",
     "crates/tranquil-store",
+    "crates/tranquil-io",
+    "crates/tranquil-blockstore",
+    "crates/tranquil-lifecycle",
+    "crates/tranquil-accounts",
+    "crates/tranquil-api-server",
+    "crates/tranquil-api-dashboard",
+    "crates/tranquil-api-repo",
+    "crates/tranquil-api-identity",
+    "crates/tranquil-api-admin",
+    "crates/tranquil-api-moderation",
+    "crates/tranquil-api-temp",
+    "crates/tranquil-api-bsky",
+    "crates/tranquil-api-webhooks",
+    "crates/tranquil-api-misc",
 ]
 
 [workspace.package]
@@ -50,8 +64,22 @@ tranquil-pds = { path = "crates/tranquil-pds" }
 tranquil-sync = { path = "crates/tranquil-sync" }
 tranquil-oauth-server = { path = "crates/tranquil-oauth-server" }
 tranquil-api = { path = "crates/tranquil-api" }
+tranquil-api-server = { path = "crates/tranquil-api-server" }
+tranquil-api-dashboard = { path = "crates/tranquil-api-dashboard" }
+tranquil-api-repo = { path = "crates/tranquil-api-repo" }
+tranquil-api-identity = { path = "crates/tranquil-api-identity" }
+tranquil-api-admin = { path = "crates/tranquil-api-admin" }
+tranquil-api-moderation = { path = "crates/tranquil-api-moderation" }
+tranquil-api-temp = { path = "crates/tranquil-api-temp" }
+tranquil-api-bsky = { path = "crates/tranquil-api-bsky" }
+tranquil-api-webhooks = { path = "crates/tranquil-api-webhooks" }
+tranquil-api-misc = { path = "crates/tranquil-api-misc" }
+tranquil-accounts = { path = "crates/tranquil-accounts" }
 tranquil-signal = { path = "crates/tranquil-signal", features = ["fjall-store"] }
 tranquil-store = { path = "crates/tranquil-store" }
+tranquil-lifecycle = { path = "crates/tranquil-lifecycle" }
+tranquil-io = { path = "crates/tranquil-io" }
+tranquil-blockstore = { path = "crates/tranquil-blockstore" }
 
 presage = { git = "https://github.com/whisperfish/presage", rev = "33dd1491130793390e356e15a5711f1e6ca14fdb", default-features = false }
 

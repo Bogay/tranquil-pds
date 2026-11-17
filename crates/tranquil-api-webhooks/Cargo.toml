@@ -1,0 +1,19 @@
+[package]
+name = "tranquil-api-webhooks"
+description = "Telegram and Discord webhook handlers for tranquil-pds"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tranquil-pds = { workspace = true }
+tranquil-types = { workspace = true }
+tranquil-config = { workspace = true }
+tranquil-db-traits = { workspace = true }
+
+axum = { workspace = true }
+ed25519-dalek = { workspace = true }
+hex = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }

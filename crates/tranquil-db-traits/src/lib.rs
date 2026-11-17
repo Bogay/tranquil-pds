@@ -7,6 +7,7 @@ mod infra;
 mod invite_code;
 mod oauth;
 mod repo;
+mod repositories;
 mod scope;
 mod sequence;
 mod session;
@@ -43,6 +44,7 @@ pub use repo::{
     RepoEventNotifier, RepoEventReceiver, RepoEventType, RepoIdentity, RepoInfo, RepoListItem,
     RepoRepository, RepoSeqEvent, RepoWithoutRev, SequencedEvent, UserWithoutBlocks,
 };
+pub use repositories::Repositories;
 pub use scope::{DbScope, InvalidScopeError};
 pub use sequence::{SequenceNumber, deserialize_optional_sequence};
 pub use session::{

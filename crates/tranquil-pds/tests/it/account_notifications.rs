@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use tranquil_db_traits::{CommsChannel, CommsMessageType, OutboundMessage};
 use tranquil_types::{Did, Recipient};
 
-type Repos = tranquil_db::PostgresRepositories;
+type Repos = tranquil_db::Repositories;
 
 async fn set_prefs(
     client: &reqwest::Client,

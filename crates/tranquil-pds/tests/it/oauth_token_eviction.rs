@@ -68,7 +68,7 @@ fn make_token_data(did: &Did, token_id: &str, created_at: DateTime<Utc>) -> Toke
     }
 }
 
-async fn seed_tokens(repos: &tranquil_db::PostgresRepositories, tokens: &[TokenData]) {
+async fn seed_tokens(repos: &tranquil_db::Repositories, tokens: &[TokenData]) {
     futures::stream::iter(tokens)
         .for_each(|token| async move {
             repos

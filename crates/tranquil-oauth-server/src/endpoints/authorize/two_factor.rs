@@ -210,7 +210,7 @@ pub async fn authorize_2fa_post(
             );
         }
     };
-    if !tranquil_api::server::has_totp_enabled(&state, &did).await {
+    if !tranquil_accounts::mfa::has_totp_enabled(&state, &did).await {
         return json_error(
             StatusCode::BAD_REQUEST,
             "invalid_request",
@@ -228,7 +228,7 @@ pub async fn authorize_2fa_post(
         }
     };
     let totp_valid =
-        tranquil_api::server::verify_totp_or_backup_for_user(&state, &did, &form.code).await;
+        tranquil_accounts::mfa::verify_totp_or_backup_for_user(&state, &did, &form.code).await;
     if !totp_valid {
         return json_error(
             StatusCode::FORBIDDEN,
@@ -270,9 +270,12 @@ pub async fn authorize_2fa_post(
             .oauth
             .upsert_account_device(&did, &trust_device_id)
             .await;
-        let _ =
-            tranquil_api::server::trust_device(state.repos.oauth.as_ref(), &trust_device_id, &did)
-                .await;
+        let _ = tranquil_accounts::mfa::trust_device(
+            state.repos.oauth.as_ref(),
+            &trust_device_id,
+            &did,
+        )
+        .await;
     }
     consent_or_code(
         &state,
@@ -446,7 +449,7 @@ pub(crate) async fn begin_second_factor(
     if has_totp {
         let trusted = match device_cookie {
             Some(dev_id) => {
-                tranquil_api::server::is_device_trusted(state.repos.oauth.as_ref(), dev_id, did)
+                tranquil_accounts::mfa::is_device_trusted(state.repos.oauth.as_ref(), dev_id, did)
                     .await
             }
             None => false,
@@ -458,7 +461,7 @@ pub(crate) async fn begin_second_factor(
             .await;
         if trusted {
             if let Some(dev_id) = device_cookie {
-                let _ = tranquil_api::server::extend_device_trust(
+                let _ = tranquil_accounts::mfa::extend_device_trust(
                     state.repos.oauth.as_ref(),
                     dev_id,
                     did,

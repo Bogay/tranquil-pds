@@ -22,8 +22,7 @@ use tracing::warn;
 use tranquil_db_traits::{RepoEventType, SequencedEvent};
 use tranquil_types::Did;
 
-use crate::blockstore::BlocksSynced;
-use crate::fsync_order::PostBlockstoreHook;
+use crate::blockstore::{BlocksSynced, PostBlockstoreHook};
 use crate::io::StorageIO;
 
 use commit_loop::{

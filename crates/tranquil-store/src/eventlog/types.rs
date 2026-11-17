@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use tranquil_db_traits::SequenceNumber;
+pub use tranquil_io::TimestampMicros;
 
 pub const MAX_EVENT_PAYLOAD: u32 = u32::MAX;
 pub const DEFAULT_MAX_EVENT_PAYLOAD: u32 = 256 * 1024 * 1024;
@@ -197,31 +198,6 @@ impl std::fmt::Display for EventTypeTag {
             Self::SYNC => write!(f, "Sync"),
             _ => unreachable!("EventTypeTag invariant violated: raw value {}", self.0),
         }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-pub struct TimestampMicros(u64);
-
-impl TimestampMicros {
-    pub fn new(us: u64) -> Self {
-        Self(us)
-    }
-
-    pub fn raw(self) -> u64 {
-        self.0
-    }
-
-    pub fn now() -> Self {
-        let duration = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("system clock before unix epoch");
-        Self(
-            duration
-                .as_secs()
-                .saturating_mul(1_000_000)
-                .saturating_add(u64::from(duration.subsec_micros())),
-        )
     }
 }
 

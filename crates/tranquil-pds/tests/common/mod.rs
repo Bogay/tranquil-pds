@@ -26,7 +26,7 @@ static MOCK_OIDC: tokio::sync::OnceCell<mock_oidc::MockOidcProvider> =
 static TEST_DB_POOL: OnceLock<sqlx::PgPool> = OnceLock::new();
 static TEST_TEMP_DIR: OnceLock<PathBuf> = OnceLock::new();
 static CLUSTER: OnceLock<Vec<ServerInstance>> = OnceLock::new();
-static TEST_REPOS: OnceLock<Arc<tranquil_db::PostgresRepositories>> = OnceLock::new();
+static TEST_REPOS: OnceLock<Arc<tranquil_db::Repositories>> = OnceLock::new();
 static TEST_BLOCK_STORE: OnceLock<tranquil_pds::repo::AnyBlockStore> = OnceLock::new();
 static TEST_APP_STATE: OnceLock<AppState> = OnceLock::new();
 
@@ -609,9 +609,15 @@ async fn spawn_server(config: ServerConfig) -> ServerInstance {
     let mut state = match config.shared_state {
         Some(s) => s,
         None => match (config.pool, config.store_path) {
-            (Some(pool), _) => AppState::from_db(pool, CancellationToken::new()).await,
-            (None, Some(path)) => AppState::from_store_at(&path, CancellationToken::new()).await,
-            (None, None) => AppState::from_store(CancellationToken::new()).await,
+            (Some(pool), _) => {
+                tranquil_lifecycle::app_state::from_db(pool, CancellationToken::new()).await
+            }
+            (None, Some(path)) => {
+                tranquil_lifecycle::app_state::from_store_at(&path, CancellationToken::new()).await
+            }
+            (None, None) => {
+                tranquil_lifecycle::app_state::from_store(CancellationToken::new()).await
+            }
         },
     };
     state = state.with_rate_limiters(rate_limiters);
@@ -749,7 +755,9 @@ pub async fn spawn_cluster(pool: Option<sqlx::PgPool>, node_count: usize) -> Vec
                 uuid::Uuid::new_v4()
             ));
             std::fs::create_dir_all(&path).expect("failed to create cluster store dir");
-            Some(AppState::from_store_at(&path, CancellationToken::new()).await)
+            Some(
+                tranquil_lifecycle::app_state::from_store_at(&path, CancellationToken::new()).await,
+            )
         }
         false => None,
     };
@@ -991,14 +999,14 @@ pub async fn get_test_db_pool() -> &'static sqlx::PgPool {
 }
 
 #[allow(dead_code)]
-pub async fn get_test_repos() -> &'static Arc<tranquil_db::PostgresRepositories> {
+pub async fn get_test_repos() -> &'static Arc<tranquil_db::Repositories> {
     base_url().await;
     TEST_REPOS.get().expect("TEST_REPOS not initialized")
 }
 
 #[allow(dead_code)]
 pub async fn user_id_of(
-    repos: &tranquil_db::PostgresRepositories,
+    repos: &tranquil_db::Repositories,
     did: &tranquil_types::Did,
 ) -> uuid::Uuid {
     repos
@@ -1027,7 +1035,7 @@ pub async fn get_test_app_state() -> &'static AppState {
 
 #[allow(dead_code)]
 pub async fn flushed_max_seq(
-    repos: &tranquil_db::PostgresRepositories,
+    repos: &tranquil_db::Repositories,
 ) -> tranquil_db_traits::SequenceNumber {
     repos
         .repo
@@ -1039,7 +1047,7 @@ pub async fn flushed_max_seq(
 
 #[allow(dead_code)]
 pub async fn sequenced_event_for_did(
-    repos: &tranquil_db::PostgresRepositories,
+    repos: &tranquil_db::Repositories,
     baseline: tranquil_db_traits::SequenceNumber,
     did: &tranquil_types::Did,
 ) -> tranquil_db_traits::SequencedEvent {

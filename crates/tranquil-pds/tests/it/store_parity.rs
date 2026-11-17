@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use tranquil_db::PostgresRepositories;
+use tranquil_db::Repositories;
 use tranquil_db_traits::{
     Backlink, BacklinkPath, BlobStorageFuture, CommsChannel, CommsMessageType, OutboundMessage,
     RECORD_BLOB_REFS_COMPLETE_KEY,
@@ -10,7 +10,7 @@ use tranquil_storage::{BlobStorage, FilesystemBlobStorage};
 use tranquil_types::{AtUri, CidLink, Did, Handle, Nsid, Recipient, Rkey, Tid};
 use uuid::Uuid;
 
-async fn create_store_repos() -> Arc<PostgresRepositories> {
+async fn create_store_repos() -> Arc<Repositories> {
     let temp_dir = std::env::temp_dir().join(format!("tranquil-parity-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&temp_dir).expect("failed to create parity temp dir");
 
@@ -72,7 +72,7 @@ async fn create_store_repos() -> Arc<PostgresRepositories> {
 
     let client = MetastoreClient::<RealIO>::new(pool, Arc::clone(&event_log));
 
-    Arc::new(PostgresRepositories {
+    Arc::new(Repositories {
         pool: None,
         repo: Arc::new(client.clone()),
         backlink: Arc::new(client.clone()),
@@ -87,19 +87,19 @@ async fn create_store_repos() -> Arc<PostgresRepositories> {
     })
 }
 
-async fn create_pg_repos() -> Arc<PostgresRepositories> {
+async fn create_pg_repos() -> Arc<Repositories> {
     let db_url = crate::common::get_db_connection_string().await;
     let pool = sqlx::postgres::PgPoolOptions::new()
         .max_connections(5)
         .connect(&db_url)
         .await
         .expect("failed to connect for parity test");
-    Arc::new(PostgresRepositories::new(pool))
+    Arc::new(tranquil_db::postgres_repositories(pool))
 }
 
 struct ParityFixture {
-    pg: Arc<PostgresRepositories>,
-    store: Arc<PostgresRepositories>,
+    pg: Arc<Repositories>,
+    store: Arc<Repositories>,
 }
 
 impl ParityFixture {
@@ -141,7 +141,7 @@ fn test_at_uri(did: &Did, collection: &Nsid, rkey: &Rkey) -> AtUri {
     .unwrap()
 }
 
-async fn seed_user(repos: &PostgresRepositories, did: &Did, handle: &Handle) -> Uuid {
+async fn seed_user(repos: &Repositories, did: &Did, handle: &Handle) -> Uuid {
     let commit_cid = CidLink::from_cid(&crate::helpers::make_cid(did.as_str().as_bytes()));
     let input = tranquil_db_traits::CreatePasswordAccountInput {
         handle: handle.clone(),
@@ -178,7 +178,7 @@ async fn seed_repos(f: &ParityFixture, did: &Did, handle: &Handle) -> (Uuid, Uui
 }
 
 async fn seed_records(
-    repos: &PostgresRepositories,
+    repos: &Repositories,
     repo_id: Uuid,
     collection: &Nsid,
     records: &[(Rkey, CidLink)],
@@ -792,7 +792,7 @@ async fn parity_backlink_remove_by_repo() {
     assert_eq!(store_after.len(), 0);
 }
 
-async fn store_blob(repos: &PostgresRepositories, cid: &CidLink, mime: &str, size: i64, key: &str) {
+async fn store_blob(repos: &Repositories, cid: &CidLink, mime: &str, size: i64, key: &str) {
     repos
         .blob
         .upsert_blob(cid, mime, size, key, Box::pin(async { Ok(()) }))
@@ -800,7 +800,7 @@ async fn store_blob(repos: &PostgresRepositories, cid: &CidLink, mime: &str, siz
         .unwrap();
 }
 
-async fn reference_blobs(repos: &PostgresRepositories, uid: Uuid, did: &Did, cids: &[CidLink]) {
+async fn reference_blobs(repos: &Repositories, uid: Uuid, did: &Did, cids: &[CidLink]) {
     let refs: Vec<(AtUri, CidLink)> = cids
         .iter()
         .enumerate()

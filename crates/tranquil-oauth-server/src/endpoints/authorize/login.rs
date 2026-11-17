@@ -603,8 +603,9 @@ pub async fn authorize_post(
     if !password_valid {
         return show_login_error("Invalid identifier or password.", json_response);
     }
-    if tranquil_api::server::verification_blocks_login(&user.channel_verification) {
-        let resend_info = tranquil_api::server::auto_resend_verification(&state, &user.did).await;
+    if tranquil_accounts::verification::verification_blocks_login(&user.channel_verification) {
+        let resend_info =
+            tranquil_accounts::verification::auto_resend_verification(&state, &user.did).await;
         let handle = resend_info
             .as_ref()
             .map(|r| r.handle.to_string())
@@ -932,8 +933,9 @@ pub async fn authorize_select(
             );
         }
     };
-    if tranquil_api::server::verification_blocks_login(&user.channel_verification) {
-        let resend_info = tranquil_api::server::auto_resend_verification(&state, &did).await;
+    if tranquil_accounts::verification::verification_blocks_login(&user.channel_verification) {
+        let resend_info =
+            tranquil_accounts::verification::auto_resend_verification(&state, &did).await;
         return (
             StatusCode::FORBIDDEN,
             Json(serde_json::json!({

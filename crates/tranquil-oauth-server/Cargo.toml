@@ -6,7 +6,7 @@ license.workspace = true
 
 [dependencies]
 tranquil-pds = { workspace = true }
-tranquil-api = { workspace = true }
+tranquil-accounts = { workspace = true }
 tranquil-types = { workspace = true }
 tranquil-config = { workspace = true }
 tranquil-crypto = { workspace = true }

@@ -1,0 +1,29 @@
+[package]
+name = "tranquil-blockstore"
+description = "Content-addressed block storage engine for tranquil-pds"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tranquil-io = { workspace = true }
+
+bytes = { workspace = true }
+cid = { workspace = true }
+flume = "0.11"
+jacquard-repo = { workspace = true }
+multihash = { workspace = true }
+parking_lot = { workspace = true }
+rayon = "1"
+serde = { workspace = true }
+sha2 = { workspace = true }
+tokio = { workspace = true, features = ["sync", "rt", "time"] }
+tracing = { workspace = true }
+xxhash-rust = { version = "0.8", features = ["xxh3"] }
+
+[dev-dependencies]
+tranquil-io = { workspace = true, features = ["test-harness"] }
+postcard = { version = "1", features = ["alloc"] }
+proptest = "1"
+tempfile = "3"
+tokio = { workspace = true, features = ["sync", "rt-multi-thread", "macros", "time"] }

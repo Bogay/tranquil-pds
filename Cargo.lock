@@ -8187,7 +8187,183 @@ dependencies = [
 ]
 
 [[package]]
+name = "tranquil-accounts"
+version = "0.8.0"
+dependencies = [
+ "base64 0.22.1",
+ "bcrypt",
+ "bs58",
+ "chrono",
+ "cid",
+ "jacquard-common",
+ "jacquard-repo",
+ "k256",
+ "rand 0.8.8",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "tranquil-config",
+ "tranquil-db-traits",
+ "tranquil-pds",
+ "tranquil-types",
+ "uuid",
+]
+
+[[package]]
 name = "tranquil-api"
+version = "0.8.0"
+dependencies = [
+ "axum",
+ "tranquil-accounts",
+ "tranquil-api-admin",
+ "tranquil-api-bsky",
+ "tranquil-api-dashboard",
+ "tranquil-api-identity",
+ "tranquil-api-misc",
+ "tranquil-api-moderation",
+ "tranquil-api-repo",
+ "tranquil-api-server",
+ "tranquil-api-temp",
+ "tranquil-api-webhooks",
+ "tranquil-pds",
+]
+
+[[package]]
+name = "tranquil-api-admin"
+version = "0.8.0"
+dependencies = [
+ "axum",
+ "serde",
+ "serde_json",
+ "tracing",
+ "tranquil-accounts",
+ "tranquil-config",
+ "tranquil-db-traits",
+ "tranquil-pds",
+ "tranquil-types",
+ "uuid",
+]
+
+[[package]]
+name = "tranquil-api-bsky"
+version = "0.8.0"
+dependencies = [
+ "axum",
+ "chrono",
+ "http",
+ "serde",
+ "serde_json",
+ "tracing",
+ "tranquil-config",
+ "tranquil-pds",
+ "uuid",
+]
+
+[[package]]
+name = "tranquil-api-dashboard"
+version = "0.8.0"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "chrono",
+ "futures",
+ "http",
+ "image",
+ "qrcodegen",
+ "rand 0.8.8",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "subtle",
+ "tokio",
+ "tracing",
+ "tranquil-accounts",
+ "tranquil-config",
+ "tranquil-db-traits",
+ "tranquil-pds",
+ "tranquil-signal",
+ "tranquil-types",
+ "urlencoding",
+ "uuid",
+ "webauthn-rs",
+]
+
+[[package]]
+name = "tranquil-api-identity"
+version = "0.8.0"
+dependencies = [
+ "axum",
+ "chrono",
+ "http",
+ "k256",
+ "serde",
+ "serde_json",
+ "tracing",
+ "tranquil-accounts",
+ "tranquil-config",
+ "tranquil-db-traits",
+ "tranquil-pds",
+ "uuid",
+]
+
+[[package]]
+name = "tranquil-api-misc"
+version = "0.8.0"
+dependencies = [
+ "axum",
+ "serde",
+ "tracing",
+ "tranquil-config",
+ "tranquil-pds",
+]
+
+[[package]]
+name = "tranquil-api-moderation"
+version = "0.8.0"
+dependencies = [
+ "axum",
+ "chrono",
+ "serde",
+ "serde_json",
+ "tracing",
+ "tranquil-config",
+ "tranquil-pds",
+ "uuid",
+]
+
+[[package]]
+name = "tranquil-api-repo"
+version = "0.8.0"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "bytes",
+ "cid",
+ "futures",
+ "http",
+ "infer",
+ "ipld-core",
+ "jacquard-common",
+ "jacquard-repo",
+ "k256",
+ "multihash",
+ "serde",
+ "serde_ipld_dagcbor",
+ "serde_json",
+ "tracing",
+ "tranquil-config",
+ "tranquil-db-traits",
+ "tranquil-lexicon",
+ "tranquil-pds",
+ "tranquil-types",
+ "uuid",
+]
+
+[[package]]
+name = "tranquil-api-server"
 version = "0.8.0"
 dependencies = [
  "axum",
@@ -8195,42 +8371,56 @@ dependencies = [
  "base32",
  "base64 0.22.1",
  "bcrypt",
- "bs58",
- "bytes",
  "chrono",
  "cid",
- "ed25519-dalek",
  "futures",
- "hex",
  "http",
- "image",
- "infer",
- "ipld-core",
- "jacquard-common",
  "jacquard-repo",
  "k256",
  "multibase",
- "multihash",
- "qrcodegen",
  "rand 0.8.8",
- "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "tranquil-accounts",
+ "tranquil-config",
+ "tranquil-db-traits",
+ "tranquil-pds",
+ "tranquil-types",
+ "uuid",
+ "webauthn-rs",
+]
+
+[[package]]
+name = "tranquil-api-temp"
+version = "0.8.0"
+dependencies = [
+ "axum",
+ "cid",
+ "jacquard-repo",
  "serde",
  "serde_ipld_dagcbor",
  "serde_json",
- "sha2 0.10.9",
- "subtle",
- "thiserror 2.0.21",
- "tokio",
+ "tracing",
+ "tranquil-pds",
+ "tranquil-types",
+]
+
+[[package]]
+name = "tranquil-api-webhooks"
+version = "0.8.0"
+dependencies = [
+ "axum",
+ "ed25519-dalek",
+ "hex",
+ "serde",
+ "serde_json",
  "tracing",
  "tranquil-config",
  "tranquil-db-traits",
- "tranquil-lexicon",
  "tranquil-pds",
- "tranquil-signal",
  "tranquil-types",
- "urlencoding",
- "uuid",
- "webauthn-rs",
 ]
 
 [[package]]
@@ -8256,6 +8446,28 @@ dependencies = [
  "tranquil-types",
  "urlencoding",
  "uuid",
+]
+
+[[package]]
+name = "tranquil-blockstore"
+version = "0.8.0"
+dependencies = [
+ "bytes",
+ "cid",
+ "flume 0.11.1",
+ "jacquard-repo",
+ "multihash",
+ "parking_lot",
+ "postcard",
+ "proptest",
+ "rayon",
+ "serde",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tranquil-io",
+ "xxhash-rust",
 ]
 
 [[package]]
@@ -8373,6 +8585,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "tranquil-io"
+version = "0.8.0"
+dependencies = [
+ "memmap2",
+ "serde",
+ "tempfile",
+]
+
+[[package]]
 name = "tranquil-lexicon"
 version = "0.8.0"
 dependencies = [
@@ -8390,6 +8611,33 @@ dependencies = [
  "tranquil-types",
  "unicode-segmentation",
  "wiremock",
+]
+
+[[package]]
+name = "tranquil-lifecycle"
+version = "0.8.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "cid",
+ "futures",
+ "ipld-core",
+ "jacquard-repo",
+ "parking_lot",
+ "serde_ipld_dagcbor",
+ "sqlx",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tranquil-config",
+ "tranquil-db",
+ "tranquil-db-traits",
+ "tranquil-pds",
+ "tranquil-signal",
+ "tranquil-store",
+ "tranquil-types",
+ "uuid",
+ "xxhash-rust",
 ]
 
 [[package]]
@@ -8439,7 +8687,7 @@ dependencies = [
  "subtle",
  "tokio",
  "tracing",
- "tranquil-api",
+ "tranquil-accounts",
  "tranquil-config",
  "tranquil-crypto",
  "tranquil-db-traits",
@@ -8520,13 +8768,16 @@ dependencies = [
  "tracing-subscriber",
  "tranquil-api",
  "tranquil-auth",
+ "tranquil-blockstore",
  "tranquil-cache",
  "tranquil-comms",
  "tranquil-config",
  "tranquil-db",
  "tranquil-db-traits",
  "tranquil-infra",
+ "tranquil-io",
  "tranquil-lexicon",
+ "tranquil-lifecycle",
  "tranquil-oauth",
  "tranquil-oauth-server",
  "tranquil-repo",
@@ -8635,6 +8886,7 @@ dependencies = [
  "tracing-subscriber",
  "tranquil-api",
  "tranquil-config",
+ "tranquil-lifecycle",
  "tranquil-oauth-server",
  "tranquil-pds",
  "tranquil-signal",
@@ -8701,7 +8953,6 @@ dependencies = [
  "k256",
  "libc",
  "lsm-tree",
- "memmap2",
  "multihash",
  "parking_lot",
  "postcard",
@@ -8722,8 +8973,10 @@ dependencies = [
  "toml 0.8.23",
  "tracing",
  "tracing-subscriber",
+ "tranquil-blockstore",
  "tranquil-db",
  "tranquil-db-traits",
+ "tranquil-io",
  "tranquil-oauth",
  "tranquil-store",
  "tranquil-types",

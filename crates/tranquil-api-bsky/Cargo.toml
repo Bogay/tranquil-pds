@@ -1,0 +1,21 @@
+[package]
+name = "tranquil-api-bsky"
+description = "app.bsky XRPC handlers that a PDS has to implement itself"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tranquil-pds = { workspace = true }
+tranquil-config = { workspace = true }
+
+axum = { workspace = true }
+chrono = { workspace = true }
+http = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+uuid = { workspace = true }
+
+[features]
+bsky = []

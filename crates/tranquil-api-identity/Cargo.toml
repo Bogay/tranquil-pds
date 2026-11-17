@@ -1,0 +1,21 @@
+[package]
+name = "tranquil-api-identity"
+description = "com.atproto.identity XRPC handlers and DID document routes for tranquil-pds"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tranquil-accounts = { workspace = true }
+tranquil-pds = { workspace = true }
+tranquil-config = { workspace = true }
+tranquil-db-traits = { workspace = true }
+
+axum = { workspace = true }
+chrono = { workspace = true }
+http = { workspace = true }
+k256 = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+uuid = { workspace = true }

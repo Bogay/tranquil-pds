@@ -246,7 +246,7 @@ pub async fn begin_repo_write(
 pub async fn repair_repo_structure(
     state: &AppState,
     user_id: Uuid,
-) -> Result<tranquil_store::blockstore::RepairOutcome, ApiError> {
+) -> Result<tranquil_blockstore::RepairOutcome, ApiError> {
     let _write_lock = state.repo_write_locks.lock(user_id).await;
 
     let root_cid_str = state

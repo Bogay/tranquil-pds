@@ -162,7 +162,7 @@ pub async fn register_complete(
 
     let login_blocked = match state.repos.user.get_session_info_by_did(&did).await {
         Ok(Some(info)) => {
-            tranquil_api::server::verification_blocks_login(&info.channel_verification)
+            tranquil_accounts::verification::verification_blocks_login(&info.channel_verification)
         }
         Ok(None) => {
             return (
@@ -192,7 +192,8 @@ pub async fn register_complete(
     };
 
     if login_blocked {
-        let resend_info = tranquil_api::server::auto_resend_verification(&state, &did).await;
+        let resend_info =
+            tranquil_accounts::verification::auto_resend_verification(&state, &did).await;
         return (
             StatusCode::FORBIDDEN,
             Json(serde_json::json!({

@@ -440,7 +440,7 @@ pub async fn delegation_totp_verify(
     };
 
     let totp_valid =
-        tranquil_api::server::verify_totp_or_backup_for_user(&state, &controller_did, &form.code)
+        tranquil_accounts::mfa::verify_totp_or_backup_for_user(&state, &controller_did, &form.code)
             .await;
     if !totp_valid {
         return DelegationAuthResponse::totp_error("Invalid TOTP code");
