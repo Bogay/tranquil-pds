@@ -5,8 +5,8 @@ use futures::StreamExt;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 use tranquil_oauth::{
-    AuthorizationRequestParameters, ClientAuth, CodeChallengeMethod, ResponseType, TokenData,
-    TokenId,
+    AuthorizationRequestParameters, CodeChallengeMethod, ResponseType, TokenData, TokenId,
+    VerifiedClientAuth,
 };
 use tranquil_types::Did;
 
@@ -44,7 +44,7 @@ fn make_token_data(did: &Did, token_id: &str, created_at: DateTime<Utc>) -> Toke
         updated_at: created_at,
         expires_at: created_at + Duration::hours(1),
         client_id: client_id.clone(),
-        client_auth: ClientAuth::None,
+        client_auth: Some(VerifiedClientAuth::None),
         device_id: None,
         parameters: AuthorizationRequestParameters {
             response_type: ResponseType::Code,

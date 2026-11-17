@@ -4,7 +4,7 @@ use chrono::{Duration, Utc};
 use serde::{Deserialize, Serialize};
 use tranquil_pds::oauth::{
     AuthStage, AuthorizationRequestParameters, ClientAuth, CodeChallengeMethod, OAuthError, Prompt,
-    RequestData, RequestId, ResponseMode, ResponseType,
+    RequestData, RequestId, ResponseMode, ResponseType, verify_client_auth,
 };
 use tranquil_pds::rate_limit::{OAuthParLimit, OAuthRateLimited};
 use tranquil_pds::state::AppState;
@@ -82,7 +82,12 @@ pub async fn pushed_authorization_request(
     let client_cache = &state.client_metadata_cache;
     let client_metadata = client_cache.get(&request.client_id).await?;
     client_cache.validate_redirect_uri(&client_metadata, &request.redirect_uri)?;
-    let client_auth = determine_client_auth(&request)?;
+    let client_auth = verify_client_auth(
+        client_cache,
+        &client_metadata,
+        &determine_client_auth(&request)?,
+    )
+    .await?;
     let validated_scope = normalize_scope(&request.scope)?;
     let request_id = RequestId::generate();
     let expires_at = Utc::now() + Duration::seconds(PAR_EXPIRY_SECONDS);

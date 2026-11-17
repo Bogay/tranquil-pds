@@ -17,5 +17,5 @@ pub use types::{
     FlowNotAuthorized, FlowPending, JwkPublicKey, Jwks, OAuthClientMetadata, ParResponse, Prompt,
     ProtectedResourceMetadata, REGISTRATION_FLOW_EXTENDED_EXPIRY_SECS, RefreshToken,
     RefreshTokenState, RequestData, RequestId, ResponseMode, ResponseType, SessionId, TokenData,
-    TokenId, TokenRequest, TokenResponse,
+    TokenId, TokenRequest, TokenResponse, VerifiedClientAuth,
 };

@@ -8,8 +8,9 @@ use tranquil_db_traits::{
     TwoFactorChallenge,
 };
 use tranquil_oauth::{
-    AuthStage, AuthorizationRequestParameters, AuthorizedClientData, ClientAuth, DeviceData,
+    AuthStage, AuthorizationRequestParameters, AuthorizedClientData, DeviceData,
     REGISTRATION_FLOW_EXTENDED_EXPIRY_SECS, RequestData, SessionId as OAuthSessionId, TokenData,
+    VerifiedClientAuth,
 };
 use tranquil_types::{
     AuthorizationCode, ClientId, DPoPProofId, DeviceId, Did, RefreshToken, RequestId, TokenId,
@@ -47,7 +48,7 @@ impl PostgresOAuthRepository {
 #[async_trait]
 impl OAuthRepository for PostgresOAuthRepository {
     async fn create_token(&self, data: &TokenData) -> Result<TokenFamilyId, DbError> {
-        let client_auth_json = to_json(&data.client_auth)?;
+        let client_auth_json = data.client_auth.as_ref().map(to_json).transpose()?;
         let parameters_json = to_json(&data.parameters)?;
         let row = sqlx::query!(
             r#"
@@ -102,7 +103,7 @@ impl OAuthRepository for PostgresOAuthRepository {
                 updated_at: r.updated_at,
                 expires_at: r.expires_at,
                 client_id: ClientId::from(r.client_id),
-                client_auth: from_json(r.client_auth)?,
+                client_auth: r.client_auth.map(from_json).transpose()?,
                 device_id: r.device_id.map(DeviceId::from),
                 parameters: from_json(r.parameters)?,
                 details: r.details,
@@ -148,7 +149,7 @@ impl OAuthRepository for PostgresOAuthRepository {
                     updated_at: r.updated_at,
                     expires_at: r.expires_at,
                     client_id: ClientId::from(r.client_id),
-                    client_auth: from_json(r.client_auth)?,
+                    client_auth: r.client_auth.map(from_json).transpose()?,
                     device_id: r.device_id.map(DeviceId::from),
                     parameters: from_json(r.parameters)?,
                     details: r.details,
@@ -172,18 +173,21 @@ impl OAuthRepository for PostgresOAuthRepository {
         old_refresh_token: &RefreshToken,
         new_refresh_token: &RefreshToken,
         new_expires_at: DateTime<Utc>,
+        client_auth: &VerifiedClientAuth,
     ) -> Result<bool, DbError> {
+        let client_auth_json = to_json(client_auth)?;
         let mut tx = self.pool.begin().await.map_err(map_sqlx_error)?;
         let rotated = sqlx::query!(
             r#"
             UPDATE oauth_token
-            SET current_refresh_token = $3, expires_at = $4, updated_at = NOW()
+            SET current_refresh_token = $3, expires_at = $4, client_auth = $5, updated_at = NOW()
             WHERE id = $1 AND current_refresh_token = $2
             "#,
             old_db_id.as_i32(),
             old_refresh_token.as_str(),
             new_refresh_token.as_str(),
-            new_expires_at
+            new_expires_at,
+            client_auth_json
         )
         .execute(&mut *tx)
         .await
@@ -275,7 +279,7 @@ impl OAuthRepository for PostgresOAuthRepository {
                     updated_at: r.updated_at,
                     expires_at: r.expires_at,
                     client_id: ClientId::from(r.client_id),
-                    client_auth: from_json(r.client_auth)?,
+                    client_auth: r.client_auth.map(from_json).transpose()?,
                     device_id: r.device_id.map(DeviceId::from),
                     parameters: from_json(r.parameters)?,
                     details: r.details,
@@ -410,7 +414,7 @@ impl OAuthRepository for PostgresOAuthRepository {
         .map_err(map_sqlx_error)?;
         match row {
             Some(r) => {
-                let client_auth: Option<ClientAuth> = match r.client_auth {
+                let client_auth: Option<VerifiedClientAuth> = match r.client_auth {
                     Some(v) => Some(from_json(v)?),
                     None => None,
                 };
@@ -512,7 +516,7 @@ impl OAuthRepository for PostgresOAuthRepository {
         .map_err(map_sqlx_error)?;
         match row {
             Some(r) => {
-                let client_auth: Option<ClientAuth> = match r.client_auth {
+                let client_auth: Option<VerifiedClientAuth> = match r.client_auth {
                     Some(v) => Some(from_json(v)?),
                     None => None,
                 };

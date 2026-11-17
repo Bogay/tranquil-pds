@@ -26,7 +26,7 @@ use tranquil_db_traits::{
 };
 use tranquil_oauth::{
     AuthStage, AuthorizationRequestParameters, AuthorizedClientData, DeviceData, Prompt,
-    RequestData, TokenData,
+    RequestData, TokenData, VerifiedClientAuth,
 };
 use tranquil_types::{
     AuthorizationCode, ClientId, DPoPProofId, DeviceId, Did, Handle, RefreshToken, RequestId,
@@ -119,7 +119,12 @@ impl OAuthOps {
             updated_at: DateTime::from_timestamp_millis(v.updated_at_ms).unwrap_or_default(),
             expires_at: DateTime::from_timestamp_millis(v.expires_at_ms).unwrap_or_default(),
             client_id: tranquil_types::ClientId::from(v.client_id.clone()),
-            client_auth: tranquil_oauth::ClientAuth::None,
+            client_auth: v
+                .client_auth_json
+                .as_ref()
+                .map(|j| serde_json::from_str(j))
+                .transpose()
+                .map_err(|_| MetastoreError::CorruptData("corrupt oauth client_auth"))?,
             device_id: None,
             parameters: serde_json::from_str(&v.parameters_json)
                 .unwrap_or_else(|_| default_parameters(&v.client_id)),
@@ -259,6 +264,9 @@ impl OAuthOps {
             updated_at_ms: now_ms,
             parameters_json: serde_json::to_string(&data.parameters).unwrap_or_default(),
             controller_did: data.controller_did.as_ref().map(|d| d.to_string()),
+            client_auth_json: data.client_auth.as_ref().map(|ca| {
+                serde_json::to_string(ca).expect("VerifiedClientAuth serialization cannot fail")
+            }),
         };
 
         let index = TokenIndexValue {
@@ -368,6 +376,7 @@ impl OAuthOps {
         old_refresh_token: &RefreshToken,
         new_refresh_token: &RefreshToken,
         new_expires_at: DateTime<Utc>,
+        client_auth: &VerifiedClientAuth,
     ) -> Result<bool, MetastoreError> {
         let Some((user_hash, mut token)) = self.lookup_by_family_id(old_db_id.as_i32())? else {
             return Ok(false);
@@ -380,6 +389,10 @@ impl OAuthOps {
         token.refresh_token = new_refresh_token.as_str().to_owned();
         token.expires_at_ms = new_expires_at.timestamp_millis();
         token.updated_at_ms = Utc::now().timestamp_millis();
+        token.client_auth_json = Some(
+            serde_json::to_string(client_auth)
+                .expect("VerifiedClientAuth serialization cannot fail"),
+        );
 
         let index = TokenIndexValue {
             user_hash: user_hash.raw(),
@@ -1721,5 +1734,53 @@ mod tests {
             ops.update_authorization_request(&request_id, &owner, None, None, &code)
                 .unwrap()
         );
+    }
+
+    #[test]
+    fn rotation_records_client_auth() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let ms = Metastore::open(dir.path(), MetastoreConfig::default()).expect("open metastore");
+        let ops = ms.oauth_ops();
+        let refresh_token = RefreshToken::generate();
+        let now = Utc::now();
+        let family_id = ops
+            .create_token(&TokenData {
+                did: did("did:plc:owner"),
+                token_id: TokenId::generate(),
+                created_at: now,
+                updated_at: now,
+                expires_at: now + chrono::Duration::days(1),
+                client_id: ClientId::new("https://client.example"),
+                client_auth: None,
+                device_id: None,
+                parameters: default_parameters("https://client.example"),
+                details: None,
+                code: None,
+                current_refresh_token: Some(refresh_token.clone()),
+                scope: None,
+                controller_did: None,
+            })
+            .unwrap();
+        let client_auth = VerifiedClientAuth::PrivateKeyJwt {
+            kid: Some("key-1".to_owned()),
+            alg: "ES256".to_owned(),
+            jkt: "thumbprint".to_owned(),
+        };
+        let new_refresh_token = RefreshToken::generate();
+        assert!(
+            ops.rotate_token(
+                family_id,
+                &refresh_token,
+                &new_refresh_token,
+                now + chrono::Duration::days(1),
+                &client_auth,
+            )
+            .unwrap()
+        );
+        let (_, token) = ops
+            .get_token_by_refresh_token(&new_refresh_token)
+            .unwrap()
+            .unwrap();
+        assert_eq!(token.client_auth, Some(client_auth));
     }
 }

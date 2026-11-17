@@ -18,8 +18,8 @@ pub use tranquil_oauth::{
     OAuthClientMetadata, OAuthError, ParResponse, Prompt, ProtectedResourceMetadata,
     REGISTRATION_FLOW_EXTENDED_EXPIRY_SECS, RefreshToken, RefreshTokenState, RequestData,
     RequestId, ResponseMode, ResponseType, SessionId, TokenData, TokenId, TokenRequest,
-    TokenResponse, compute_access_token_hash, compute_jwk_thumbprint, compute_pkce_challenge,
-    verify_client_auth,
+    TokenResponse, VerifiedClientAuth, compute_access_token_hash, compute_jwk_thumbprint,
+    compute_pkce_challenge, verify_client_auth,
 };
 
 pub use permission_set_resolver::expand_scopes;

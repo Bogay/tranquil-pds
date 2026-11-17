@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::OAuthError;
-use crate::types::ClientAuth;
+use crate::types::{ClientAuth, VerifiedClientAuth};
 use tranquil_infra::cache_keys::{
     oauth_client_jwks_cooldown_key, oauth_client_jwks_key, oauth_client_meta_key,
 };
@@ -205,6 +205,23 @@ impl ClientMetadataCache {
         }
     }
 
+    pub async fn has_signing_key(
+        &self,
+        metadata: &ClientMetadata,
+        jkt: &str,
+    ) -> Result<bool, OAuthError> {
+        if metadata.jwks.is_none() && metadata.jwks_uri.is_none() {
+            return Ok(false);
+        }
+        if jwks_has_key(&self.get_jwks(metadata).await?, jkt) {
+            return Ok(true);
+        }
+        Ok(self
+            .refresh_jwks(metadata)
+            .await?
+            .is_some_and(|fresh| jwks_has_key(&fresh, jkt)))
+    }
+
     async fn fetch_and_store_jwks(
         &self,
         jwks_uri: &JwksUri,
@@ -393,10 +410,10 @@ pub async fn verify_client_auth(
     cache: &ClientMetadataCache,
     metadata: &ClientMetadata,
     client_auth: &ClientAuth,
-) -> Result<(), OAuthError> {
+) -> Result<VerifiedClientAuth, OAuthError> {
     let expected_method = metadata.auth_method();
     match (expected_method, client_auth) {
-        ("none", ClientAuth::None) => Ok(()),
+        ("none", ClientAuth::None) => Ok(VerifiedClientAuth::None),
         ("none", _) => Err(OAuthError::InvalidClient(
             "Client is configured for no authentication, but credentials were provided".to_string(),
         )),
@@ -423,7 +440,7 @@ async fn verify_private_key_jwt_async(
     cache: &ClientMetadataCache,
     metadata: &ClientMetadata,
     client_assertion: &str,
-) -> Result<(), OAuthError> {
+) -> Result<VerifiedClientAuth, OAuthError> {
     use base64::{
         Engine as _,
         engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
@@ -519,15 +536,20 @@ async fn verify_private_key_jwt_async(
         .decode(parts[2])
         .map_err(|_| OAuthError::InvalidClient("Invalid signature encoding".to_string()))?;
     let jwks = cache.get_jwks(metadata).await?;
-    match verify_assertion_signature(&jwks, kid, alg, &signing_input, &signature_bytes) {
-        Ok(()) => Ok(()),
+    let jkt = match verify_assertion_signature(&jwks, kid, alg, &signing_input, &signature_bytes) {
+        Ok(jkt) => Ok(jkt),
         Err(cached_failure) => match cache.refresh_jwks(metadata).await {
             Ok(Some(fresh)) => {
                 verify_assertion_signature(&fresh, kid, alg, &signing_input, &signature_bytes)
             }
             Ok(None) | Err(_) => Err(cached_failure),
         },
-    }
+    }?;
+    Ok(VerifiedClientAuth::PrivateKeyJwt {
+        kid: kid.map(str::to_string),
+        alg: alg.to_string(),
+        jkt,
+    })
 }
 
 fn verify_assertion_signature(
@@ -536,7 +558,7 @@ fn verify_assertion_signature(
     alg: &str,
     signing_input: &str,
     signature: &[u8],
-) -> Result<(), OAuthError> {
+) -> Result<String, OAuthError> {
     let keys = jwks
         .get("keys")
         .and_then(|k| k.as_array())
@@ -559,21 +581,22 @@ fn verify_assertion_signature(
             let key_alg = key.get("alg").and_then(|a| a.as_str());
             key_alg.is_none() || key_alg == Some(alg)
         })
-        .find_map(|key| {
+        .find(|key| {
             let kty = key.get("kty").and_then(|k| k.as_str()).unwrap_or("");
             match (alg, kty) {
-                ("ES256", "EC") => verify_es256(key, signing_input, signature).ok(),
-                ("ES384", "EC") => verify_es384(key, signing_input, signature).ok(),
+                ("ES256", "EC") => verify_es256(key, signing_input, signature).is_ok(),
+                ("ES384", "EC") => verify_es384(key, signing_input, signature).is_ok(),
                 ("RS256" | "RS384" | "RS512", "RSA") => {
-                    verify_rsa(alg, key, signing_input, signature).ok()
+                    verify_rsa(alg, key, signing_input, signature).is_ok()
                 }
-                ("EdDSA", "OKP") => verify_eddsa(key, signing_input, signature).ok(),
-                _ => None,
+                ("EdDSA", "OKP") => verify_eddsa(key, signing_input, signature).is_ok(),
+                _ => false,
             }
         })
         .ok_or_else(|| {
             OAuthError::InvalidClient("client_assertion signature verification failed".to_string())
         })
+        .and_then(jwk_thumbprint)
 }
 
 fn verify_es256(
@@ -710,4 +733,67 @@ fn verify_eddsa(
     verifying_key
         .verify(signing_input.as_bytes(), &sig)
         .map_err(|_| OAuthError::InvalidClient("EdDSA signature verification failed".to_string()))
+}
+
+fn jwk_thumbprint(key: &serde_json::Value) -> Result<String, OAuthError> {
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+    use sha2::{Digest, Sha256};
+    let member = |name: &str| {
+        key.get(name)
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| OAuthError::InvalidClient(format!("Missing {name} in client JWK")))
+    };
+    let canonical = match member("kty")? {
+        "EC" => format!(
+            r#"{{"crv":"{}","kty":"EC","x":"{}","y":"{}"}}"#,
+            member("crv")?,
+            member("x")?,
+            member("y")?
+        ),
+        "OKP" => format!(
+            r#"{{"crv":"{}","kty":"OKP","x":"{}"}}"#,
+            member("crv")?,
+            member("x")?
+        ),
+        "RSA" => format!(
+            r#"{{"e":"{}","kty":"RSA","n":"{}"}}"#,
+            member("e")?,
+            member("n")?
+        ),
+        kty => {
+            return Err(OAuthError::InvalidClient(format!(
+                "Unsupported client JWK type: {kty}"
+            )));
+        }
+    };
+    Ok(URL_SAFE_NO_PAD.encode(Sha256::digest(canonical.as_bytes())))
+}
+
+fn jwks_has_key(jwks: &serde_json::Value, jkt: &str) -> bool {
+    jwks.get("keys")
+        .and_then(|k| k.as_array())
+        .is_some_and(|keys| {
+            keys.iter()
+                .any(|key| jwk_thumbprint(key).is_ok_and(|thumbprint| thumbprint == jkt))
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn jwk_thumbprint_matches_rfc7638_example() {
+        let key = serde_json::json!({
+            "kty": "RSA",
+            "n": "0vx7agoebGcQSuuPiLJXZptN9nndrQmbXEps2aiAFbWhM78LhWx4cbbfAAtVT86zwu1RK7aPFFxuhDR1L6tSoc_BJECPebWKRXjBZCiFV4n3oknjhMstn64tZ_2W-5JsGY4Hc5n9yBXArwl93lqt7_RN5w6Cf0h4QyQ5v-65YGjQR0_FDW2QvzqY368QQMicAtaSqzs8KJZgnYb9c7d0zgdAZHzu6qMQvRL5hajrn1n91CbOpbISD08qNLyrdkt-bFTWhAI4vMQFh6WeZu0fM4lFd2NcRwr3XPksINHaQ-G_xBniIqbw0Ls1jF44-csFCur-kEgU8awapJzKnqDKgw",
+            "e": "AQAB",
+            "alg": "RS256",
+            "kid": "2011-04-29",
+        });
+        assert_eq!(
+            jwk_thumbprint(&key).unwrap(),
+            "NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs"
+        );
+    }
 }

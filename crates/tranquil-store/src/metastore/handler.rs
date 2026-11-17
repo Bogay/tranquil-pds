@@ -28,7 +28,9 @@ use tranquil_db_traits::{
     UserVerificationInfo, UserWithKey, UserWithoutBlocks, ValidatedInviteCode,
     WebauthnChallengeType,
 };
-use tranquil_oauth::{AuthStage, AuthorizedClientData, DeviceData, RequestData, TokenData};
+use tranquil_oauth::{
+    AuthStage, AuthorizedClientData, DeviceData, RequestData, TokenData, VerifiedClientAuth,
+};
 use tranquil_types::{
     AtUri, AuthorizationCode, CidLink, ClientId, DPoPProofId, DeviceId, Did, Handle, InviteCode,
     Nsid, RefreshToken, RequestId, Rkey, Tid, TokenId,
@@ -2115,6 +2117,7 @@ pub enum OAuthRequest {
         old_refresh_token: RefreshToken,
         new_refresh_token: RefreshToken,
         new_expires_at: DateTime<Utc>,
+        client_auth: VerifiedClientAuth,
         tx: Tx<bool>,
     },
     CheckRefreshTokenUsed {
@@ -4422,6 +4425,7 @@ fn dispatch_oauth<S: StorageIO>(state: &HandlerState<S>, req: OAuthRequest) {
             old_refresh_token,
             new_refresh_token,
             new_expires_at,
+            client_auth,
             tx,
         } => {
             let result = state
@@ -4432,6 +4436,7 @@ fn dispatch_oauth<S: StorageIO>(state: &HandlerState<S>, req: OAuthRequest) {
                     &old_refresh_token,
                     &new_refresh_token,
                     new_expires_at,
+                    &client_auth,
                 )
                 .map_err(metastore_to_db);
             let _ = tx.send(result);

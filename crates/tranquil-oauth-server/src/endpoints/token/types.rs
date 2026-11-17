@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use tranquil_pds::oauth::OAuthError;
+use tranquil_pds::oauth::{ClientAuth, OAuthError};
 use tranquil_types::{AuthorizationCode, RefreshToken};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -95,6 +95,29 @@ impl RequestClientAuth {
             Self::None { client_id }
             | Self::SecretPost { client_id, .. }
             | Self::PrivateKeyJwt { client_id, .. } => client_id.as_deref(),
+        }
+    }
+
+    pub fn to_client_auth(&self) -> Result<ClientAuth, OAuthError> {
+        match self {
+            Self::PrivateKeyJwt {
+                assertion,
+                assertion_type,
+                ..
+            } => {
+                if assertion_type != "urn:ietf:params:oauth:client-assertion-type:jwt-bearer" {
+                    return Err(OAuthError::InvalidClient(
+                        "Unsupported client_assertion_type".to_string(),
+                    ));
+                }
+                Ok(ClientAuth::PrivateKeyJwt {
+                    client_assertion: assertion.clone(),
+                })
+            }
+            Self::SecretPost { client_secret, .. } => Ok(ClientAuth::SecretPost {
+                client_secret: client_secret.clone(),
+            }),
+            Self::None { .. } => Ok(ClientAuth::None),
         }
     }
 }

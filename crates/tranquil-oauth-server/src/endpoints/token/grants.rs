@@ -1,14 +1,12 @@
 use super::helpers::{create_access_token_with_delegation, verify_pkce};
-use super::types::{
-    RequestClientAuth, TokenGrant, TokenResponse, TokenType, ValidatedTokenRequest,
-};
+use super::types::{TokenGrant, TokenResponse, TokenType, ValidatedTokenRequest};
 use axum::Json;
 use axum::http::{HeaderMap, Method};
 use chrono::{Duration, Utc};
 use tranquil_db_traits::{RefreshTokenLookup, TokenFamilyId};
 use tranquil_pds::config::AuthConfig;
 use tranquil_pds::oauth::{
-    AuthFlow, ClientAuth, DPoPVerifier, OAuthError, RefreshToken, TokenData, TokenId,
+    AuthFlow, DPoPVerifier, OAuthError, RefreshToken, TokenData, TokenId, VerifiedClientAuth,
     db::{enforce_token_limit_for_user, lookup_refresh_token},
     verify_client_auth,
 };
@@ -64,27 +62,13 @@ pub async fn handle_authorization_code_grant(
     let did = authorized.did.clone();
     let client_metadata_cache = &state.client_metadata_cache;
     let client_metadata = client_metadata_cache.get(&authorized.client_id).await?;
-    let client_auth = match &request.client_auth {
-        RequestClientAuth::PrivateKeyJwt {
-            assertion,
-            assertion_type,
-            ..
-        } => {
-            if assertion_type != "urn:ietf:params:oauth:client-assertion-type:jwt-bearer" {
-                return Err(OAuthError::InvalidClient(
-                    "Unsupported client_assertion_type".to_string(),
-                ));
-            }
-            ClientAuth::PrivateKeyJwt {
-                client_assertion: assertion.clone(),
-            }
-        }
-        RequestClientAuth::SecretPost { client_secret, .. } => ClientAuth::SecretPost {
-            client_secret: client_secret.clone(),
-        },
-        RequestClientAuth::None { .. } => ClientAuth::None,
-    };
-    verify_client_auth(client_metadata_cache, &client_metadata, &client_auth).await?;
+    let client_auth = verify_client_auth(
+        client_metadata_cache,
+        &client_metadata,
+        &request.client_auth.to_client_auth()?,
+    )
+    .await?;
+    ensure_client_auth_binding(authorized.client_auth.as_ref(), &client_auth)?;
     verify_pkce(&authorized.parameters.code_challenge, &code_verifier)?;
     if let Some(req_redirect_uri) = &redirect_uri
         && req_redirect_uri != &authorized.parameters.redirect_uri
@@ -181,8 +165,7 @@ pub async fn handle_authorization_code_grant(
         Some(resolved_scope.as_str()),
         controller_did.as_ref(),
     )?;
-    let stored_client_auth = authorized.client_auth.unwrap_or(ClientAuth::None);
-    let refresh_expiry_days = if matches!(stored_client_auth, ClientAuth::None) {
+    let refresh_expiry_days = if matches!(client_auth, VerifiedClientAuth::None) {
         REFRESH_TOKEN_EXPIRY_DAYS_PUBLIC
     } else {
         REFRESH_TOKEN_EXPIRY_DAYS_CONFIDENTIAL
@@ -196,7 +179,7 @@ pub async fn handle_authorization_code_grant(
         updated_at: now,
         expires_at: now + Duration::days(refresh_expiry_days),
         client_id: authorized.client_id.clone(),
-        client_auth: stored_client_auth,
+        client_auth: Some(client_auth),
         device_id: authorized.device_id.clone(),
         parameters: stored_parameters,
         details: None,
@@ -319,6 +302,21 @@ async fn revoke_reused_token_family(
     }
 }
 
+fn ensure_client_auth_binding(
+    initial: Option<&VerifiedClientAuth>,
+    current: &VerifiedClientAuth,
+) -> Result<(), OAuthError> {
+    // Only authed clients are bound, public clients can be upgraded to confidential clients.
+    match initial {
+        Some(bound @ VerifiedClientAuth::PrivateKeyJwt { .. }) if bound != current => {
+            Err(OAuthError::InvalidGrant(
+                "Client authentication key does not match the session".to_string(),
+            ))
+        }
+        _ => Ok(()),
+    }
+}
+
 pub async fn handle_refresh_token_grant(
     state: AppState,
     _headers: HeaderMap,
@@ -369,6 +367,30 @@ pub async fn handle_refresh_token_grant(
             ));
         }
     };
+    let client_metadata_cache = &state.client_metadata_cache;
+    let client_metadata = client_metadata_cache.get(&token_data.client_id).await?;
+    if let Some(VerifiedClientAuth::PrivateKeyJwt { jkt, .. }) = &token_data.client_auth
+        && !client_metadata_cache
+            .has_signing_key(&client_metadata, jkt)
+            .await?
+    {
+        state
+            .repos
+            .oauth
+            .delete_token_family(db_id)
+            .await
+            .map_err(tranquil_pds::oauth::db_err_to_oauth)?;
+        return Err(OAuthError::InvalidGrant(
+            "Client authentication key was removed, session revoked".to_string(),
+        ));
+    }
+    let client_auth = verify_client_auth(
+        client_metadata_cache,
+        &client_metadata,
+        &request.client_auth.to_client_auth()?,
+    )
+    .await?;
+    ensure_client_auth_binding(token_data.client_auth.as_ref(), &client_auth)?;
     let dpop_jkt = if let Some(proof) = &dpop_proof {
         let config = AuthConfig::get();
         let verifier = DPoPVerifier::new(config.dpop_secret().as_bytes());
@@ -402,7 +424,7 @@ pub async fn handle_refresh_token_grant(
         None
     };
     let new_refresh_token = RefreshToken::generate();
-    let refresh_expiry_days = if matches!(token_data.client_auth, ClientAuth::None) {
+    let refresh_expiry_days = if matches!(client_auth, VerifiedClientAuth::None) {
         REFRESH_TOKEN_EXPIRY_DAYS_PUBLIC
     } else {
         REFRESH_TOKEN_EXPIRY_DAYS_CONFIDENTIAL
@@ -411,7 +433,13 @@ pub async fn handle_refresh_token_grant(
     let rotated = state
         .repos
         .oauth
-        .rotate_token(db_id, &refresh_token, &new_refresh_token, new_expires_at)
+        .rotate_token(
+            db_id,
+            &refresh_token,
+            &new_refresh_token,
+            new_expires_at,
+            &client_auth,
+        )
         .await
         .map_err(tranquil_pds::oauth::db_err_to_oauth)?;
     if !rotated {

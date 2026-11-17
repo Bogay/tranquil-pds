@@ -26,7 +26,9 @@ use tranquil_db_traits::{
     UserResetCodeInfo, UserRow, UserSessionInfo, UserStatus, UserVerificationInfo, UserWithKey,
     UserWithoutBlocks, ValidatedInviteCode, WebauthnChallengeType,
 };
-use tranquil_oauth::{AuthStage, AuthorizedClientData, DeviceData, RequestData, TokenData};
+use tranquil_oauth::{
+    AuthStage, AuthorizedClientData, DeviceData, RequestData, TokenData, VerifiedClientAuth,
+};
 use tranquil_types::{
     AtIdentifier, AtUri, AuthorizationCode, CidLink, ClientId, DPoPProofId, DeviceId, Did, Handle,
     InviteCode, Jti, Nsid, PasswordHash, RefreshToken, RequestId, Rkey, Tid, TokenId,
@@ -2542,6 +2544,7 @@ impl<S: StorageIO + 'static> tranquil_db_traits::OAuthRepository for MetastoreCl
         old_refresh_token: &RefreshToken,
         new_refresh_token: &RefreshToken,
         new_expires_at: DateTime<Utc>,
+        client_auth: &VerifiedClientAuth,
     ) -> Result<bool, DbError> {
         let (tx, rx) = oneshot::channel();
         self.pool
@@ -2550,6 +2553,7 @@ impl<S: StorageIO + 'static> tranquil_db_traits::OAuthRepository for MetastoreCl
                 old_refresh_token: old_refresh_token.clone(),
                 new_refresh_token: new_refresh_token.clone(),
                 new_expires_at,
+                client_auth: client_auth.clone(),
                 tx,
             }))?;
         recv(rx).await

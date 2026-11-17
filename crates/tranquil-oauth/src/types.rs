@@ -49,6 +49,19 @@ pub enum ClientAuth {
     PrivateKeyJwt { client_assertion: String },
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "method")]
+pub enum VerifiedClientAuth {
+    #[serde(rename = "none")]
+    None,
+    #[serde(rename = "private_key_jwt")]
+    PrivateKeyJwt {
+        kid: Option<String>,
+        alg: String,
+        jkt: String,
+    },
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ResponseType {
@@ -126,7 +139,7 @@ pub struct AuthorizationRequestParameters {
 #[derive(Debug, Clone)]
 pub struct RequestData {
     pub client_id: ClientId,
-    pub client_auth: Option<ClientAuth>,
+    pub client_auth: Option<VerifiedClientAuth>,
     pub parameters: AuthorizationRequestParameters,
     pub expires_at: DateTime<Utc>,
     pub did: Option<Did>,
@@ -198,7 +211,9 @@ pub struct TokenData {
     pub updated_at: DateTime<Utc>,
     pub expires_at: DateTime<Utc>,
     pub client_id: ClientId,
-    pub client_auth: ClientAuth,
+    // `client_auth` does not exist on tokens that predate this change, but
+    // is always set on tokens created after this change.
+    pub client_auth: Option<VerifiedClientAuth>,
     pub device_id: Option<DeviceId>,
     pub parameters: AuthorizationRequestParameters,
     pub details: Option<JsonValue>,
@@ -310,7 +325,7 @@ pub struct Jwks {
 pub struct FlowPending {
     pub parameters: AuthorizationRequestParameters,
     pub client_id: ClientId,
-    pub client_auth: Option<ClientAuth>,
+    pub client_auth: Option<VerifiedClientAuth>,
     pub expires_at: DateTime<Utc>,
     pub controller_did: Option<Did>,
 }
@@ -319,7 +334,7 @@ pub struct FlowPending {
 pub struct FlowAuthenticated {
     pub parameters: AuthorizationRequestParameters,
     pub client_id: ClientId,
-    pub client_auth: Option<ClientAuth>,
+    pub client_auth: Option<VerifiedClientAuth>,
     pub expires_at: DateTime<Utc>,
     pub did: Did,
     pub device_id: Option<DeviceId>,
@@ -330,7 +345,7 @@ pub struct FlowAuthenticated {
 pub struct FlowAuthorized {
     pub parameters: AuthorizationRequestParameters,
     pub client_id: ClientId,
-    pub client_auth: Option<ClientAuth>,
+    pub client_auth: Option<VerifiedClientAuth>,
     pub expires_at: DateTime<Utc>,
     pub did: Did,
     pub device_id: Option<DeviceId>,

@@ -1,7 +1,9 @@
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use tranquil_oauth::{AuthStage, AuthorizedClientData, DeviceData, RequestData, TokenData};
+use tranquil_oauth::{
+    AuthStage, AuthorizedClientData, DeviceData, RequestData, TokenData, VerifiedClientAuth,
+};
 use tranquil_types::{
     AuthorizationCode, ClientId, DPoPProofId, DeviceId, Did, Handle, RefreshToken, RequestId,
     TokenId,
@@ -132,6 +134,7 @@ pub trait OAuthRepository: Send + Sync {
         old_refresh_token: &RefreshToken,
         new_refresh_token: &RefreshToken,
         new_expires_at: DateTime<Utc>,
+        client_auth: &VerifiedClientAuth,
     ) -> Result<bool, DbError>;
     async fn check_refresh_token_used(
         &self,

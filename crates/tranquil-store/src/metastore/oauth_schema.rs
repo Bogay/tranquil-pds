@@ -4,10 +4,10 @@ use smallvec::SmallVec;
 use super::encoding::KeyBuilder;
 use super::keys::{KeyTag, UserHash};
 
-const TOKEN_SCHEMA_VERSION: u8 = 2;
+const TOKEN_SCHEMA_VERSION: u8 = 3;
 const USED_REFRESH_SCHEMA_VERSION: u8 = 1;
 const TOKEN_INDEX_SCHEMA_VERSION: u8 = 1;
-const REQUEST_SCHEMA_VERSION: u8 = 2;
+const REQUEST_SCHEMA_VERSION: u8 = 3;
 const DEVICE_SCHEMA_VERSION: u8 = 1;
 const ACCOUNT_DEVICE_SCHEMA_VERSION: u8 = 1;
 const DPOP_JTI_SCHEMA_VERSION: u8 = 1;
@@ -29,6 +29,7 @@ pub struct OAuthTokenValue {
     pub updated_at_ms: i64,
     pub parameters_json: String,
     pub controller_did: Option<String>,
+    pub client_auth_json: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -47,7 +48,22 @@ struct OAuthTokenValueV1 {
     controller_did: Option<String>,
 }
 
-impl From<OAuthTokenValueV1> for OAuthTokenValue {
+#[derive(Deserialize)]
+struct OAuthTokenValueV2 {
+    family_id: i32,
+    did: String,
+    client_id: String,
+    token_id: String,
+    refresh_token: String,
+    scope: String,
+    expires_at_ms: i64,
+    created_at_ms: i64,
+    updated_at_ms: i64,
+    parameters_json: String,
+    controller_did: Option<String>,
+}
+
+impl From<OAuthTokenValueV1> for OAuthTokenValueV2 {
     fn from(v: OAuthTokenValueV1) -> Self {
         Self {
             family_id: v.family_id,
@@ -61,6 +77,25 @@ impl From<OAuthTokenValueV1> for OAuthTokenValue {
             updated_at_ms: v.updated_at_ms,
             parameters_json: v.parameters_json,
             controller_did: v.controller_did,
+        }
+    }
+}
+
+impl From<OAuthTokenValueV2> for OAuthTokenValue {
+    fn from(v: OAuthTokenValueV2) -> Self {
+        Self {
+            family_id: v.family_id,
+            did: v.did,
+            client_id: v.client_id,
+            token_id: v.token_id,
+            refresh_token: v.refresh_token,
+            scope: v.scope,
+            expires_at_ms: v.expires_at_ms,
+            created_at_ms: v.created_at_ms,
+            updated_at_ms: v.updated_at_ms,
+            parameters_json: v.parameters_json,
+            controller_did: v.controller_did,
+            client_auth_json: None,
         }
     }
 }
@@ -85,8 +120,12 @@ impl OAuthTokenValue {
         let (&version, payload) = rest.split_first()?;
         match version {
             TOKEN_SCHEMA_VERSION => postcard::from_bytes(payload).ok(),
+            2 => postcard::from_bytes::<OAuthTokenValueV2>(payload)
+                .ok()
+                .map(Self::from),
             1 => postcard::from_bytes::<OAuthTokenValueV1>(payload)
                 .ok()
+                .map(OAuthTokenValueV2::from)
                 .map(Self::from),
             _ => None,
         }
@@ -109,7 +148,7 @@ pub struct OAuthRequestValue {
 #[derive(Deserialize)]
 struct OAuthRequestValueV1 {
     client_id: String,
-    client_auth_json: Option<String>,
+    _client_auth_json: Option<String>,
     parameters_json: String,
     expires_at_ms: i64,
     did: Option<String>,
@@ -122,7 +161,7 @@ impl From<OAuthRequestValueV1> for OAuthRequestValue {
     fn from(v: OAuthRequestValueV1) -> Self {
         Self {
             client_id: v.client_id,
-            client_auth_json: v.client_auth_json,
+            client_auth_json: None,
             parameters_json: v.parameters_json,
             expires_at_ms: v.expires_at_ms,
             did: v.did,
@@ -154,6 +193,10 @@ impl OAuthRequestValue {
         let (&version, payload) = rest.split_first()?;
         match version {
             REQUEST_SCHEMA_VERSION => postcard::from_bytes(payload).ok(),
+            2 => postcard::from_bytes::<Self>(payload).ok().map(|v| Self {
+                client_auth_json: None,
+                ..v
+            }),
             1 => postcard::from_bytes::<OAuthRequestValueV1>(payload)
                 .ok()
                 .map(Self::from),
