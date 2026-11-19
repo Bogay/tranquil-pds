@@ -9,7 +9,8 @@ tranquil-pds = { workspace = true }
 tranquil-sync = { workspace = true }
 tranquil-api = { workspace = true }
 tranquil-oauth-server = { workspace = true }
-tranquil-lifecycle = { workspace = true }
+tranquil-scheduled-tasks = { workspace = true }
+tranquil-startup = { workspace = true }
 tranquil-config = { workspace = true }
 tranquil-signal = { workspace = true }
 
@@ -46,7 +47,7 @@ default = ["bsky", "frontend", "postgres", "s3", "valkey"]
 bsky = ["bsky-support", "tranquil-pds/bsky", "tranquil-api/bsky"]
 bsky-support = ["tranquil-pds/bsky-support", "tranquil-api/bsky-support"]
 frontend = ["tranquil-pds/frontend"]
-postgres = ["tranquil-lifecycle/postgres"]
+postgres = ["tranquil-startup/postgres"]
 s3 = ["tranquil-pds/s3"]
 valkey = ["tranquil-pds/valkey"]
 native-tls-roots = ["tranquil-pds/native-tls-roots"]

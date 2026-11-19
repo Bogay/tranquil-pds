@@ -5,7 +5,7 @@ use tranquil_db_traits::{
     RECORD_BLOB_REFS_COMPLETE_KEY,
 };
 use tranquil_pds::repo_write_lock::BlobLocks;
-use tranquil_pds::scheduled::collect_unreferenced_blobs;
+use tranquil_scheduled_tasks::collect_unreferenced_blobs;
 use tranquil_storage::{BlobStorage, FilesystemBlobStorage};
 use tranquil_types::{AtUri, CidLink, Did, Handle, Nsid, Recipient, Rkey, Tid};
 use uuid::Uuid;

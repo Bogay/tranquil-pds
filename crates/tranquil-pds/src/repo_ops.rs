@@ -1,6 +1,6 @@
 use crate::api::error::ApiError;
 use crate::cid_types::{CommitCid, RecordCid};
-use crate::repo::TrackingBlockStore;
+use crate::repo::{AnyBlockStore, TrackingBlockStore};
 use crate::state::AppState;
 use crate::types::{Did, Handle, Nsid, Rkey};
 use backon::{ExponentialBuilder, Retryable};
@@ -339,7 +339,7 @@ pub async fn repair_repo_structure(
         }
     }
 
-    let walk = crate::scheduled::collect_current_repo_blocks(&state.block_store, &current_root_cid)
+    let walk = collect_current_repo_blocks(&state.block_store, &current_root_cid)
         .await
         .map_err(|e| {
             error!("repair: re-walk for user_blocks backfill failed: {}", e);
@@ -1354,6 +1354,92 @@ pub async fn sequence_genesis_commit(
         )
         .await
         .map_err(|e| CommitError::DatabaseError(format!("genesis commit event: {}", e)))
+}
+
+// When a walk couldn't read every block,
+// what comes back is a subset of the reachable set
+// ...and the complement of a subset is *not* the unreachable set.
+// So callers check `is_complete` before they prune
+// or one unreadable block is enough to delete live rows.
+//
+// The count only covers a block that the store reports as missing or corrupt,
+// whereas a block whose bytes decode as neither commit or MST node ends
+// traversal without counting
+// so `is_complete` is necessary for a prune and not sufficient.
+pub struct RepoWalk {
+    pub block_cids: Vec<Vec<u8>>,
+    pub unreadable: usize,
+}
+
+impl RepoWalk {
+    pub fn is_complete(&self) -> bool {
+        self.unreadable == 0
+    }
+}
+
+pub async fn collect_current_repo_blocks(
+    block_store: &AnyBlockStore,
+    head_cid: &Cid,
+) -> anyhow::Result<RepoWalk> {
+    let mut block_cids: Vec<Vec<u8>> = Vec::new();
+    let mut to_visit = vec![*head_cid];
+    let mut visited = std::collections::HashSet::new();
+    let mut unreadable = 0usize;
+
+    while let Some(cid) = to_visit.pop() {
+        if visited.contains(&cid) {
+            continue;
+        }
+        visited.insert(cid);
+        block_cids.push(cid.to_bytes());
+
+        let block = match block_store.get(&cid).await {
+            Ok(Some(b)) => b,
+            Ok(None) => {
+                warn!(cid = %cid, "block missing during repo walk, so its subtree stays unvisited");
+                unreadable += 1;
+                continue;
+            }
+            Err(e) if crate::api::error::ApiError::detail_is_repo_corruption(&format!("{e:#}")) => {
+                warn!(cid = %cid, error = %format!("{e:#}"), "skipping corrupt block during repo walk");
+                unreadable += 1;
+                continue;
+            }
+            Err(e) => anyhow::bail!("Failed to get block {}: {:?}", cid, e),
+        };
+
+        if let Ok(commit) = Commit::from_cbor(&block) {
+            to_visit.push(commit.data);
+        } else if let Ok(Ipld::Map(ref obj)) = serde_ipld_dagcbor::from_slice::<Ipld>(&block) {
+            if let Some(Ipld::Link(left_cid)) = obj.get("l") {
+                to_visit.push(*left_cid);
+            }
+            if let Some(Ipld::List(entries)) = obj.get("e") {
+                to_visit.extend(
+                    entries
+                        .iter()
+                        .filter_map(|entry| match entry {
+                            Ipld::Map(entry_obj) => Some(entry_obj),
+                            _ => None,
+                        })
+                        .flat_map(|entry_obj| {
+                            [entry_obj.get("t"), entry_obj.get("v")]
+                                .into_iter()
+                                .flatten()
+                                .filter_map(|v| match v {
+                                    Ipld::Link(cid) => Some(*cid),
+                                    _ => None,
+                                })
+                        }),
+                );
+            }
+        }
+    }
+
+    Ok(RepoWalk {
+        block_cids,
+        unreadable,
+    })
 }
 
 #[cfg(test)]

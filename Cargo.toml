@@ -25,7 +25,8 @@ members = [
     "crates/tranquil-store",
     "crates/tranquil-io",
     "crates/tranquil-blockstore",
-    "crates/tranquil-lifecycle",
+    "crates/tranquil-startup",
+    "crates/tranquil-scheduled-tasks",
     "crates/tranquil-accounts",
     "crates/tranquil-api-server",
     "crates/tranquil-api-dashboard",
@@ -77,7 +78,8 @@ tranquil-api-misc = { path = "crates/tranquil-api-misc" }
 tranquil-accounts = { path = "crates/tranquil-accounts" }
 tranquil-signal = { path = "crates/tranquil-signal", features = ["fjall-store"] }
 tranquil-store = { path = "crates/tranquil-store" }
-tranquil-lifecycle = { path = "crates/tranquil-lifecycle" }
+tranquil-startup = { path = "crates/tranquil-startup" }
+tranquil-scheduled-tasks = { path = "crates/tranquil-scheduled-tasks" }
 tranquil-io = { path = "crates/tranquil-io" }
 tranquil-blockstore = { path = "crates/tranquil-blockstore" }
 

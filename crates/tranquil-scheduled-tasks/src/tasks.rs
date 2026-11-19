@@ -13,11 +13,11 @@ use tranquil_db_traits::{
 };
 use tranquil_pds::repo::AnyBlockStore;
 use tranquil_pds::repo_write_lock::BlobLocks;
-use tranquil_pds::scheduled::collect_unreferenced_blobs;
 use tranquil_pds::storage::BlobStorage;
 use tranquil_store::blockstore::CidBytes;
 use tranquil_types::{CidLink, Did};
 
+use crate::blob_gc::collect_unreferenced_blobs;
 use crate::bloom::BloomFilter;
 
 const BLOB_GC_GRACE_HOURS: i64 = 6;

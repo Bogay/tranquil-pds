@@ -105,7 +105,7 @@ async fn mst_blocks_survive_full_store_reopen() {
 
     let head_cid = cid::Cid::try_from(repo_root_str.as_str()).expect("invalid cid");
 
-    let walk = tranquil_pds::scheduled::collect_current_repo_blocks(block_store, &head_cid)
+    let walk = tranquil_pds::repo_ops::collect_current_repo_blocks(block_store, &head_cid)
         .await
         .expect("collect blocks");
     assert!(walk.is_complete(), "repo walk read every block it reached");

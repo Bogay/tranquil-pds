@@ -4,7 +4,7 @@ use cid::Cid;
 use jacquard_repo::mst::Mst;
 use jacquard_repo::storage::BlockStore;
 use tranquil_pds::repo::AnyBlockStore;
-use tranquil_pds::scheduled::{RepoCarError, generate_repo_car};
+use tranquil_pds::sync::car::{RepoCarError, generate_repo_car};
 use tranquil_store::blockstore::{BlockStoreConfig, GroupCommitConfig, TranquilBlockStore};
 
 const RECORD_COUNT: usize = 200;

@@ -8614,33 +8614,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tranquil-lifecycle"
-version = "0.8.0"
-dependencies = [
- "anyhow",
- "chrono",
- "cid",
- "futures",
- "ipld-core",
- "jacquard-repo",
- "parking_lot",
- "serde_ipld_dagcbor",
- "sqlx",
- "tokio",
- "tokio-util",
- "tracing",
- "tranquil-config",
- "tranquil-db",
- "tranquil-db-traits",
- "tranquil-pds",
- "tranquil-signal",
- "tranquil-store",
- "tranquil-types",
- "uuid",
- "xxhash-rust",
-]
-
-[[package]]
 name = "tranquil-oauth"
 version = "0.8.0"
 dependencies = [
@@ -8777,13 +8750,14 @@ dependencies = [
  "tranquil-infra",
  "tranquil-io",
  "tranquil-lexicon",
- "tranquil-lifecycle",
  "tranquil-oauth",
  "tranquil-oauth-server",
  "tranquil-repo",
  "tranquil-ripple",
+ "tranquil-scheduled-tasks",
  "tranquil-scopes",
  "tranquil-signal",
+ "tranquil-startup",
  "tranquil-storage",
  "tranquil-store",
  "tranquil-sync",
@@ -8839,6 +8813,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "tranquil-scheduled-tasks"
+version = "0.8.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "cid",
+ "futures",
+ "ipld-core",
+ "jacquard-repo",
+ "parking_lot",
+ "serde_ipld_dagcbor",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tranquil-config",
+ "tranquil-db-traits",
+ "tranquil-pds",
+ "tranquil-store",
+ "tranquil-types",
+ "uuid",
+ "xxhash-rust",
+]
+
+[[package]]
 name = "tranquil-scopes"
 version = "0.8.0"
 dependencies = [
@@ -8886,10 +8884,11 @@ dependencies = [
  "tracing-subscriber",
  "tranquil-api",
  "tranquil-config",
- "tranquil-lifecycle",
  "tranquil-oauth-server",
  "tranquil-pds",
+ "tranquil-scheduled-tasks",
  "tranquil-signal",
+ "tranquil-startup",
  "tranquil-sync",
 ]
 
@@ -8912,6 +8911,31 @@ dependencies = [
  "tracing",
  "tranquil-types",
  "url",
+ "uuid",
+]
+
+[[package]]
+name = "tranquil-startup"
+version = "0.8.0"
+dependencies = [
+ "anyhow",
+ "bytes",
+ "cid",
+ "futures",
+ "ipld-core",
+ "jacquard-repo",
+ "serde_ipld_dagcbor",
+ "sqlx",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tranquil-config",
+ "tranquil-db",
+ "tranquil-db-traits",
+ "tranquil-pds",
+ "tranquil-signal",
+ "tranquil-store",
+ "tranquil-types",
  "uuid",
 ]
 

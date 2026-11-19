@@ -212,7 +212,7 @@ pub async fn import_repo(
                     error!("Failed to update repo root: {:?}", e);
                     ApiError::InternalError(None)
                 })?;
-            match tranquil_pds::scheduled::collect_current_repo_blocks(
+            match tranquil_pds::repo_ops::collect_current_repo_blocks(
                 &state.block_store,
                 &new_root_cid,
             )

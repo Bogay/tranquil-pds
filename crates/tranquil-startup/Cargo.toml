@@ -1,0 +1,31 @@
+[package]
+name = "tranquil-startup"
+description = "Opens the storage backend, builds the tranquil-pds AppState and runs startup backfills"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tranquil-config = { workspace = true }
+tranquil-db = { workspace = true, features = ["postgres"] }
+tranquil-db-traits = { workspace = true }
+tranquil-pds = { workspace = true }
+tranquil-signal = { workspace = true }
+tranquil-store = { workspace = true }
+tranquil-types = { workspace = true }
+
+anyhow = { workspace = true }
+bytes = { workspace = true }
+cid = { workspace = true }
+futures = { workspace = true }
+ipld-core = { workspace = true }
+jacquard-repo = { workspace = true }
+serde_ipld_dagcbor = { workspace = true }
+sqlx = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+tracing = { workspace = true }
+uuid = { workspace = true }
+
+[features]
+postgres = ["tranquil-db/postgres"]

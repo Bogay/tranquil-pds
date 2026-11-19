@@ -609,15 +609,11 @@ async fn spawn_server(config: ServerConfig) -> ServerInstance {
     let mut state = match config.shared_state {
         Some(s) => s,
         None => match (config.pool, config.store_path) {
-            (Some(pool), _) => {
-                tranquil_lifecycle::app_state::from_db(pool, CancellationToken::new()).await
-            }
+            (Some(pool), _) => tranquil_startup::from_db(pool, CancellationToken::new()).await,
             (None, Some(path)) => {
-                tranquil_lifecycle::app_state::from_store_at(&path, CancellationToken::new()).await
+                tranquil_startup::from_store_at(&path, CancellationToken::new()).await
             }
-            (None, None) => {
-                tranquil_lifecycle::app_state::from_store(CancellationToken::new()).await
-            }
+            (None, None) => tranquil_startup::from_store(CancellationToken::new()).await,
         },
     };
     state = state.with_rate_limiters(rate_limiters);
@@ -755,9 +751,7 @@ pub async fn spawn_cluster(pool: Option<sqlx::PgPool>, node_count: usize) -> Vec
                 uuid::Uuid::new_v4()
             ));
             std::fs::create_dir_all(&path).expect("failed to create cluster store dir");
-            Some(
-                tranquil_lifecycle::app_state::from_store_at(&path, CancellationToken::new()).await,
-            )
+            Some(tranquil_startup::from_store_at(&path, CancellationToken::new()).await)
         }
         false => None,
     };

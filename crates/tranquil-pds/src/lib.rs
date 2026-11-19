@@ -21,7 +21,6 @@ pub mod rate_limit;
 pub mod repo;
 pub mod repo_ops;
 pub mod repo_write_lock;
-pub mod scheduled;
 pub mod sso;
 pub mod state;
 pub mod storage;
