@@ -5,7 +5,7 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 
 use crate::error::ScopeParseError;
-use crate::scope::{RepoScope, Scope};
+use crate::scope::{AccountAction, AccountAttr, RepoAction, RepoScope, Scope, Transition};
 use crate::scope_set::{ScopeSet, parse_each, write_joined};
 use crate::set::NonEmptySet;
 
@@ -128,16 +128,26 @@ impl DelegationScopeSet {
     }
 
     pub fn coverage(&self, requested: &Scope) -> Coverage {
-        coverage(self.0.iter(), requested)
+        match requested {
+            Scope::Transition(transition) if self.grants(*transition) => Coverage::Full,
+            _ => coverage(self.0.iter(), requested),
+        }
     }
 
-    pub fn spec_scopes(&self) -> ScopeSet {
-        self.0
-            .iter()
-            .fold(ScopeSet::atproto(), |scopes, scope| match scope {
-                DelegationScope::Spec(scope) => scopes.with(scope.clone()),
-                DelegationScope::RpcAll => scopes,
-            })
+    fn grants(&self, transition: Transition) -> bool {
+        let rpc_all = self.0.contains(&DelegationScope::RpcAll);
+        match transition {
+            Transition::Generic => {
+                rpc_all
+                    && self.coverage(&Scope::repo_any(RepoAction::all())) == Coverage::Full
+                    && self.coverage(&Scope::blob_any()) == Coverage::Full
+            }
+            Transition::ChatBsky => rpc_all,
+            Transition::Email => {
+                self.coverage(&Scope::account(AccountAttr::Email, AccountAction::Read))
+                    == Coverage::Full
+            }
+        }
     }
 
     pub fn intersect(&self, requested: &ScopeSet) -> ScopeSet {
@@ -186,6 +196,24 @@ mod tests {
 
     fn scope(text: &str) -> Scope {
         text.parse().unwrap()
+    }
+
+    #[test]
+    fn transition_scopes_need_rpc_all() {
+        use DelegationScope::{RpcAll, Spec};
+
+        let generic = Scope::Transition(Transition::Generic);
+        let chat = Scope::Transition(Transition::ChatBsky);
+        let writes = Spec(Scope::repo_any(RepoAction::all()));
+        let blobs = Spec(Scope::blob_any());
+
+        let with_rpc = DelegationScopeSet::from_iter([writes.clone(), blobs.clone(), RpcAll]);
+        assert_eq!(with_rpc.coverage(&generic), Coverage::Full);
+        assert_eq!(with_rpc.coverage(&chat), Coverage::Full);
+
+        let without_rpc = DelegationScopeSet::from_iter([writes, blobs]);
+        assert_eq!(without_rpc.coverage(&generic), Coverage::Withheld);
+        assert_eq!(without_rpc.coverage(&chat), Coverage::Withheld);
     }
 
     #[test]

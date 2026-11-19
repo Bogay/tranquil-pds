@@ -130,7 +130,10 @@ pub async fn create_app_password(
             )),
             Err(missing) => Err(ApiError::InvalidScopes(missing.to_string())),
         })
-        .transpose()?;
+        .transpose()?
+        .unwrap_or_else(|| {
+            tranquil_pds::auth::legacy_session_scopes(input.privileged != Some(false))
+        });
 
     let (final_scopes, controller_did) = if let Some(ref controller) = auth.controller_did {
         let grant = state
@@ -142,21 +145,14 @@ pub async fn create_app_password(
             .flatten()
             .ok_or(ApiError::InsufficientScope(None))?;
 
-        let scopes = match requested {
-            Some(requested) => grant.granted_scopes.intersect(&requested),
-            // TODO JOHANNA: record why an app password with no requested scopes gets the ceiling minus its delegation-only entries (it used to copy the ceiling text, where `rpc:*` never granted anything to a session).
-            None => grant.granted_scopes.spec_scopes(),
-        };
+        let scopes = grant.granted_scopes.intersect(&requested);
         if scopes == ScopeSet::atproto() {
             return Err(ApiError::InsufficientScope(None));
         }
 
         (scopes, Some(controller.clone()))
     } else {
-        let scopes = requested.unwrap_or_else(|| {
-            tranquil_pds::auth::legacy_session_scopes(input.privileged != Some(false))
-        });
-        (scopes, None)
+        (requested, None)
     };
 
     let password = generate_app_password();

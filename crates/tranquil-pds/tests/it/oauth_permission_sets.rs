@@ -1642,9 +1642,10 @@ async fn test_delegated_admin_app_password_is_limited_to_grant() {
         .unwrap();
     assert_eq!(create_res.status(), StatusCode::OK);
     let created: Value = create_res.json().await.unwrap();
-    let scopes = created["scopes"].as_str().unwrap();
-    assert!(scopes.contains("repo:*"), "scopes were {scopes}");
-    assert!(!scopes.contains("transition:"), "scopes were {scopes}");
+    assert_eq!(
+        created["scopes"].as_str(),
+        Some("atproto transition:generic transition:chat.bsky")
+    );
 
     let list_res = http_client
         .get(format!("{}/xrpc/com.atproto.server.listAppPasswords", url))
