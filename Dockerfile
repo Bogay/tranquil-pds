@@ -36,28 +36,7 @@ ARG SLIM="false"
 ARG CARGO_PROFILE_RELEASE_CODEGEN_UNITS
 COPY Cargo.toml Cargo.lock ./
 COPY .sqlx ./.sqlx
-COPY crates/tranquil-types ./crates/tranquil-types
-COPY crates/tranquil-crypto ./crates/tranquil-crypto
-COPY crates/tranquil-scopes ./crates/tranquil-scopes
-COPY crates/tranquil-config ./crates/tranquil-config
-COPY crates/tranquil-repo ./crates/tranquil-repo
-COPY crates/tranquil-lexicon ./crates/tranquil-lexicon
-COPY crates/tranquil-oauth ./crates/tranquil-oauth
-COPY crates/tranquil-db-traits ./crates/tranquil-db-traits
-COPY crates/tranquil-infra ./crates/tranquil-infra
-COPY crates/tranquil-auth ./crates/tranquil-auth
-COPY crates/tranquil-comms ./crates/tranquil-comms
-COPY crates/tranquil-db ./crates/tranquil-db
-COPY crates/tranquil-ripple ./crates/tranquil-ripple
-COPY crates/tranquil-storage ./crates/tranquil-storage
-COPY crates/tranquil-cache ./crates/tranquil-cache
-COPY crates/tranquil-pds ./crates/tranquil-pds
-COPY crates/tranquil-sync ./crates/tranquil-sync
-COPY crates/tranquil-api ./crates/tranquil-api
-COPY crates/tranquil-oauth-server ./crates/tranquil-oauth-server
-COPY crates/tranquil-store ./crates/tranquil-store
-COPY crates/tranquil-signal ./crates/tranquil-signal
-COPY crates/tranquil-server ./crates/tranquil-server
+COPY crates ./crates
 COPY migrations ./migrations
 RUN --mount=type=cache,id=cargo-registry,target=/usr/local/cargo/registry \
     --mount=type=cache,id=cargo-git,target=/usr/local/cargo/git \
