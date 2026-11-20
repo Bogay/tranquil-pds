@@ -418,9 +418,7 @@ pub async fn get_session(
     State(state): State<AppState>,
     auth: Auth<Permissive>,
 ) -> Result<Json<GetSessionOutput>, ApiError> {
-    let can_read_email = auth.scope.as_ref().is_some_and(|scopes| {
-        scopes.allows(&Scope::account(AccountAttr::Email, AccountAction::Read))
-    });
+    let can_read_email = auth.allows(&Scope::account(AccountAttr::Email, AccountAction::Read));
 
     let did_for_doc = auth.did.clone();
     let did_resolver = state.did_resolver.clone();
