@@ -229,10 +229,9 @@ impl OAuthOps {
     fn data_to_request_value(&self, data: &RequestData) -> OAuthRequestValue {
         OAuthRequestValue {
             client_id: data.client_id.to_string(),
-            client_auth_json: data
-                .client_auth
-                .as_ref()
-                .map(|ca| serde_json::to_string(ca).unwrap_or_default()),
+            client_auth_json: data.client_auth.as_ref().map(|ca| {
+                serde_json::to_string(ca).expect("VerifiedClientAuth serialization cannot fail")
+            }),
             parameters_json: serde_json::to_string(&data.parameters).unwrap_or_default(),
             expires_at_ms: data.expires_at.timestamp_millis(),
             did: data.did.as_ref().map(|d| d.to_string()),
