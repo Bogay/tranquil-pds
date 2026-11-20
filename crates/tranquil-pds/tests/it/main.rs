@@ -52,6 +52,7 @@ mod mst_repair_durability;
 mod mst_structural_repair;
 mod notifications;
 mod oauth;
+mod oauth_confidential_client;
 mod oauth_lifecycle;
 mod oauth_permission_sets;
 mod oauth_scopes;
