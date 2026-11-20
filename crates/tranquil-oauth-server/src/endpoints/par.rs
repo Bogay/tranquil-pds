@@ -173,9 +173,7 @@ fn determine_client_auth(request: &ParRequest) -> Result<ClientAuth, OAuthError>
 }
 
 fn parse_requested_scope(requested: Option<&str>) -> Result<(ScopeSet, Vec<String>), OAuthError> {
-    let Some(requested) = requested.filter(|text| !text.trim().is_empty()) else {
-        return Ok((ScopeSet::atproto(), Vec::new()));
-    };
+    let requested = requested.unwrap_or_default();
     let (scopes, rejected) = ScopeSet::parse(requested)
         .map_err(|_| OAuthError::InvalidScope("The atproto scope is required".to_string()))?;
     Ok((
@@ -239,13 +237,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn absent_or_blank_scope_defaults_to_atproto() {
+    fn absent_or_blank_scope_rejected() {
         [None, Some(""), Some("   ")]
             .into_iter()
             .for_each(|requested| {
-                let (scopes, rejected) = parse_requested_scope(requested).unwrap();
-                assert_eq!(scopes.to_string(), "atproto");
-                assert!(rejected.is_empty());
+                assert!(matches!(
+                    parse_requested_scope(requested),
+                    Err(OAuthError::InvalidScope(_))
+                ))
             });
     }
 

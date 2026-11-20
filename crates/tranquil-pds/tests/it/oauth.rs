@@ -236,6 +236,7 @@ async fn test_oauth_error_cases() {
         .post(format!("{}/oauth/par", url))
         .form(&[
             ("response_type", "code"),
+            ("scope", "atproto"),
             ("client_id", &client_id),
             ("redirect_uri", redirect_uri),
             ("code_challenge", &code_challenge),
@@ -326,6 +327,7 @@ async fn test_oauth_state_encoding() {
         .post(format!("{}/oauth/par", url))
         .form(&[
             ("response_type", "code"),
+            ("scope", "atproto"),
             ("client_id", &client_id),
             ("redirect_uri", redirect_uri),
             ("code_challenge", &code_challenge),

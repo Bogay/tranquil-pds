@@ -63,6 +63,7 @@ async fn get_oauth_tokens(http_client: &reqwest::Client, url: &str) -> (String, 
         .post(format!("{}/oauth/par", url))
         .form(&[
             ("response_type", "code"),
+            ("scope", "atproto"),
             ("client_id", &client_id),
             ("redirect_uri", redirect_uri),
             ("code_challenge", &code_challenge),
@@ -556,6 +557,7 @@ async fn test_pkce_security() {
         .post(format!("{}/oauth/par", url))
         .form(&[
             ("response_type", "code"),
+            ("scope", "atproto"),
             ("client_id", &client_id),
             ("redirect_uri", redirect_uri),
             ("code_challenge", "plain-text-challenge"),
@@ -581,6 +583,7 @@ async fn test_pkce_security() {
         .post(format!("{}/oauth/par", url))
         .form(&[
             ("response_type", "code"),
+            ("scope", "atproto"),
             ("client_id", &client_id),
             ("redirect_uri", redirect_uri),
         ])
@@ -605,6 +608,7 @@ async fn test_pkce_security() {
         .post(format!("{}/oauth/par", url))
         .form(&[
             ("response_type", "code"),
+            ("scope", "atproto"),
             ("client_id", &client_id),
             ("redirect_uri", redirect_uri),
             ("code_challenge", &code_challenge),
@@ -678,6 +682,7 @@ async fn test_replay_attacks() {
         .post(format!("{}/oauth/par", url))
         .form(&[
             ("response_type", "code"),
+            ("scope", "atproto"),
             ("client_id", &client_id),
             ("redirect_uri", redirect_uri),
             ("code_challenge", &code_challenge),
@@ -862,6 +867,7 @@ async fn test_oauth_security_boundaries() {
         .post(format!("{}/oauth/par", url))
         .form(&[
             ("response_type", "code"),
+            ("scope", "atproto"),
             ("client_id", &client_id),
             ("redirect_uri", "https://attacker.com/steal"),
             ("code_challenge", &code_challenge),
@@ -893,6 +899,7 @@ async fn test_oauth_security_boundaries() {
         .post(format!("{}/oauth/par", url))
         .form(&[
             ("response_type", "code"),
+            ("scope", "atproto"),
             ("client_id", &client_id),
             ("redirect_uri", registered_redirect),
             ("code_challenge", &code_challenge),
@@ -931,6 +938,7 @@ async fn test_oauth_security_boundaries() {
         .post(format!("{}/oauth/par", url))
         .form(&[
             ("response_type", "code"),
+            ("scope", "atproto"),
             ("client_id", &client_id_a),
             ("redirect_uri", redirect_uri_a),
             ("code_challenge", &code_challenge2),

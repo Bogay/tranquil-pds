@@ -68,6 +68,7 @@ async fn get_oauth_session(
         .post(format!("{}/oauth/par", url))
         .form(&[
             ("response_type", "code"),
+            ("scope", "atproto"),
             ("client_id", &client_id),
             ("redirect_uri", redirect_uri),
             ("code_challenge", &code_challenge),
@@ -399,6 +400,7 @@ async fn test_dpop_nonce_error_has_proper_headers() {
         .post(format!("{}/oauth/par", url))
         .form(&[
             ("response_type", "code"),
+            ("scope", "atproto"),
             ("client_id", &client_id),
             ("redirect_uri", redirect_uri),
             ("code_challenge", &code_challenge),
