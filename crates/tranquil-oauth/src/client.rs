@@ -210,16 +210,21 @@ impl ClientMetadataCache {
         metadata: &ClientMetadata,
         jkt: &str,
     ) -> Result<bool, OAuthError> {
-        if metadata.jwks.is_none() && metadata.jwks_uri.is_none() {
+        if let Some(jwks) = &metadata.jwks {
+            return Ok(jwks_has_key(jwks, jkt));
+        }
+        if metadata.jwks_uri.is_none() {
             return Ok(false);
         }
         if jwks_has_key(&self.get_jwks(metadata).await?, jkt) {
             return Ok(true);
         }
-        Ok(self
-            .refresh_jwks(metadata)
-            .await?
-            .is_some_and(|fresh| jwks_has_key(&fresh, jkt)))
+        match self.refresh_jwks(metadata).await? {
+            Some(fresh) => Ok(jwks_has_key(&fresh, jkt)),
+            None => Err(OAuthError::InvalidClient(
+                "Client keys could not be refreshed, try again later".to_string(),
+            )),
+        }
     }
 
     async fn fetch_and_store_jwks(
