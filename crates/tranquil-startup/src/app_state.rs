@@ -72,7 +72,7 @@ pub async fn from_db(db: PgPool, shutdown: CancellationToken) -> AppState {
     let (repos, block_store, signal_store_provider, eventlog_segments_dir): (
         Repositories,
         AnyBlockStore,
-        Option<Arc<dyn tranquil_signal::SignalStoreProvider>>,
+        Option<Arc<dyn tranquil_pds::comms::SignalStoreProvider>>,
         Option<PathBuf>,
     ) = match cfg.storage.repo_backend() == tranquil_config::RepoBackend::TranquilStore {
         true => {
@@ -86,7 +86,7 @@ pub async fn from_db(db: PgPool, shutdown: CancellationToken) -> AppState {
         }
         false => {
             let repos = tranquil_db::postgres_repositories(db.clone());
-            let provider: Arc<dyn tranquil_signal::SignalStoreProvider> =
+            let provider: Arc<dyn tranquil_pds::comms::SignalStoreProvider> =
                 Arc::new(tranquil_signal::PgSignalStoreProvider { pool: db.clone() });
             (
                 repos,
@@ -149,7 +149,7 @@ struct TranquilStoreWiring {
         tranquil_store::RealIO,
         tranquil_store::SystemClock,
     >,
-    signal_provider: Arc<dyn tranquil_signal::SignalStoreProvider>,
+    signal_provider: Arc<dyn tranquil_pds::comms::SignalStoreProvider>,
     repos: Repositories,
     segments_dir: PathBuf,
 }
@@ -422,7 +422,7 @@ fn wire_tranquil_store(
         event_notifier: Arc::new(notifier),
     };
 
-    let signal_provider: Arc<dyn tranquil_signal::SignalStoreProvider> = Arc::new(
+    let signal_provider: Arc<dyn tranquil_pds::comms::SignalStoreProvider> = Arc::new(
         tranquil_signal::fjall_store::FjallSignalStoreProvider::new(signal_db, signal_ks),
     );
 

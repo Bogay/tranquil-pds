@@ -165,6 +165,12 @@ pub enum PgStoreError {
 
 impl presage::store::StoreError for PgStoreError {}
 
+impl From<PgStoreError> for tranquil_comms::signal::SignalError {
+    fn from(e: PgStoreError) -> Self {
+        Self::Store(e.to_string())
+    }
+}
+
 fn u32_to_i32(val: u32) -> Result<i32, SignalProtocolError> {
     i32::try_from(val).map_err(|_| {
         SignalProtocolError::InvalidState("id overflow", format!("{val} exceeds i32::MAX"))

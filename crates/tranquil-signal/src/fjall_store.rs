@@ -27,7 +27,9 @@ use presage::{
 };
 use tracing::warn;
 
-use crate::{DeviceName, LinkResult, SignalClient, SignalError};
+use tranquil_comms::signal::{
+    DeviceName, LinkResult, SignalClient, SignalError, SignalStoreProvider,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum FjallStoreError {
@@ -1157,7 +1159,7 @@ impl FjallSignalStoreProvider {
 }
 
 #[async_trait::async_trait]
-impl crate::SignalStoreProvider for FjallSignalStoreProvider {
+impl SignalStoreProvider for FjallSignalStoreProvider {
     async fn is_signal_linked(&self) -> bool {
         self.store.is_linked().unwrap_or(false)
     }
@@ -1175,7 +1177,7 @@ impl crate::SignalStoreProvider for FjallSignalStoreProvider {
         link_cancel: tokio_util::sync::CancellationToken,
         linking_flag: Arc<std::sync::atomic::AtomicBool>,
     ) -> Result<LinkResult, SignalError> {
-        SignalClient::link_device_with_store(
+        crate::client::link_device_with_store(
             self.store.clone(),
             device_name,
             shutdown,
@@ -1189,6 +1191,6 @@ impl crate::SignalStoreProvider for FjallSignalStoreProvider {
         &self,
         shutdown: tokio_util::sync::CancellationToken,
     ) -> Option<SignalClient> {
-        SignalClient::from_store(self.store.clone(), shutdown).await
+        crate::client::from_store(self.store.clone(), shutdown).await
     }
 }

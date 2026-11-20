@@ -480,8 +480,7 @@ async fn client_from_pool_returns_none_without_registration() {
     };
     let pool = store.db.clone();
 
-    let client =
-        crate::SignalClient::from_pool(&pool, tokio_util::sync::CancellationToken::new()).await;
+    let client = crate::client::from_pool(&pool, tokio_util::sync::CancellationToken::new()).await;
     assert!(client.is_none());
 }
 

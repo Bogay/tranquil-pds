@@ -52,8 +52,8 @@ pub struct AppState {
     pub client_metadata_cache: ClientMetadataCache,
     pub shutdown: CancellationToken,
     pub bootstrap_invite_code: Option<crate::types::InviteCode>,
-    pub signal_sender: Option<Arc<tranquil_signal::SignalSlot>>,
-    pub signal_store_provider: Option<Arc<dyn tranquil_signal::SignalStoreProvider>>,
+    pub signal_sender: Option<Arc<tranquil_comms::signal::SignalSlot>>,
+    pub signal_store_provider: Option<Arc<dyn tranquil_comms::signal::SignalStoreProvider>>,
     pub eventlog_segments_dir: Option<PathBuf>,
     pub repo_export_semaphore: Arc<tokio::sync::Semaphore>,
 }
@@ -253,7 +253,7 @@ impl AppState {
     pub async fn new(
         repos: Repositories,
         block_store: crate::repo::AnyBlockStore,
-        signal_store_provider: Option<Arc<dyn tranquil_signal::SignalStoreProvider>>,
+        signal_store_provider: Option<Arc<dyn tranquil_comms::signal::SignalStoreProvider>>,
         eventlog_segments_dir: Option<PathBuf>,
         shutdown: CancellationToken,
     ) -> Self {
@@ -325,7 +325,7 @@ impl AppState {
         self
     }
 
-    pub fn with_signal_sender(mut self, slot: Arc<tranquil_signal::SignalSlot>) -> Self {
+    pub fn with_signal_sender(mut self, slot: Arc<tranquil_comms::signal::SignalSlot>) -> Self {
         self.signal_sender = Some(slot);
         self
     }

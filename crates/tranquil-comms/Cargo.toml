@@ -6,7 +6,6 @@ license.workspace = true
 
 [dependencies]
 tranquil-config = { workspace = true }
-tranquil-signal = { workspace = true }
 tranquil-types = { workspace = true }
 
 async-trait = { workspace = true }
@@ -23,8 +22,10 @@ secrecy = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
+tokio-util = { workspace = true }
 tracing = { workspace = true }
 tranquil-db-traits = { workspace = true }
+url = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]

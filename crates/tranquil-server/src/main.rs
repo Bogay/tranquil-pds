@@ -232,7 +232,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     let mut state = tranquil_startup::from_config(shutdown.clone()).await?;
 
-    let signal_slot = Arc::new(tranquil_signal::SignalSlot::default());
+    let signal_slot = Arc::new(tranquil_pds::comms::SignalSlot::default());
     state = state.with_signal_sender(signal_slot.clone());
     if let Some(provider) = &state.signal_store_provider
         && let Some(client) = provider.load_signal_client(shutdown.clone()).await

@@ -47,7 +47,7 @@ pub async fn link_signal_device(
 
     let (generation, link_cancel) = slot.begin_link().await;
 
-    let device_name = tranquil_signal::DeviceName::new("tranquil-pds".to_string())
+    let device_name = tranquil_pds::comms::DeviceName::new("tranquil-pds".to_string())
         .map_err(|e| ApiError::InternalError(Some(format!("invalid device name: {e}"))))?;
 
     let signal_store = state

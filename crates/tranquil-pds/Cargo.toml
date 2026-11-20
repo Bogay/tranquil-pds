@@ -14,7 +14,6 @@ tranquil-scopes = { workspace = true }
 tranquil-auth = { workspace = true }
 tranquil-oauth = { workspace = true }
 tranquil-comms = { workspace = true }
-tranquil-signal = { workspace = true }
 tranquil-db-traits = { workspace = true }
 tranquil-blockstore = { workspace = true }
 tranquil-io = { workspace = true }

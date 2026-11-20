@@ -490,11 +490,11 @@ impl CommsSender for TelegramSender {
 }
 
 pub struct SignalSender {
-    slot: std::sync::Arc<tranquil_signal::SignalSlot>,
+    slot: std::sync::Arc<crate::signal::SignalSlot>,
 }
 
 impl SignalSender {
-    pub fn new(slot: std::sync::Arc<tranquil_signal::SignalSlot>) -> Self {
+    pub fn new(slot: std::sync::Arc<crate::signal::SignalSlot>) -> Self {
         Self { slot }
     }
 }
@@ -524,7 +524,7 @@ impl CommsSender for SignalSender {
 
         let subject = notification.subject.as_deref().unwrap_or("Notification");
         let raw_message = format!("{}\n\n{}", subject, notification.body);
-        let message = tranquil_signal::MessageBody::new(raw_message)
+        let message = crate::signal::MessageBody::new(raw_message)
             .map_err(|e| SendError::InvalidRecipient(e.to_string()))?;
 
         let mut last_error = None;
@@ -534,9 +534,9 @@ impl CommsSender for SignalSender {
                 Err(e) => {
                     let err_str = e.to_string();
                     match &e {
-                        tranquil_signal::SignalError::UsernameNotFound(_)
-                        | tranquil_signal::SignalError::UsernameLookup(_)
-                        | tranquil_signal::SignalError::NotLinked => {
+                        crate::signal::SignalError::UsernameNotFound(_)
+                        | crate::signal::SignalError::UsernameLookup(_)
+                        | crate::signal::SignalError::NotLinked => {
                             return Err(SendError::ExternalService(format!(
                                 "signal send failed: {err_str}"
                             )));

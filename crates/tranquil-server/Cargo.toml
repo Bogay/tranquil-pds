@@ -12,7 +12,6 @@ tranquil-oauth-server = { workspace = true }
 tranquil-scheduled-tasks = { workspace = true }
 tranquil-startup = { workspace = true }
 tranquil-config = { workspace = true }
-tranquil-signal = { workspace = true }
 
 arc-swap = { workspace = true }
 axum = { workspace = true }

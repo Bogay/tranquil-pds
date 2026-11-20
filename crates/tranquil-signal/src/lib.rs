@@ -9,30 +9,12 @@ mod tests;
 #[cfg(test)]
 mod tests_fjall;
 
-pub use client::{
-    DeviceName, InvalidDeviceName, LinkGeneration, LinkResult, MessageBody, MessageTooLong,
-    SignalClient, SignalError, SignalSlot,
+use tranquil_comms::signal::{
+    DeviceName, LinkResult, SignalClient, SignalError, SignalStoreProvider,
 };
-pub use presage;
+
 pub use store::PgSignalStore;
 pub use tranquil_types::{InvalidSignalUsername, SignalUsername};
-
-#[async_trait::async_trait]
-pub trait SignalStoreProvider: Send + Sync {
-    async fn is_signal_linked(&self) -> bool;
-    async fn clear_signal_data(&self) -> Result<(), SignalError>;
-    async fn link_signal_device(
-        &self,
-        device_name: DeviceName,
-        shutdown: tokio_util::sync::CancellationToken,
-        link_cancel: tokio_util::sync::CancellationToken,
-        linking_flag: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    ) -> Result<LinkResult, SignalError>;
-    async fn load_signal_client(
-        &self,
-        shutdown: tokio_util::sync::CancellationToken,
-    ) -> Option<SignalClient>;
-}
 
 pub struct PgSignalStoreProvider {
     pub pool: sqlx::PgPool,
@@ -61,14 +43,13 @@ impl SignalStoreProvider for PgSignalStoreProvider {
         link_cancel: tokio_util::sync::CancellationToken,
         linking_flag: std::sync::Arc<std::sync::atomic::AtomicBool>,
     ) -> Result<LinkResult, SignalError> {
-        SignalClient::link_device(&self.pool, device_name, shutdown, link_cancel, linking_flag)
-            .await
+        client::link_device(&self.pool, device_name, shutdown, link_cancel, linking_flag).await
     }
 
     async fn load_signal_client(
         &self,
         shutdown: tokio_util::sync::CancellationToken,
     ) -> Option<SignalClient> {
-        SignalClient::from_pool(&self.pool, shutdown).await
+        client::from_pool(&self.pool, shutdown).await
     }
 }

@@ -1,6 +1,7 @@
 pub mod email;
 pub mod locale;
 mod sender;
+pub mod signal;
 mod templates;
 
 pub use email::{EmailSender, SendMode};
