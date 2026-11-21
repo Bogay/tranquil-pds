@@ -98,7 +98,8 @@ async fn fetch_lexicon_via_atproto(nsid: &Nsid) -> Result<LexiconDoc, ScopeExpan
     let did = resolve_lexicon_did_authority(&authority).await?;
     debug!(nsid = %nsid, did = %did, "Resolved lexicon DID authority");
 
-    let pds_endpoint = tranquil_lexicon::resolve_pds_endpoint(&did, None)
+    let plc_directory_url = tranquil_config::get().plc.directory_url.as_str();
+    let pds_endpoint = tranquil_lexicon::resolve_pds_endpoint(&did, Some(plc_directory_url))
         .await
         .map_err(|e| ScopeExpansionError::DidResolution(e.to_string()))?;
     debug!(nsid = %nsid, pds = %pds_endpoint, "Resolved DID to PDS endpoint");
