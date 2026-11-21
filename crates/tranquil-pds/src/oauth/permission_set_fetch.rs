@@ -29,18 +29,6 @@ pub enum ScopeExpansionError {
 }
 
 #[derive(Debug, Deserialize)]
-struct PlcDocument {
-    service: Vec<PlcService>,
-}
-
-#[derive(Debug, Deserialize)]
-struct PlcService {
-    id: String,
-    #[serde(rename = "serviceEndpoint")]
-    service_endpoint: String,
-}
-
-#[derive(Debug, Deserialize)]
 struct XrpcError {
     error: String,
 }
@@ -110,7 +98,9 @@ async fn fetch_lexicon_via_atproto(nsid: &Nsid) -> Result<LexiconDoc, ScopeExpan
     let did = resolve_lexicon_did_authority(&authority).await?;
     debug!(nsid = %nsid, did = %did, "Resolved lexicon DID authority");
 
-    let pds_endpoint = resolve_did_to_pds(&did).await?;
+    let pds_endpoint = tranquil_lexicon::resolve_pds_endpoint(&did, None)
+        .await
+        .map_err(|e| ScopeExpansionError::DidResolution(e.to_string()))?;
     debug!(nsid = %nsid, pds = %pds_endpoint, "Resolved DID to PDS endpoint");
 
     let client = Client::builder()
@@ -195,50 +185,4 @@ async fn resolve_lexicon_did_authority(authority: &str) -> Result<Did, ScopeExpa
                 dns_name
             ))
         })
-}
-
-async fn resolve_did_to_pds(did: &Did) -> Result<String, ScopeExpansionError> {
-    let client = Client::builder()
-        .timeout(std::time::Duration::from_secs(10))
-        .build()
-        .map_err(|e| ScopeExpansionError::HttpFailed(e.to_string()))?;
-
-    let url = if did.starts_with("did:plc:") {
-        format!("https://plc.directory/{}", did)
-    } else if did.starts_with("did:web:") {
-        let domain = did.strip_prefix("did:web:").unwrap();
-        format!("https://{}/.well-known/did.json", domain)
-    } else {
-        return Err(ScopeExpansionError::DidResolution(format!(
-            "Unsupported DID method: {}",
-            did
-        )));
-    };
-
-    let response = client
-        .get(&url)
-        .header("Accept", "application/json")
-        .send()
-        .await
-        .map_err(|e| ScopeExpansionError::DidResolution(e.to_string()))?;
-
-    if !response.status().is_success() {
-        return Err(ScopeExpansionError::DidResolution(format!(
-            "HTTP {}",
-            response.status()
-        )));
-    }
-
-    let doc: PlcDocument = response
-        .json()
-        .await
-        .map_err(|e| ScopeExpansionError::DidResolution(e.to_string()))?;
-
-    doc.service
-        .iter()
-        .find(|s| s.id == "#atproto_pds")
-        .map(|s| s.service_endpoint.clone())
-        .ok_or(ScopeExpansionError::DidResolution(
-            "No #atproto_pds service found in DID document".to_string(),
-        ))
 }
