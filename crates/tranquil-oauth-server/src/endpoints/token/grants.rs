@@ -326,8 +326,7 @@ pub async fn handle_refresh_token_grant(
             ));
         }
     };
-    let refresh_token_str = refresh_token.as_str();
-    let token_prefix = &refresh_token_str[..std::cmp::min(16, refresh_token_str.len())];
+    let token_prefix: String = refresh_token.as_str().chars().take(16).collect();
     tracing::info!(
         refresh_token_prefix = %token_prefix,
         has_dpop = dpop_proof.is_some(),
@@ -341,7 +340,7 @@ pub async fn handle_refresh_token_grant(
     let (db_id, token_data) = match lookup {
         RefreshTokenLookup::Valid { db_id, token_data } => (db_id, *token_data),
         RefreshTokenLookup::Used { original_token_id } => {
-            return Err(revoke_reused_token_family(&state, original_token_id, token_prefix).await);
+            return Err(revoke_reused_token_family(&state, original_token_id, &token_prefix).await);
         }
         RefreshTokenLookup::Expired { db_id } => {
             tracing::warn!(refresh_token_prefix = %token_prefix, "Refresh token has expired");
@@ -446,7 +445,7 @@ pub async fn handle_refresh_token_grant(
         .await
         .map_err(tranquil_pds::oauth::db_err_to_oauth)?;
     if !rotated {
-        return Err(revoke_reused_token_family(&state, db_id, token_prefix).await);
+        return Err(revoke_reused_token_family(&state, db_id, &token_prefix).await);
     }
     tracing::info!(
         did = %token_data.did,
