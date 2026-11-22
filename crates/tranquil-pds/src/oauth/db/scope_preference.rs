@@ -23,10 +23,13 @@ pub async fn should_show_consent(
         return Ok(true);
     }
 
-    let stored_scopes: std::collections::BTreeSet<&Scope> =
-        stored_prefs.iter().map(|p| &p.scope).collect();
+    let granted_scopes: std::collections::BTreeSet<&Scope> = stored_prefs
+        .iter()
+        .filter(|p| p.granted)
+        .map(|p| &p.scope)
+        .collect();
 
     Ok(requested_scopes
         .iter()
-        .any(|scope| !stored_scopes.contains(scope)))
+        .any(|scope| !granted_scopes.contains(scope)))
 }
