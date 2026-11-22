@@ -4,6 +4,7 @@
   pkg-config,
   openssl,
   zstd,
+  sqlite,
   protobuf,
 }: let
   toml = (lib.importTOML ./Cargo.toml).workspace.package;
@@ -32,6 +33,7 @@ in rustPlatform.buildRustPackage {
   buildInputs = [
     openssl
     zstd
+    sqlite
   ];
 
   cargoLock = {
