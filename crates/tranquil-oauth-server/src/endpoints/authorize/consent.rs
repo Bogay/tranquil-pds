@@ -487,6 +487,11 @@ pub async fn consent_post(
         .await
     {
         tracing::warn!("Failed to update request scope: {:?}", e);
+        return json_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "server_error",
+            "Database error",
+        );
     }
     let code = match store_authorization_code(
         &state,
