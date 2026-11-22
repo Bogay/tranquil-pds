@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.1
+
+### Bug fixes
+
+- Nix builds don't explode because of missing sqlite for `import-reference` PDS functionality - oyster.cafe (did:plc:3fwecdnvtcscjnrx2p4n7alz)
+
 ## 0.9.0
 
 ### Security fixes
