@@ -22,6 +22,6 @@ pub use validate::{LexValidationError, validate_record};
 
 #[cfg(feature = "resolve")]
 pub use resolve::{
-    ResolveError, fetch_schema_from_pds, resolve_did_from_dns, resolve_lexicon,
+    ResolveError, client, fetch_schema_from_pds, resolve_did_from_dns, resolve_lexicon,
     resolve_lexicon_from_did, resolve_lexicon_with_config, resolve_pds_endpoint,
 };

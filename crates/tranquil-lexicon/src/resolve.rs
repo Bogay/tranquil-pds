@@ -16,7 +16,7 @@ static RESOLVER_CLIENT: OnceLock<Client> = OnceLock::new();
 
 const MAX_RESPONSE_BYTES: usize = 512 * 1024;
 
-fn client() -> &'static Client {
+pub fn client() -> &'static Client {
     RESOLVER_CLIENT.get_or_init(|| {
         Client::builder()
             .timeout(Duration::from_secs(10))

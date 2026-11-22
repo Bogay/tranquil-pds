@@ -3,7 +3,6 @@ use hickory_resolver::config::ResolverConfig;
 use hickory_resolver::net::runtime::TokioRuntimeProvider;
 use hickory_resolver::proto::rr::RecordData;
 use hickory_resolver::proto::rr::rdata::TXT;
-use reqwest::Client;
 use serde::Deserialize;
 use std::collections::HashMap;
 use tracing::debug;
@@ -104,10 +103,7 @@ async fn fetch_lexicon_via_atproto(nsid: &Nsid) -> Result<LexiconDoc, ScopeExpan
         .map_err(|e| ScopeExpansionError::DidResolution(e.to_string()))?;
     debug!(nsid = %nsid, pds = %pds_endpoint, "Resolved DID to PDS endpoint");
 
-    let client = Client::builder()
-        .timeout(std::time::Duration::from_secs(10))
-        .build()
-        .map_err(|e| ScopeExpansionError::HttpFailed(e.to_string()))?;
+    let client = tranquil_lexicon::client();
 
     let url = format!(
         "{}/xrpc/com.atproto.repo.getRecord?repo={}&collection=com.atproto.lexicon.schema&rkey={}",
