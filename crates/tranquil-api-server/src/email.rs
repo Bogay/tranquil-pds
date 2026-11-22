@@ -7,7 +7,9 @@ use tranquil_pds::api::error::{ApiError, DbResultExt};
 use tranquil_pds::api::{EmptyResponse, TokenRequiredResponse};
 use tranquil_pds::auth::{Auth, NotTakendown};
 use tranquil_pds::oauth::scopes::{AccountAction, AccountAttr};
-use tranquil_pds::rate_limit::{EmailUpdateLimit, RateLimited};
+use tranquil_pds::rate_limit::{
+    EmailUpdateLimit, RateLimited, ResendVerificationLimit, check_user_rate_limit,
+};
 use tranquil_pds::state::AppState;
 
 use tranquil_accounts::email_update::{EMAIL_UPDATE_TTL, PendingEmailUpdate, hash_token};
@@ -95,6 +97,40 @@ pub async fn request_email_update(
 
     info!("Email update requested for user {}", user.id);
     Ok(Json(TokenRequiredResponse { token_required }))
+}
+
+pub async fn request_email_confirmation(
+    State(state): State<AppState>,
+    auth: Auth<NotTakendown>,
+) -> Result<Json<EmptyResponse>, ApiError> {
+    auth.check_account_scope(AccountAttr::Email, AccountAction::Manage)?;
+    check_user_rate_limit::<ResendVerificationLimit>(&state, &auth.did).await?;
+
+    let row = state
+        .repos
+        .user
+        .get_resend_verification_by_did(&auth.did)
+        .await
+        .log_db_err("getting resend verification info")?
+        .ok_or(ApiError::InvalidRequest("account not found".into()))?;
+    if row.channel_verification.email {
+        return Ok(Json(EmptyResponse {}));
+    }
+    let email = row
+        .identifier_on(CommsChannel::Email)
+        .ok_or(ApiError::InvalidRequest(
+            "account doesn't have an email address".into(),
+        ))?;
+    tranquil_types::EmailAddress::new(email).map_err(|_| ApiError::InvalidEmail)?;
+    tranquil_accounts::verification::resend_signup_verification(
+        &state,
+        &row,
+        &auth.did,
+        CommsChannel::Email,
+        "email confirmation request",
+    )
+    .await;
+    Ok(Json(EmptyResponse {}))
 }
 
 #[derive(Deserialize)]

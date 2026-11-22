@@ -40,6 +40,7 @@ pub struct RateLimiters {
     pub oauth_register_complete: Arc<KeyedRateLimiter>,
     pub handle_verification: Arc<KeyedRateLimiter>,
     pub subscribe_repos: Arc<KeyedRateLimiter>,
+    pub resend_verification: Arc<KeyedRateLimiter>,
 }
 
 impl Default for RateLimiters {
@@ -72,6 +73,7 @@ impl RateLimiters {
             oauth_register_complete: keyed_limiter(RateLimitKind::OAuthRegisterComplete),
             handle_verification: keyed_limiter(RateLimitKind::HandleVerification),
             subscribe_repos: keyed_limiter(RateLimitKind::SubscribeRepos),
+            resend_verification: keyed_limiter(RateLimitKind::ResendVerification),
         }
     }
 

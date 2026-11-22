@@ -38,13 +38,6 @@ export type ApiErrorCode =
   | "InvalidRecoveryLink"
   | "Unknown";
 
-export type AccountStatus =
-  | "active"
-  | "deactivated"
-  | "migrated"
-  | "suspended"
-  | "deleted";
-
 export type SessionType = "oauth" | "legacy" | "app_password";
 
 export type VerificationChannel = "email" | "discord" | "telegram" | "signal";
@@ -203,6 +196,7 @@ export interface ServerDescription {
   version?: string;
   availableCommsChannels?: VerificationChannel[];
   selfHostedDidWebEnabled?: boolean;
+  channelVerificationRequired?: boolean;
   telegramBotUsername?: string;
   discordBotUsername?: string;
   discordAppId?: string;
@@ -495,19 +489,6 @@ export interface PasswordStatus {
 
 export interface SuccessResponse {
   success: boolean;
-}
-
-export interface CheckEmailVerifiedResponse {
-  verified: boolean;
-}
-
-export interface VerifyMigrationEmailResponse {
-  success: boolean;
-  did: Did;
-}
-
-export interface ResendMigrationVerificationResponse {
-  sent: boolean;
 }
 
 export interface SsoLinkedAccount {

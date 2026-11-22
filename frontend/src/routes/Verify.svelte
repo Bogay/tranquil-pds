@@ -2,10 +2,11 @@
   import { onMount } from 'svelte'
   import { confirmSignup, resendVerification, getAuthState } from '../lib/auth.svelte'
   import { api, ApiError } from '../lib/api'
-  import { navigate, routes, getFullUrl } from '../lib/router.svelte'
+  import { navigate, routes } from '../lib/router.svelte'
   import { _ } from '../lib/i18n'
   import type { Session } from '../lib/types/api'
-  import { unsafeAsDid, unsafeAsEmail, type Did } from '../lib/types/branded'
+  import { unsafeAsDid, type Did } from '../lib/types/branded'
+  import { isOk } from '../lib/types/result'
 
   const STORAGE_KEY = 'tranquil_pds_pending_verification'
 
@@ -22,6 +23,7 @@
   let pendingVerification = $state<PendingVerification | null>(null)
   let verificationCode = $state('')
   let identifier = $state('')
+  let didParam = $state<string | null>(null)
   let submitting = $state(false)
   let resendingCode = $state(false)
   let error = $state<string | null>(null)
@@ -64,11 +66,16 @@
         verificationCode = params.token
         tokenFromUrl = true
       }
-    } else if (params.token) {
+    } else if (params.token || params.type === 'token') {
       mode = 'token'
-      verificationCode = params.token
+      if (params.token) {
+        verificationCode = params.token
+      }
       if (params.identifier) {
         identifier = params.identifier
+      }
+      if (params.did) {
+        didParam = params.did
       }
       if (verificationCode && identifier) {
         autoSubmitting = true
@@ -237,38 +244,20 @@
     }
   }
 
-  async function handleResendCode() {
-    if (mode === 'signup') {
-      if (!pendingVerification || resendingCode) return
+  async function handleResendCode(did: Did | null) {
+    if (!did || resendingCode) return
 
-      resendingCode = true
-      resendMessage = null
-      error = null
+    resendingCode = true
+    resendMessage = null
+    error = null
 
-      try {
-        await resendVerification(pendingVerification.did)
-        resendMessage = $_('verify.codeResent')
-      } catch (e) {
-        error = e instanceof Error ? e.message : 'Failed to resend code'
-      } finally {
-        resendingCode = false
-      }
+    const result = await resendVerification(did)
+    if (isOk(result)) {
+      resendMessage = $_('verify.codeResent')
     } else {
-      if (!identifier.trim() || resendingCode) return
-
-      resendingCode = true
-      resendMessage = null
-      error = null
-
-      try {
-        await api.resendMigrationVerification('email', identifier.trim())
-        resendMessage = $_('verify.codeResentDetail')
-      } catch (e) {
-        error = e instanceof Error ? e.message : 'Failed to resend verification'
-      } finally {
-        resendingCode = false
-      }
+      error = result.error.message
     }
+    resendingCode = false
   }
 
   function channelLabel(ch: string): string {
@@ -282,9 +271,7 @@
   }
 
   function goToNextStep() {
-    if (successPurpose === 'migration') {
-      navigate('/login')
-    } else if (successChannel === 'email') {
+    if (successChannel === 'email') {
       navigate('/settings')
     } else {
       navigate('/comms')
@@ -310,10 +297,7 @@
         <div class="actions">
           <a href="/app/settings" class="btn">{$_('common.backToSettings')}</a>
         </div>
-      {:else if successPurpose === 'migration'}
-        <p class="subtitle">{$_('verify.channelVerified', { values: { channel: channelLabel(successChannel || '') } })}</p>
-        <p class="info-text">{$_('verify.migrationContinue')}</p>
-      {:else if successPurpose === 'signup'}
+      {:else if successPurpose === 'signup' || successPurpose === 'migration'}
         <p class="subtitle">{$_('verify.channelVerified', { values: { channel: channelLabel(successChannel || '') } })}</p>
         <p class="info-text">{$_('verify.canNowSignIn')}</p>
         <div class="actions">
@@ -428,9 +412,12 @@
         {submitting ? $_('common.verifying') : $_('common.verify')}
       </button>
 
-      <button type="button" class="secondary" onclick={handleResendCode} disabled={resendingCode || !identifier.trim()}>
-        {resendingCode ? $_('common.sending') : $_('common.resendCode')}
-      </button>
+      {#if didParam}
+        {@const did = unsafeAsDid(didParam)}
+        <button type="button" class="secondary" onclick={() => handleResendCode(did)} disabled={resendingCode || submitting}>
+          {resendingCode ? $_('common.sending') : $_('common.resendCode')}
+        </button>
+      {/if}
     </form>
 
     <p class="link-text">
@@ -490,7 +477,7 @@
         </div>
 
         <div class="form-actions">
-          <button type="button" class="secondary" onclick={handleResendCode} disabled={resendingCode}>
+          <button type="button" class="secondary" onclick={() => handleResendCode(pendingVerification?.did ?? null)} disabled={resendingCode}>
             {resendingCode ? $_('common.sending') : $_('common.resendCode')}
           </button>
           <button type="submit" disabled={submitting || !verificationCode.trim()}>

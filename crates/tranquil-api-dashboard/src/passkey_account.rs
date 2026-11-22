@@ -13,7 +13,7 @@ use tranquil_pds::auth::NormalizedLoginIdentifier;
 use tranquil_pds::auth::{ServiceTokenVerifier, generate_app_password, is_service_token};
 use tranquil_pds::rate_limit::{AccountCreationLimit, PasswordResetLimit, RateLimited};
 use tranquil_pds::state::AppState;
-use tranquil_pds::types::{Did, Handle, Jti, Nsid, PlainPassword};
+use tranquil_pds::types::{Did, Handle, Nsid, PlainPassword};
 use tranquil_pds::validation::validate_password;
 
 fn generate_setup_token() -> String {
@@ -53,8 +53,6 @@ pub struct CreatePasskeyAccountOutput {
     pub handle: Handle,
     pub setup_token: String,
     pub setup_expires_at: chrono::DateTime<Utc>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub access_jwt: Option<String>,
 }
 
 pub async fn create_passkey_account(
@@ -207,59 +205,39 @@ pub async fn create_passkey_account(
                 .map_err(|_| ApiError::InvalidDid("Invalid DID format".into()))?
         }
         _ => {
-            if let Some(ref auth_did) = byod_auth {
-                if let Some(ref provided_did) = input.did {
-                    if provided_did.starts_with("did:plc:") {
-                        if provided_did != auth_did.as_str() {
-                            return Err(ApiError::AuthorizationError(format!(
-                                "Service token issuer {} does not match DID {}",
-                                auth_did, provided_did
-                            )));
-                        }
-                        info!(did = %provided_did, "Creating BYOD did:plc passkey account (migration)");
-                        provided_did
-                            .parse()
-                            .map_err(|_| ApiError::InvalidDid("Invalid DID format".into()))?
-                    } else {
-                        return Err(ApiError::InvalidRequest(
-                            "BYOD migration requires a did:plc or did:web DID".into(),
-                        ));
-                    }
-                } else {
-                    return Err(ApiError::InvalidRequest(
-                        "BYOD migration requires the 'did' field".into(),
-                    ));
-                }
-            } else {
-                let genesis_result = match tranquil_pds::plc::create_genesis_operation(
-                    &secret_key,
-                    tranquil_config::get().secrets.plc_rotation_key.as_ref(),
-                    &handle,
-                    &pds_endpoint,
-                ) {
-                    Ok(r) => r,
-                    Err(e) => {
-                        error!("Error creating PLC genesis operation: {:?}", e);
-                        return Err(ApiError::InternalError(Some(
-                            "Failed to create PLC operation".into(),
-                        )));
-                    }
-                };
-
-                let plc_client =
-                    tranquil_pds::plc::PlcClient::with_cache(None, Some(state.cache.clone()));
-                if let Err(e) = plc_client
-                    .send_operation(&genesis_result.did, &genesis_result.signed_operation)
-                    .await
-                {
-                    error!("Failed to submit PLC genesis operation: {:?}", e);
-                    return Err(ApiError::UpstreamErrorMsg(format!(
-                        "Failed to register DID with PLC directory: {}",
-                        e
+            if byod_auth.is_some() {
+                return Err(ApiError::InvalidDid(
+                    "Only did:web DIDs can be provided; please leave empty for did:plc. For migration with existing did:plc, please provide service auth.".into(),
+                ));
+            }
+            let genesis_result = match tranquil_pds::plc::create_genesis_operation(
+                &secret_key,
+                tranquil_config::get().secrets.plc_rotation_key.as_ref(),
+                &handle,
+                &pds_endpoint,
+            ) {
+                Ok(r) => r,
+                Err(e) => {
+                    error!("Error creating PLC genesis operation: {:?}", e);
+                    return Err(ApiError::InternalError(Some(
+                        "Failed to create PLC operation".into(),
                     )));
                 }
-                genesis_result.did
+            };
+
+            let plc_client =
+                tranquil_pds::plc::PlcClient::with_cache(None, Some(state.cache.clone()));
+            if let Err(e) = plc_client
+                .send_operation(&genesis_result.did, &genesis_result.signed_operation)
+                .await
+            {
+                error!("Failed to submit PLC genesis operation: {:?}", e);
+                return Err(ApiError::UpstreamErrorMsg(format!(
+                    "Failed to register DID with PLC directory: {}",
+                    e
+                )));
             }
+            genesis_result.did
         }
     };
 
@@ -366,44 +344,11 @@ pub async fn create_passkey_account(
 
     info!(did = %did, handle = %handle, "Passkey-only account created, awaiting setup completion");
 
-    let access_jwt = if byod_auth.is_some() {
-        match tranquil_pds::auth::create_access_token_with_metadata(&did, &secret_key_bytes) {
-            Ok(token_meta) => {
-                let refresh_jti = Jti::from(uuid::Uuid::new_v4().to_string());
-                let refresh_expires = chrono::Utc::now() + chrono::Duration::hours(24);
-                let session_data = tranquil_db_traits::SessionTokenCreate {
-                    did: did.clone(),
-                    access_jti: token_meta.jti.clone(),
-                    refresh_jti,
-                    access_expires_at: token_meta.expires_at,
-                    refresh_expires_at: refresh_expires,
-                    login_type: tranquil_db_traits::LoginType::Modern,
-                    mfa_verified: false,
-                    scope: Some(tranquil_pds::auth::legacy_session_scopes(true)),
-                    controller_did: None,
-                    app_password_name: None,
-                };
-                if let Err(e) = state.repos.session.create_session(&session_data).await {
-                    warn!(did = %did, "Failed to insert migration session: {:?}", e);
-                }
-                info!(did = %did, "Generated migration access token for BYOD passkey account");
-                Some(token_meta.token)
-            }
-            Err(e) => {
-                warn!(did = %did, "Failed to generate migration access token: {:?}", e);
-                None
-            }
-        }
-    } else {
-        None
-    };
-
     Ok(Json(CreatePasskeyAccountOutput {
         did,
         handle,
         setup_token,
         setup_expires_at,
-        access_jwt,
     }))
 }
 

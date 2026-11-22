@@ -693,48 +693,6 @@ section h3 {
   margin-bottom: 0;
 }
 
-.migrate-callout {
-  display: flex;
-  gap: var(--space-4);
-  padding: var(--space-5);
-  background: var(--accent-muted);
-  margin-bottom: var(--space-6);
-}
-
-.migrate-icon {
-  font-size: var(--text-2xl);
-  line-height: 1;
-  color: var(--secondary);
-}
-
-.migrate-content {
-  flex: 1;
-}
-
-.migrate-content strong {
-  display: block;
-  color: var(--text-primary);
-  margin-bottom: var(--space-2);
-}
-
-.migrate-content p {
-  margin: 0 0 var(--space-3) 0;
-  font-size: var(--text-sm);
-  color: var(--text-secondary);
-  line-height: var(--leading-relaxed);
-}
-
-.migrate-link {
-  font-size: var(--text-sm);
-  font-weight: var(--font-medium);
-  color: var(--secondary);
-  text-decoration: none;
-}
-
-.migrate-link:hover {
-  text-decoration: underline;
-}
-
 .app-password-step {
   display: flex;
   flex-direction: column;

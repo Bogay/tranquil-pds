@@ -10,7 +10,6 @@ pub mod service_auth;
 pub mod session;
 pub mod signing_key;
 pub mod totp;
-pub mod verify_email;
 
 pub fn xrpc_routes() -> axum::Router<tranquil_pds::state::AppState> {
     use axum::routing::{get, post};
@@ -80,6 +79,10 @@ pub fn xrpc_routes() -> axum::Router<tranquil_pds::state::AppState> {
             post(password::reset_password),
         )
         .route(
+            "/com.atproto.server.requestEmailConfirmation",
+            post(email::request_email_confirmation),
+        )
+        .route(
             "/com.atproto.server.requestEmailUpdate",
             post(email::request_email_update),
         )
@@ -91,14 +94,6 @@ pub fn xrpc_routes() -> axum::Router<tranquil_pds::state::AppState> {
         .route(
             "/com.atproto.server.reserveSigningKey",
             post(signing_key::reserve_signing_key),
-        )
-        .route(
-            "/com.atproto.server.verifyMigrationEmail",
-            post(verify_email::verify_migration_email),
-        )
-        .route(
-            "/com.atproto.server.resendMigrationVerification",
-            post(verify_email::resend_migration_verification),
         )
         .route(
             "/com.atproto.server.listAppPasswords",

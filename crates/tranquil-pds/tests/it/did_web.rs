@@ -482,7 +482,7 @@ async fn test_external_did_web_requires_did_field() {
     );
 }
 
-fn signing_key_to_multibase(signing_key: &SigningKey) -> String {
+pub(crate) fn signing_key_to_multibase(signing_key: &SigningKey) -> String {
     let verifying_key = signing_key.verifying_key();
     let compressed = verifying_key.to_sec1_bytes();
     let mut multicodec = vec![0xe7, 0x01];
@@ -490,7 +490,7 @@ fn signing_key_to_multibase(signing_key: &SigningKey) -> String {
     multibase::encode(multibase::Base::Base58Btc, &multicodec)
 }
 
-fn create_service_jwt(signing_key: &SigningKey, did: &str, aud: &str) -> String {
+pub(crate) fn create_service_jwt(signing_key: &SigningKey, did: &str, aud: &str) -> String {
     let header = json!({"alg": "ES256K", "typ": "jwt"});
     let now = chrono::Utc::now().timestamp() as usize;
     let claims = json!({

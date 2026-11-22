@@ -63,6 +63,32 @@ async fn create_verified_account(
     (jwt, did)
 }
 
+async fn create_account_unverified(
+    client: &reqwest::Client,
+    base_url: &str,
+    handle: &str,
+    email: &str,
+) -> (String, String) {
+    let res = client
+        .post(format!(
+            "{}/xrpc/com.atproto.server.createAccount",
+            base_url
+        ))
+        .json(&json!({"handle": handle, "email": email, "password": "Testpass123!"}))
+        .send()
+        .await
+        .expect("Failed to create account");
+    assert_eq!(res.status(), StatusCode::OK);
+    let body: Value = res.json().await.expect("Invalid JSON");
+    (
+        body["did"].as_str().expect("No DID").to_string(),
+        body["accessJwt"]
+            .as_str()
+            .expect("No accessJwt")
+            .to_string(),
+    )
+}
+
 #[tokio::test]
 async fn test_request_email_update_returns_token_required() {
     let client = crate::common::client();
@@ -578,4 +604,46 @@ async fn test_check_email_in_use_distinguishes_empty_from_invalid() {
     assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
     let body: Value = resp.json().await.unwrap();
     assert_eq!(body["message"], "Email is required");
+}
+
+#[tokio::test]
+async fn request_email_confirmation_goes_into_confirm_email() {
+    let client = crate::common::client();
+    let base_url = crate::common::base_url().await;
+    let handle = format!("rc{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
+    let email = format!("{}@nel.pet", handle);
+    let (did, jwt) = create_account_unverified(&client, base_url, &handle, &email).await;
+
+    let res = client
+        .post(format!(
+            "{}/xrpc/com.atproto.server.requestEmailConfirmation",
+            base_url
+        ))
+        .bearer_auth(&jwt)
+        .send()
+        .await
+        .expect("Failed to request email confirmation");
+    assert_eq!(res.status(), StatusCode::OK);
+
+    let repos = crate::common::get_test_repos().await;
+    let user_id = crate::common::user_id_of(repos, &Did::new(did.clone()).unwrap()).await;
+    assert_eq!(
+        repos
+            .infra
+            .count_comms_by_type(user_id, CommsMessageType::EmailVerification)
+            .await
+            .expect("failed to count comms"),
+        2,
+        "Signup & confirmation request should each have sent (wait, enqueued) an email"
+    );
+
+    let token = crate::common::newest_comms_token(&did, CommsMessageType::EmailVerification).await;
+    let res = client
+        .post(format!("{}/xrpc/com.atproto.server.confirmEmail", base_url))
+        .bearer_auth(&jwt)
+        .json(&json!({"email": email, "token": token}))
+        .send()
+        .await
+        .expect("Failed to confirm email");
+    assert_eq!(res.status(), StatusCode::OK);
 }

@@ -23,7 +23,6 @@
   import Register from './routes/Register.svelte'
 
   import ActAs from './routes/ActAs.svelte'
-  import Migration from './routes/Migration.svelte'
   import { _ } from './lib/i18n'
   initI18n()
 
@@ -32,9 +31,6 @@
   let oauthCallbackPending = $state(hasOAuthCallback())
 
   function hasOAuthCallback(): boolean {
-    if (window.location.pathname === '/app/migrate') {
-      return false
-    }
     const params = new URLSearchParams(window.location.search)
     return !!(params.get('code') && params.get('state'))
   }
@@ -122,8 +118,6 @@
         return RegisterSso
       case '/act-as':
         return ActAs
-      case '/migrate':
-        return Migration
       default:
         return Login
     }

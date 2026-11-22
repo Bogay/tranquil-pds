@@ -120,6 +120,11 @@ impl RateLimitPolicy for SubscribeReposLimit {
     const KIND: RateLimitKind = RateLimitKind::SubscribeRepos;
 }
 
+pub struct ResendVerificationLimit;
+impl RateLimitPolicy for ResendVerificationLimit {
+    const KIND: RateLimitKind = RateLimitKind::ResendVerification;
+}
+
 pub trait RateLimitRejection: IntoResponse + Send + 'static {
     fn new() -> Self;
 }

@@ -42,6 +42,7 @@ mod legacy_2fa;
 mod lifecycle_record;
 mod lifecycle_session;
 mod lifecycle_social;
+mod migration_verification;
 mod moderation;
 mod mst_diff_equivalence;
 mod mst_firehose_e2e;

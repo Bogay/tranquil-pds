@@ -1,7 +1,9 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte'
-  import { api, ApiError } from '../api'
+  import { api } from '../api'
   import { resendVerification } from '../auth.svelte'
+  import { _ } from '../i18n'
+  import { isOk } from '../types/result'
   import type { RegistrationFlow } from './flow.svelte'
 
   interface Props {
@@ -85,20 +87,13 @@
     resendMessage = null
     flow.clearError()
 
-    try {
-      await resendVerification(flow.account.did)
-      resendMessage = 'Verification code resent!'
-    } catch (err) {
-      if (err instanceof ApiError) {
-        flow.setError(err.message || 'Failed to resend code')
-      } else if (err instanceof Error) {
-        flow.setError(err.message || 'Failed to resend code')
-      } else {
-        flow.setError('Failed to resend code')
-      }
-    } finally {
-      resending = false
+    const result = await resendVerification(flow.account.did)
+    if (isOk(result)) {
+      resendMessage = $_('verification.resent')
+    } else {
+      flow.setError(result.error.message)
     }
+    resending = false
   }
 </script>
 

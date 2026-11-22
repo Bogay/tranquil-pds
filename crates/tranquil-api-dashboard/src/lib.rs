@@ -156,7 +156,6 @@ pub fn xrpc_routes() -> axum::Router<tranquil_pds::state::AppState> {
             post(migration::update_did_document),
         )
         .route("/_account.getDidDocument", get(migration::get_did_document))
-        .route("/_checkEmailVerified", post(email::check_email_verified))
         .route(
             "/_checkChannelVerified",
             post(email::check_channel_verified),

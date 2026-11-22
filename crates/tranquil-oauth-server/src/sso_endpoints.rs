@@ -440,6 +440,8 @@ async fn handle_sso_login(
     };
 
     if login_blocked {
+        let _ =
+            tranquil_accounts::verification::auto_resend_verification(state, &identity.did).await;
         tracing::warn!(
             did = %identity.did,
             provider = %provider.as_str(),

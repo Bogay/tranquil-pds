@@ -100,6 +100,8 @@
     const result = await resendVerification(pageState.did)
     if (isOk(result)) {
       resendMessage = $_('verification.resent')
+    } else {
+      toast.error(result.error.message)
     }
     resendingCode = false
   }

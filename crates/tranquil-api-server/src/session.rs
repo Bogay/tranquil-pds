@@ -17,7 +17,7 @@ use tranquil_pds::api::{EmptyResponse, SuccessResponse};
 use tranquil_pds::auth::{Active, Auth, NormalizedLoginIdentifier, Permissive};
 use tranquil_pds::oauth::scopes::{AccountAction, AccountAttr, Scope};
 use tranquil_pds::rate_limit::{
-    LoginLimit, RateLimited, RefreshSessionLimit, TotpVerifyLimit,
+    LoginLimit, RateLimited, RefreshSessionLimit, ResendVerificationLimit, TotpVerifyLimit,
     check_user_rate_limit_with_message,
 };
 use tranquil_pds::state::AppState;
@@ -973,6 +973,7 @@ pub struct ResendVerificationInput {
 
 pub async fn resend_verification(
     State(state): State<AppState>,
+    _rate_limit: RateLimited<ResendVerificationLimit>,
     Json(input): Json<ResendVerificationInput>,
 ) -> Result<Json<SuccessResponse>, ApiError> {
     info!("resend_verification called for DID: {}", input.did);
@@ -983,19 +984,15 @@ pub async fn resend_verification(
         .await
     {
         Ok(Some(row)) => row,
-        Ok(None) => {
-            return Err(ApiError::InvalidRequest("User not found".into()));
-        }
+        Ok(None) => return Ok(Json(SuccessResponse { success: true })),
         Err(e) => {
             error!("Database error in resend_verification: {:?}", e);
             return Err(ApiError::InternalError(None));
         }
     };
     if row.channel_verification.has_any_verified() {
-        return Err(ApiError::InvalidRequest(
-            "Account is already verified".into(),
-        ));
+        return Ok(Json(SuccessResponse { success: true }));
     }
-    resend_signup_verification(&state, &row, &input.did, "resend verification").await;
+    resend_signup_verification(&state, &row, &input.did, row.channel, "resend verification").await;
     Ok(Json(SuccessResponse { success: true }))
 }

@@ -12,6 +12,7 @@ use std::sync::{Arc, OnceLock, RwLock};
 use std::time::Duration;
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
+use tranquil_db_traits::CommsMessageType;
 use tranquil_pds::cache::{Cache, DistributedRateLimiter};
 use tranquil_pds::state::AppState;
 use wiremock::matchers::{method, path};
@@ -1080,31 +1081,33 @@ fn extract_verification_code(body_text: &str) -> String {
         .unwrap_or_else(|| body_text.to_string())
 }
 
-async fn get_verification_body_for_did(did: &str) -> String {
-    use tranquil_db_traits::CommsMessageType;
-    use tranquil_types::Did;
-
+async fn latest_comms_body(did: &str, kind: CommsMessageType) -> String {
     let repos = get_test_repos().await;
-    let user = repos
-        .user
-        .get_by_did(&Did::new(did.to_string()).unwrap())
-        .await
-        .expect("failed to look up user")
-        .expect("user not found");
+    let user_id = user_id_of(repos, &tranquil_types::Did::new(did.to_string()).unwrap()).await;
     let comms = repos
         .infra
-        .get_latest_comms_for_user(user.id, CommsMessageType::EmailVerification, 1)
+        .get_latest_comms_for_user(user_id, kind, 1)
         .await
         .expect("failed to get comms");
     comms
         .first()
         .map(|c| c.body.clone())
-        .expect("no email_verification comms found")
+        .expect("no comms row of this type")
+}
+
+#[allow(dead_code)]
+pub async fn newest_comms_token(did: &str, kind: CommsMessageType) -> String {
+    latest_comms_body(did, kind)
+        .await
+        .lines()
+        .find(|line| line.trim().starts_with("MX"))
+        .map(|line| line.trim().to_string())
+        .expect("no token in comms body")
 }
 
 #[allow(dead_code)]
 pub async fn verify_new_account(client: &Client, did: &str) -> String {
-    let body_text = get_verification_body_for_did(did).await;
+    let body_text = latest_comms_body(did, CommsMessageType::EmailVerification).await;
     let verification_code = extract_verification_code(&body_text);
 
     let confirm_payload = json!({
@@ -1342,7 +1345,7 @@ async fn create_account_and_login_internal(client: &Client, make_admin: bool) ->
             {
                 return (access_jwt.to_string(), did);
             }
-            let body_text = get_verification_body_for_did(&did).await;
+            let body_text = latest_comms_body(&did, CommsMessageType::EmailVerification).await;
             let verification_code = extract_verification_code(&body_text);
 
             let confirm_payload = json!({

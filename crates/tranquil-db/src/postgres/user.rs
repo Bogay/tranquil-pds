@@ -15,8 +15,8 @@ use tranquil_db_traits::{
     UserForRecovery, UserForVerification, UserIdAndHandle, UserIdAndPasswordHash,
     UserIdHandleEmail, UserInfoForAuth, UserKeyInfo, UserKeyWithId, UserLegacyLoginPref,
     UserLoginCheck, UserLoginFull, UserLoginInfo, UserPasswordInfo, UserRepository,
-    UserResendVerification, UserResetCodeInfo, UserRow, UserSessionInfo, UserStatus,
-    UserVerificationInfo, UserWithKey, WebauthnChallengeType,
+    UserResendVerification, UserResetCodeInfo, UserRow, UserSessionInfo, UserStatus, UserWithKey,
+    WebauthnChallengeType,
 };
 
 pub struct PostgresUserRepository {
@@ -624,20 +624,6 @@ impl UserRepository for PostgresUserRepository {
         Ok(())
     }
 
-    async fn check_email_verified_by_identifier(
-        &self,
-        identifier: &AtIdentifier,
-    ) -> Result<Option<bool>, DbError> {
-        let row = sqlx::query_scalar!(
-            "SELECT email_verified FROM users WHERE did = $1 OR email = $1 OR handle = $1",
-            identifier.as_str()
-        )
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(map_sqlx_error)?;
-        Ok(row)
-    }
-
     async fn check_channel_verified_by_did(
         &self,
         did: &Did,
@@ -827,34 +813,6 @@ impl UserRepository for PostgresUserRepository {
         Ok(())
     }
 
-    async fn get_verification_info(
-        &self,
-        did: &Did,
-    ) -> Result<Option<UserVerificationInfo>, DbError> {
-        let row = sqlx::query!(
-            r#"SELECT id, handle, email, email_verified, discord_verified, telegram_verified, signal_verified
-               FROM users WHERE did = $1"#,
-            did.as_str()
-        )
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(map_sqlx_error)?;
-        row.map(|r| {
-            Ok(UserVerificationInfo {
-                id: r.id,
-                handle: column(r.handle, col::USERS_HANDLE)?,
-                email: r.email,
-                channel_verification: ChannelVerificationStatus::from_db_row(
-                    r.email_verified,
-                    r.discord_verified,
-                    r.telegram_verified,
-                    r.signal_verified,
-                ),
-            })
-        })
-        .transpose()
-    }
-
     async fn verify_email_channel(&self, user_id: Uuid, email: &str) -> Result<bool, DbError> {
         sqlx::query!(
             "UPDATE users SET email = $1, email_verified = TRUE, updated_at = NOW() WHERE id = $2",
@@ -903,50 +861,6 @@ impl UserRepository for PostgresUserRepository {
         sqlx::query!(
             "UPDATE users SET signal_username = $1, signal_verified = TRUE, updated_at = NOW() WHERE id = $2",
             signal_username,
-            user_id
-        )
-        .execute(&self.pool)
-        .await
-        .map_err(map_sqlx_error)?;
-        Ok(())
-    }
-
-    async fn set_email_verified_flag(&self, user_id: Uuid) -> Result<(), DbError> {
-        sqlx::query!(
-            "UPDATE users SET email_verified = TRUE WHERE id = $1",
-            user_id
-        )
-        .execute(&self.pool)
-        .await
-        .map_err(map_sqlx_error)?;
-        Ok(())
-    }
-
-    async fn set_discord_verified_flag(&self, user_id: Uuid) -> Result<(), DbError> {
-        sqlx::query!(
-            "UPDATE users SET discord_verified = TRUE WHERE id = $1",
-            user_id
-        )
-        .execute(&self.pool)
-        .await
-        .map_err(map_sqlx_error)?;
-        Ok(())
-    }
-
-    async fn set_telegram_verified_flag(&self, user_id: Uuid) -> Result<(), DbError> {
-        sqlx::query!(
-            "UPDATE users SET telegram_verified = TRUE WHERE id = $1",
-            user_id
-        )
-        .execute(&self.pool)
-        .await
-        .map_err(map_sqlx_error)?;
-        Ok(())
-    }
-
-    async fn set_signal_verified_flag(&self, user_id: Uuid) -> Result<(), DbError> {
-        sqlx::query!(
-            "UPDATE users SET signal_verified = TRUE WHERE id = $1",
             user_id
         )
         .execute(&self.pool)
@@ -3040,19 +2954,29 @@ impl UserRepository for PostgresUserRepository {
 
         let update_result: Result<_, sqlx::Error> = if let Some(ref new_email) = input.new_email {
             sqlx::query(
-                "UPDATE users SET handle = $1, email = $2, email_verified = false WHERE id = $3",
+                "UPDATE users SET handle = $1, email = $2, email_verified = false, discord_username = $3, telegram_username = $4, signal_username = $5, preferred_comms_channel = $6, discord_verified = FALSE, telegram_verified = FALSE, signal_verified = FALSE, discord_id = NULL, telegram_chat_id = NULL WHERE id = $7",
             )
             .bind(input.new_handle.as_str())
             .bind(new_email)
+            .bind(&input.new_discord_username)
+            .bind(&input.new_telegram_username)
+            .bind(&input.new_signal_username)
+            .bind(input.new_preferred_channel)
             .bind(account_id)
             .execute(&mut *tx)
             .await
         } else {
-            sqlx::query("UPDATE users SET handle = $1 WHERE id = $2")
-                .bind(input.new_handle.as_str())
-                .bind(account_id)
-                .execute(&mut *tx)
-                .await
+            sqlx::query(
+                "UPDATE users SET handle = $1, discord_username = $2, telegram_username = $3, signal_username = $4, preferred_comms_channel = $5, discord_verified = FALSE, telegram_verified = FALSE, signal_verified = FALSE, discord_id = NULL, telegram_chat_id = NULL WHERE id = $6",
+            )
+            .bind(input.new_handle.as_str())
+            .bind(&input.new_discord_username)
+            .bind(&input.new_telegram_username)
+            .bind(&input.new_signal_username)
+            .bind(input.new_preferred_channel)
+            .bind(account_id)
+            .execute(&mut *tx)
+            .await
         };
 
         if let Err(e) = update_result {

@@ -2078,8 +2078,7 @@ button.typeahead-item:hover {
   line-height: 1.5;
 }
 
-.did-editor .description,
-.migration .description {
+.did-editor .description {
   margin: 0 0 var(--space-4) 0;
 }
 
@@ -2165,40 +2164,6 @@ button.typeahead-item:hover {
   .did-editor .remove-btn {
     width: 100%;
   }
-}
-
-.migration section h3 {
-  margin: 0 0 var(--space-2) 0;
-  font-size: var(--text-base);
-}
-
-.feature-list li {
-  padding: var(--space-2) 0;
-  padding-left: var(--space-4);
-  position: relative;
-  font-size: var(--text-sm);
-  color: var(--text-secondary);
-}
-
-.feature-list li::before {
-  content: '\2713';
-  position: absolute;
-  left: 0;
-  color: var(--success-text);
-}
-
-.info-section {
-  background: var(--info-bg);
-}
-
-.info-section h3 {
-  color: var(--info-text);
-}
-
-.info-section p {
-  color: var(--info-text);
-  font-size: var(--text-sm);
-  margin: 0;
 }
 
 .stats-grid {

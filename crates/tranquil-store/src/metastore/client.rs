@@ -23,8 +23,8 @@ use tranquil_db_traits::{
     UserForVerification, UserIdAndHandle, UserIdAndPasswordHash, UserIdHandleEmail,
     UserInfoForAuth, UserKeyInfo, UserKeyWithId, UserLegacyLoginPref, UserLoginCheck,
     UserLoginFull, UserLoginInfo, UserPasswordInfo, UserResendVerification, UserResetCodeInfo,
-    UserRow, UserSessionInfo, UserStatus, UserVerificationInfo, UserWithKey, UserWithoutBlocks,
-    ValidatedInviteCode, WebauthnChallengeType,
+    UserRow, UserSessionInfo, UserStatus, UserWithKey, UserWithoutBlocks, ValidatedInviteCode,
+    WebauthnChallengeType,
 };
 use tranquil_oauth::{
     AuthStage, AuthorizedClientData, DeviceData, RequestData, TokenData, VerifiedClientAuth,
@@ -3684,20 +3684,6 @@ impl<S: StorageIO + 'static> tranquil_db_traits::UserRepository for MetastoreCli
         recv(rx).await
     }
 
-    async fn check_email_verified_by_identifier(
-        &self,
-        identifier: &AtIdentifier,
-    ) -> Result<Option<bool>, DbError> {
-        let (tx, rx) = oneshot::channel();
-        self.pool.send(MetastoreRequest::User(
-            UserRequest::CheckEmailVerifiedByIdentifier {
-                identifier: identifier.to_string(),
-                tx,
-            },
-        ))?;
-        recv(rx).await
-    }
-
     async fn check_channel_verified_by_did(
         &self,
         did: &Did,
@@ -3917,19 +3903,6 @@ impl<S: StorageIO + 'static> tranquil_db_traits::UserRepository for MetastoreCli
         recv(rx).await
     }
 
-    async fn get_verification_info(
-        &self,
-        did: &Did,
-    ) -> Result<Option<UserVerificationInfo>, DbError> {
-        let (tx, rx) = oneshot::channel();
-        self.pool
-            .send(MetastoreRequest::User(UserRequest::GetVerificationInfo {
-                did: did.clone(),
-                tx,
-            }))?;
-        recv(rx).await
-    }
-
     async fn verify_email_channel(&self, user_id: Uuid, email: &str) -> Result<bool, DbError> {
         let (tx, rx) = oneshot::channel();
         self.pool
@@ -3977,42 +3950,6 @@ impl<S: StorageIO + 'static> tranquil_db_traits::UserRepository for MetastoreCli
             .send(MetastoreRequest::User(UserRequest::VerifySignalChannel {
                 user_id,
                 signal_username: signal_username.to_owned(),
-                tx,
-            }))?;
-        recv(rx).await
-    }
-
-    async fn set_email_verified_flag(&self, user_id: Uuid) -> Result<(), DbError> {
-        let (tx, rx) = oneshot::channel();
-        self.pool
-            .send(MetastoreRequest::User(UserRequest::SetEmailVerifiedFlag {
-                user_id,
-                tx,
-            }))?;
-        recv(rx).await
-    }
-
-    async fn set_discord_verified_flag(&self, user_id: Uuid) -> Result<(), DbError> {
-        let (tx, rx) = oneshot::channel();
-        self.pool.send(MetastoreRequest::User(
-            UserRequest::SetDiscordVerifiedFlag { user_id, tx },
-        ))?;
-        recv(rx).await
-    }
-
-    async fn set_telegram_verified_flag(&self, user_id: Uuid) -> Result<(), DbError> {
-        let (tx, rx) = oneshot::channel();
-        self.pool.send(MetastoreRequest::User(
-            UserRequest::SetTelegramVerifiedFlag { user_id, tx },
-        ))?;
-        recv(rx).await
-    }
-
-    async fn set_signal_verified_flag(&self, user_id: Uuid) -> Result<(), DbError> {
-        let (tx, rx) = oneshot::channel();
-        self.pool
-            .send(MetastoreRequest::User(UserRequest::SetSignalVerifiedFlag {
-                user_id,
                 tx,
             }))?;
         recv(rx).await

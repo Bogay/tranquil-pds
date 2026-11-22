@@ -52,6 +52,7 @@ pub struct DescribeServerOutput {
     pub contact: DescribeServerContact,
     pub version: &'static str,
     pub available_comms_channels: Vec<CommsChannel>,
+    pub channel_verification_required: bool,
     pub self_hosted_did_web_enabled: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub discord_bot_username: Option<String>,
@@ -83,6 +84,7 @@ pub async fn describe_server(State(state): State<AppState>) -> Json<DescribeServ
         },
         version: BUILD_VERSION,
         available_comms_channels: get_available_comms_channels(&state).await,
+        channel_verification_required: !cfg.server.disable_account_verification_gate,
         self_hosted_did_web_enabled: is_self_hosted_did_web_enabled(),
         discord_bot_username: discord_bot_username().map(String::from),
         discord_app_id: discord_app_id().map(String::from),

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { _ } from '../../lib/i18n'
+  import { _ } from '../i18n'
 
   interface Props {
     appPassword: string
@@ -25,16 +25,16 @@
 </script>
 
 <div class="step-content">
-  <h2>{$_('migration.inbound.appPassword.title')}</h2>
-  <p>{$_('migration.inbound.appPassword.desc')}</p>
+  <h2>{$_('registerPasskey.appPassword.title')}</h2>
+  <p>{$_('registerPasskey.appPassword.desc')}</p>
 
   <div class="warning-box">
-    <strong>{$_('migration.inbound.appPassword.warning')}</strong>
+    <strong>{$_('registerPasskey.appPassword.warning')}</strong>
   </div>
 
   <div class="app-password-display">
     <div class="app-password-label">
-      {$_('migration.inbound.appPassword.label')}: <strong>{appPasswordName}</strong>
+      {$_('registerPasskey.appPassword.label')}: <strong>{appPasswordName}</strong>
     </div>
     <code class="app-password-code">{appPassword}</code>
     <button type="button" class="copy-btn" onclick={copyPassword}>
@@ -44,12 +44,12 @@
 
   <label class="checkbox-label">
     <input type="checkbox" bind:checked={acknowledged} />
-    <span>{$_('migration.inbound.appPassword.saved')}</span>
+    <span>{$_('registerPasskey.appPassword.saved')}</span>
   </label>
 
   <div class="button-row">
     <button onclick={onContinue} disabled={!acknowledged || loading}>
-      {loading ? $_('migration.inbound.common.continue') : $_('migration.inbound.appPassword.continue')}
+      {loading ? $_('common.continue') : $_('registerPasskey.appPassword.continue')}
     </button>
   </div>
 </div>

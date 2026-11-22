@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { _ } from '../../lib/i18n'
+  import { _ } from '../i18n'
 
   interface Props {
     passkeyName: string
@@ -19,8 +19,8 @@
 </script>
 
 <div class="step-content">
-  <h2>{$_('migration.inbound.passkeySetup.title')}</h2>
-  <p>{$_('migration.inbound.passkeySetup.desc')}</p>
+  <h2>{$_('registerPasskey.passkeySetup.title')}</h2>
+  <p>{$_('registerPasskey.passkeySetup.desc')}</p>
 
   {#if error}
     <div class="message error">
@@ -29,22 +29,22 @@
   {/if}
 
   <div class="field">
-    <label for="passkey-name">{$_('migration.inbound.passkeySetup.nameLabel')}</label>
+    <label for="passkey-name">{$_('registerPasskey.passkeySetup.nameLabel')}</label>
     <input
       id="passkey-name"
       type="text"
-      placeholder={$_('migration.inbound.passkeySetup.namePlaceholder')}
+      placeholder={$_('registerPasskey.passkeyNamePlaceholder')}
       value={passkeyName}
       oninput={(e) => onPasskeyNameChange((e.target as HTMLInputElement).value)}
       disabled={loading}
     />
-    <p class="hint">{$_('migration.inbound.passkeySetup.nameHint')}</p>
+    <p class="hint">{$_('registerPasskey.passkeySetup.nameHint')}</p>
   </div>
 
   <div class="passkey-section">
-    <p>{$_('migration.inbound.passkeySetup.instructions')}</p>
+    <p>{$_('registerPasskey.passkeySetup.instructions')}</p>
     <button class="primary" onclick={onRegister} disabled={loading}>
-      {loading ? $_('migration.inbound.passkeySetup.registering') : $_('migration.inbound.passkeySetup.register')}
+      {loading ? $_('registerPasskey.passkeySetup.registering') : $_('registerPasskey.passkeySetup.register')}
     </button>
   </div>
 </div>

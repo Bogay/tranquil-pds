@@ -209,11 +209,6 @@ pub trait UserRepository: Send + Sync {
 
     async fn set_email_verified(&self, user_id: Uuid, verified: bool) -> Result<(), DbError>;
 
-    async fn check_email_verified_by_identifier(
-        &self,
-        identifier: &AtIdentifier,
-    ) -> Result<Option<bool>, DbError>;
-
     async fn check_channel_verified_by_did(
         &self,
         did: &Did,
@@ -288,11 +283,6 @@ pub trait UserRepository: Send + Sync {
         handle: Option<&Handle>,
     ) -> Result<Option<Uuid>, DbError>;
 
-    async fn get_verification_info(
-        &self,
-        did: &Did,
-    ) -> Result<Option<UserVerificationInfo>, DbError>;
-
     async fn verify_email_channel(&self, user_id: Uuid, email: &str) -> Result<bool, DbError>;
 
     async fn verify_discord_channel(&self, user_id: Uuid, discord_id: &str) -> Result<(), DbError>;
@@ -308,14 +298,6 @@ pub trait UserRepository: Send + Sync {
         user_id: Uuid,
         signal_username: &str,
     ) -> Result<(), DbError>;
-
-    async fn set_email_verified_flag(&self, user_id: Uuid) -> Result<(), DbError>;
-
-    async fn set_discord_verified_flag(&self, user_id: Uuid) -> Result<(), DbError>;
-
-    async fn set_telegram_verified_flag(&self, user_id: Uuid) -> Result<(), DbError>;
-
-    async fn set_signal_verified_flag(&self, user_id: Uuid) -> Result<(), DbError>;
 
     async fn has_totp_enabled(&self, did: &Did) -> Result<bool, DbError>;
 
@@ -732,14 +714,6 @@ pub struct UserIdHandleEmail {
 }
 
 #[derive(Debug, Clone)]
-pub struct UserVerificationInfo {
-    pub id: Uuid,
-    pub handle: Handle,
-    pub email: Option<String>,
-    pub channel_verification: ChannelVerificationStatus,
-}
-
-#[derive(Debug, Clone)]
 pub struct StoredPasskey {
     pub id: Uuid,
     pub did: Did,
@@ -911,14 +885,18 @@ pub struct UserResendVerification {
 macro_rules! channel_identifier {
     ($name:ty) => {
         impl $name {
-            pub fn channel_identifier(&self) -> Option<&str> {
-                match self.channel {
+            pub fn identifier_on(&self, channel: CommsChannel) -> Option<&str> {
+                match channel {
                     CommsChannel::Email => self.email.as_deref(),
                     CommsChannel::Discord => self.discord_username.as_deref(),
                     CommsChannel::Telegram => self.telegram_username.as_deref(),
                     CommsChannel::Signal => self.signal_username.as_deref(),
                 }
                 .filter(|identifier| !identifier.is_empty())
+            }
+
+            pub fn channel_identifier(&self) -> Option<&str> {
+                self.identifier_on(self.channel)
             }
         }
     };
@@ -1135,6 +1113,10 @@ pub struct MigrationReactivationInput {
     pub did: Did,
     pub new_handle: Handle,
     pub new_email: Option<String>,
+    pub new_discord_username: Option<String>,
+    pub new_telegram_username: Option<String>,
+    pub new_signal_username: Option<String>,
+    pub new_preferred_channel: CommsChannel,
 }
 
 #[derive(Debug, Clone)]

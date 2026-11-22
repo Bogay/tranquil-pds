@@ -50,13 +50,18 @@ async fn try_reactivate_migration(
     did: &Did,
     handle: &Handle,
     email: &Option<String>,
+    comms: &tranquil_accounts::provision::CommsUsernames,
     verification_channel: tranquil_db_traits::CommsChannel,
-    verification_recipient: Option<&tranquil_pds::comms::VerificationTarget>,
+    verification_recipient: &tranquil_pds::comms::VerificationTarget,
 ) -> Option<Response> {
     let reactivate_input = tranquil_db_traits::MigrationReactivationInput {
         did: did.clone(),
         new_handle: handle.clone(),
         new_email: email.clone(),
+        new_discord_username: comms.discord.clone(),
+        new_telegram_username: comms.telegram.clone(),
+        new_signal_username: comms.signal.clone(),
+        new_preferred_channel: verification_channel,
     };
     match state
         .repos
@@ -127,20 +132,14 @@ async fn try_reactivate_migration(
                 error!("Error creating session: {:?}", e);
                 return Some(ApiError::InternalError(None).into_response());
             }
-            let verification_required = match verification_recipient {
-                Some(recipient) => {
-                    tranquil_accounts::provision::enqueue_migration_verification(
-                        state,
-                        reactivated.user_id,
-                        did,
-                        verification_channel,
-                        recipient,
-                    )
-                    .await;
-                    true
-                }
-                None => false,
-            };
+            tranquil_accounts::provision::enqueue_migration_verification(
+                state,
+                reactivated.user_id,
+                did,
+                verification_channel,
+                verification_recipient,
+            )
+            .await;
             Some(
                 (
                     StatusCode::OK,
@@ -150,7 +149,9 @@ async fn try_reactivate_migration(
                         did_doc: state.did_resolver.fetch_did_document(did).await.ok(),
                         access_jwt: access_meta.token,
                         refresh_jwt: refresh_meta.token,
-                        verification_required,
+                        verification_required: !tranquil_config::get()
+                            .server
+                            .disable_account_verification_gate,
                         verification_channel,
                     }),
                 )
@@ -279,22 +280,19 @@ pub async fn create_account(
     let verification_channel = input
         .verification_channel
         .unwrap_or(tranquil_db_traits::CommsChannel::Email);
-    let verification_recipient = {
-        Some(
-            match tranquil_accounts::verification::extract_verification_recipient(
-                verification_channel,
-                &tranquil_accounts::verification::ChannelInput {
-                    email: input.email.as_deref(),
-                    discord_username: input.discord_username.as_deref(),
-                    telegram_username: input.telegram_username.as_deref(),
-                    signal_username: input.signal_username.as_deref(),
-                },
-            ) {
-                Ok(r) => r,
-                Err(e) => return e.into_response(),
+    let verification_recipient =
+        match tranquil_accounts::verification::extract_verification_recipient(
+            verification_channel,
+            &tranquil_accounts::verification::ChannelInput {
+                email: input.email.as_deref(),
+                discord_username: input.discord_username.as_deref(),
+                telegram_username: input.telegram_username.as_deref(),
+                signal_username: input.signal_username.as_deref(),
             },
-        )
-    };
+        ) {
+            Ok(r) => r,
+            Err(e) => return e.into_response(),
+        };
     let hostname = &cfg.server.hostname;
     let key_result =
         match tranquil_accounts::provision::resolve_signing_key(&state, input.signing_key.as_ref())
@@ -400,14 +398,20 @@ pub async fn create_account(
             }
         }
     };
+    let comms = tranquil_accounts::provision::normalize_comms_usernames(
+        input.discord_username.as_deref(),
+        input.telegram_username.as_deref(),
+        input.signal_username.as_deref(),
+    );
     if is_migration
         && let Some(response) = try_reactivate_migration(
             &state,
             &did,
             &handle,
             &email,
+            &comms,
             verification_channel,
-            verification_recipient.as_ref(),
+            &verification_recipient,
         )
         .await
     {
@@ -475,11 +479,6 @@ pub async fn create_account(
         None
     };
 
-    let comms = tranquil_accounts::provision::normalize_comms_usernames(
-        input.discord_username.as_deref(),
-        input.telegram_username.as_deref(),
-        input.signal_username.as_deref(),
-    );
     let preferred_comms_channel = verification_channel;
     let repo_for_seq = repo.clone();
 
@@ -542,24 +541,22 @@ pub async fn create_account(
         )
         .await;
     }
-    if !is_migration {
-        if let Some(ref recipient) = verification_recipient {
-            tranquil_accounts::provision::enqueue_signup_verification(
-                &state,
-                user_id,
-                &did,
-                verification_channel,
-                recipient,
-            )
-            .await;
-        }
-    } else if let Some(ref recipient) = verification_recipient {
+    if is_migration {
         tranquil_accounts::provision::enqueue_migration_verification(
             &state,
             user_id,
             &did,
             verification_channel,
-            recipient,
+            &verification_recipient,
+        )
+        .await;
+    } else {
+        tranquil_accounts::provision::enqueue_signup_verification(
+            &state,
+            user_id,
+            &did,
+            verification_channel,
+            &verification_recipient,
         )
         .await;
     }
@@ -594,7 +591,7 @@ pub async fn create_account(
             did_doc,
             access_jwt: session.access_jwt,
             refresh_jwt: session.refresh_jwt,
-            verification_required: !is_migration,
+            verification_required: !cfg.server.disable_account_verification_gate,
             verification_channel,
         }),
     )

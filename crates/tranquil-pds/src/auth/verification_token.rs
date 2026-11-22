@@ -174,13 +174,14 @@ impl std::fmt::Display for VerifyError {
     }
 }
 
-pub fn verify_signup_token(
+fn verify_purpose_token(
     token: &str,
+    purpose: VerificationPurpose,
     expected_channel: CommsChannel,
     expected_identifier: &str,
 ) -> Result<VerificationToken, VerifyError> {
     let parsed = verify_token_signature(token)?;
-    if parsed.purpose != VerificationPurpose::Signup {
+    if parsed.purpose != purpose {
         return Err(VerifyError::PurposeMismatch);
     }
     if parsed.channel != expected_channel {
@@ -193,23 +194,17 @@ pub fn verify_signup_token(
     Ok(parsed)
 }
 
-pub fn verify_migration_token(
+pub fn verify_signup_token(
     token: &str,
     expected_channel: CommsChannel,
     expected_identifier: &str,
 ) -> Result<VerificationToken, VerifyError> {
-    let parsed = verify_token_signature(token)?;
-    if parsed.purpose != VerificationPurpose::Migration {
-        return Err(VerifyError::PurposeMismatch);
-    }
-    if parsed.channel != expected_channel {
-        return Err(VerifyError::ChannelMismatch);
-    }
-    let expected_hash = hash_identifier(expected_identifier);
-    if parsed.identifier_hash != expected_hash {
-        return Err(VerifyError::IdentifierMismatch);
-    }
-    Ok(parsed)
+    verify_purpose_token(
+        token,
+        VerificationPurpose::Signup,
+        expected_channel,
+        expected_identifier,
+    )
 }
 
 pub fn verify_channel_update_token(
@@ -217,29 +212,12 @@ pub fn verify_channel_update_token(
     expected_channel: CommsChannel,
     expected_identifier: &str,
 ) -> Result<VerificationToken, VerifyError> {
-    let parsed = verify_token_signature(token)?;
-    if parsed.purpose != VerificationPurpose::ChannelUpdate {
-        return Err(VerifyError::PurposeMismatch);
-    }
-    if parsed.channel != expected_channel {
-        return Err(VerifyError::ChannelMismatch);
-    }
-    let expected_hash = hash_identifier(expected_identifier);
-    if parsed.identifier_hash != expected_hash {
-        return Err(VerifyError::IdentifierMismatch);
-    }
-    Ok(parsed)
-}
-
-pub fn verify_token_for_did(
-    token: &str,
-    expected_did: &Did,
-) -> Result<VerificationToken, VerifyError> {
-    let parsed = verify_token_signature(token)?;
-    if parsed.did != *expected_did {
-        return Err(VerifyError::IdentifierMismatch);
-    }
-    Ok(parsed)
+    verify_purpose_token(
+        token,
+        VerificationPurpose::ChannelUpdate,
+        expected_channel,
+        expected_identifier,
+    )
 }
 
 pub fn verify_token_signature(token: &str) -> Result<VerificationToken, VerifyError> {
@@ -347,11 +325,10 @@ mod tests {
         let did: Did = "did:plc:test123".parse().unwrap();
         let email = "test@example.com";
         let token = generate_migration_token(&did, CommsChannel::Email, email);
-        let result = verify_migration_token(&token, CommsChannel::Email, email);
-        assert!(result.is_ok(), "Expected Ok, got {:?}", result);
-        let parsed = result.unwrap();
+        let parsed = verify_token_signature(&token).unwrap();
         assert_eq!(parsed.did, did);
         assert_eq!(parsed.purpose, VerificationPurpose::Migration);
+        assert_eq!(parsed.channel, CommsChannel::Email);
     }
 
     #[test]
@@ -410,7 +387,7 @@ mod tests {
         let did: Did = "did:plc:test123".parse().unwrap();
         let email = "test@example.com";
         let signup_token = generate_signup_token(&did, CommsChannel::Email, email);
-        let result = verify_migration_token(&signup_token, CommsChannel::Email, email);
+        let result = verify_channel_update_token(&signup_token, CommsChannel::Email, email);
         assert!(matches!(result, Err(VerifyError::PurposeMismatch)));
     }
 

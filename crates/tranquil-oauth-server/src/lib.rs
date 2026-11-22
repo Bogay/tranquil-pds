@@ -36,7 +36,6 @@ pub fn oauth_routes() -> axum::Router<AppState> {
         .route("/passkey/finish", post(endpoints::passkey_finish))
         .route("/authorize/deny", post(endpoints::authorize_deny))
         .route("/register/complete", post(endpoints::register_complete))
-        .route("/establish-session", post(endpoints::establish_session))
         .route("/authorize/consent", get(endpoints::consent_get))
         .route("/authorize/consent", post(endpoints::consent_post))
         .route("/authorize/renew", post(endpoints::authorize_renew))

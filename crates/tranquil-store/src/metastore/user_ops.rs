@@ -35,8 +35,7 @@ use tranquil_db_traits::{
     UserForRecovery, UserForVerification, UserIdAndHandle, UserIdAndPasswordHash,
     UserIdHandleEmail, UserInfoForAuth, UserKeyInfo, UserKeyWithId, UserLegacyLoginPref,
     UserLoginCheck, UserLoginFull, UserLoginInfo, UserPasswordInfo, UserResendVerification,
-    UserResetCodeInfo, UserRow, UserSessionInfo, UserStatus, UserVerificationInfo, UserWithKey,
-    WebauthnChallengeType,
+    UserResetCodeInfo, UserRow, UserSessionInfo, UserStatus, UserWithKey, WebauthnChallengeType,
 };
 use tranquil_types::{CidLink, Did, Handle, Jti, PasswordHash};
 
@@ -765,15 +764,6 @@ impl UserOps {
         Ok(())
     }
 
-    pub fn check_email_verified_by_identifier(
-        &self,
-        identifier: &str,
-    ) -> Result<Option<bool>, MetastoreError> {
-        Ok(self
-            .load_by_identifier(identifier)?
-            .map(|v| v.email_verified))
-    }
-
     pub fn check_channel_verified_by_did(
         &self,
         did: &Did,
@@ -1150,23 +1140,6 @@ impl UserOps {
         Ok(Some(uid))
     }
 
-    pub fn get_verification_info(
-        &self,
-        did: &Did,
-    ) -> Result<Option<UserVerificationInfo>, MetastoreError> {
-        self.load_user_by_did(did.as_str())?
-            .map(|v| {
-                Ok(UserVerificationInfo {
-                    id: v.id,
-                    handle: Handle::new(v.handle.clone())
-                        .map_err(|_| MetastoreError::CorruptData("invalid user handle"))?,
-                    email: v.email.clone(),
-                    channel_verification: Self::channel_verification(&v),
-                })
-            })
-            .transpose()
-    }
-
     pub fn verify_email_channel(&self, user_id: Uuid, email: &str) -> Result<bool, MetastoreError> {
         let user_hash = self.resolve_hash_from_uuid(user_id)?;
         match self.load_user(user_hash)? {
@@ -1215,34 +1188,6 @@ impl UserOps {
             if u.signal_username.as_deref() == Some(signal_username) {
                 u.signal_verified = true;
             }
-        })?;
-        Ok(())
-    }
-
-    pub fn set_email_verified_flag(&self, user_id: Uuid) -> Result<(), MetastoreError> {
-        self.mutate_user_by_uuid(user_id, |u| {
-            u.email_verified = true;
-        })?;
-        Ok(())
-    }
-
-    pub fn set_discord_verified_flag(&self, user_id: Uuid) -> Result<(), MetastoreError> {
-        self.mutate_user_by_uuid(user_id, |u| {
-            u.discord_verified = true;
-        })?;
-        Ok(())
-    }
-
-    pub fn set_telegram_verified_flag(&self, user_id: Uuid) -> Result<(), MetastoreError> {
-        self.mutate_user_by_uuid(user_id, |u| {
-            u.telegram_verified = true;
-        })?;
-        Ok(())
-    }
-
-    pub fn set_signal_verified_flag(&self, user_id: Uuid) -> Result<(), MetastoreError> {
-        self.mutate_user_by_uuid(user_id, |u| {
-            u.signal_verified = true;
         })?;
         Ok(())
     }
@@ -2969,6 +2914,29 @@ impl UserOps {
                 user_hash.raw().to_be_bytes(),
             );
         }
+        for (old_key, new_key) in [
+            (
+                user.discord_username.as_deref().map(discord_lookup_key),
+                input
+                    .new_discord_username
+                    .as_deref()
+                    .map(discord_lookup_key),
+            ),
+            (
+                user.telegram_username.as_deref().map(telegram_lookup_key),
+                input
+                    .new_telegram_username
+                    .as_deref()
+                    .map(telegram_lookup_key),
+            ),
+        ] {
+            if let Some(old) = old_key {
+                batch.remove(&self.users, old.as_slice());
+            }
+            if let Some(new) = new_key {
+                batch.insert(&self.users, new.as_slice(), user_hash.raw().to_be_bytes());
+            }
+        }
 
         let mut updated = user;
         updated.handle = input.new_handle.as_str().to_owned();
@@ -2978,6 +2946,15 @@ impl UserOps {
         updated.delete_after_ms = None;
         updated.migrated_to_pds = None;
         updated.migrated_at_ms = None;
+        updated.discord_username = input.new_discord_username.clone();
+        updated.discord_id = None;
+        updated.discord_verified = false;
+        updated.telegram_username = input.new_telegram_username.clone();
+        updated.telegram_chat_id = None;
+        updated.telegram_verified = false;
+        updated.signal_username = input.new_signal_username.clone();
+        updated.signal_verified = false;
+        updated.preferred_comms_channel = Some(channel_to_u8(input.new_preferred_channel));
 
         batch.insert(
             &self.users,

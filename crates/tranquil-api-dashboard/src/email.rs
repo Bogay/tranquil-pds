@@ -13,33 +13,8 @@ use tranquil_pds::auth::{Auth, NotTakendown};
 use tranquil_pds::oauth::scopes::{AccountAction, AccountAttr};
 use tranquil_pds::rate_limit::{RateLimited, VerificationCheckLimit};
 use tranquil_pds::state::AppState;
-use tranquil_pds::types::AtIdentifier;
 
 use tranquil_accounts::email_update::{EMAIL_UPDATE_TTL, get_pending_email_update, hash_token};
-
-#[derive(Deserialize)]
-pub struct CheckEmailVerifiedInput {
-    pub identifier: AtIdentifier,
-}
-
-pub async fn check_email_verified(
-    State(state): State<AppState>,
-    _rate_limit: RateLimited<VerificationCheckLimit>,
-    Json(input): Json<CheckEmailVerifiedInput>,
-) -> Result<Json<VerifiedResponse>, ApiError> {
-    let verified = state
-        .repos
-        .user
-        .check_email_verified_by_identifier(&input.identifier)
-        .await
-        .map_err(|e| {
-            error!("DB error checking email verified: {:?}", e);
-            ApiError::InternalError(None)
-        })?
-        .ok_or(ApiError::AccountNotFound)?;
-
-    Ok(Json(VerifiedResponse { verified }))
-}
 
 #[derive(Deserialize)]
 pub struct CheckChannelVerifiedInput {

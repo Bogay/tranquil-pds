@@ -98,6 +98,7 @@ pub enum RateLimitKind {
     OAuthRegisterComplete,
     HandleVerification,
     SubscribeRepos,
+    ResendVerification,
 }
 
 impl RateLimitKind {
@@ -124,6 +125,7 @@ impl RateLimitKind {
             Self::OAuthRegisterComplete => "oauth_register_complete",
             Self::HandleVerification => "handle_verification",
             Self::SubscribeRepos => "subscribe_repos",
+            Self::ResendVerification => "resend_verification",
         }
     }
 
@@ -212,6 +214,10 @@ impl RateLimitKind {
             Self::SubscribeRepos => RateLimitParams {
                 limit: 5,
                 window_ms: 60_000,
+            },
+            Self::ResendVerification => RateLimitParams {
+                limit: 5,
+                window_ms: 3_600_000,
             },
         }
     }
@@ -364,6 +370,7 @@ impl AppState {
             RateLimitKind::OAuthRegisterComplete => &self.rate_limiters.oauth_register_complete,
             RateLimitKind::HandleVerification => &self.rate_limiters.handle_verification,
             RateLimitKind::SubscribeRepos => &self.rate_limiters.subscribe_repos,
+            RateLimitKind::ResendVerification => &self.rate_limiters.resend_verification,
         };
 
         if limiter.check_key(&client_ip.to_string()).is_err() {

@@ -1,7 +1,5 @@
 <script lang="ts">
   import { _ } from '../lib/i18n'
-  import { getFullUrl } from '../lib/router.svelte'
-  import { routes } from '../lib/types/routes'
   import { toast } from '../lib/toast.svelte'
   import AccountTypeSwitcher from '../components/AccountTypeSwitcher.svelte'
   import SsoIcon from '../components/SsoIcon.svelte'
@@ -133,17 +131,6 @@
   <header class="page-header">
     <h1>{$_('register.title')}</h1>
   </header>
-
-  <div class="migrate-callout">
-    <div class="migrate-icon">↗</div>
-    <div class="migrate-content">
-      <strong>{$_('register.migrateTitle')}</strong>
-      <p>{$_('register.migrateDescription')}</p>
-      <a href={getFullUrl(routes.migrate)} class="migrate-link">
-        {$_('register.migrateLink')} →
-      </a>
-    </div>
-  </div>
 
   <AccountTypeSwitcher active="sso" ssoAvailable={providers.length > 0} oauthRequestUri={getRequestUriFromUrl()} />
 

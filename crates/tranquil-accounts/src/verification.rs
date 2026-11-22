@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 use tranquil_db_traits::{ChannelVerificationStatus, CommsChannel, UserRepository};
 use tranquil_pds::api::error::{ApiError, DbResultExt};
 use tranquil_pds::auth::verification_token::{
@@ -9,32 +9,6 @@ use tranquil_pds::comms::VerificationTarget;
 use tranquil_pds::state::AppState;
 use tranquil_pds::types::Did;
 use tranquil_types::{DiscordUsername, EmailAddress, SignalUsername, TelegramUsername};
-
-pub async fn set_channel_verified_flag(
-    user_repo: &dyn UserRepository,
-    user_id: uuid::Uuid,
-    channel: CommsChannel,
-) -> Result<(), ApiError> {
-    match channel {
-        CommsChannel::Email => user_repo
-            .set_email_verified_flag(user_id)
-            .await
-            .log_db_err("updating email verified status")?,
-        CommsChannel::Discord => user_repo
-            .set_discord_verified_flag(user_id)
-            .await
-            .log_db_err("updating discord verified status")?,
-        CommsChannel::Telegram => user_repo
-            .set_telegram_verified_flag(user_id)
-            .await
-            .log_db_err("updating telegram verified status")?,
-        CommsChannel::Signal => user_repo
-            .set_signal_verified_flag(user_id)
-            .await
-            .log_db_err("updating signal verified status")?,
-    };
-    Ok(())
-}
 
 pub struct ChannelInput<'a> {
     pub email: Option<&'a str>,
@@ -132,20 +106,21 @@ pub async fn resend_signup_verification(
     state: &AppState,
     row: &tranquil_db_traits::UserResendVerification,
     did: &Did,
+    channel: CommsChannel,
     context: &'static str,
 ) -> bool {
-    let Some(id) = row.channel_identifier() else {
-        warn!(did = %did, channel = ?row.channel, "We skipped {context} because the account doesn't have a recipient on file");
+    let Some(id) = row.identifier_on(channel) else {
+        warn!(did = %did, channel = ?channel, "We skipped {context} because the account doesn't have a recipient on file");
         return false;
     };
-    match VerificationTarget::parse(row.channel, id, signup_fallback_email(row.email.as_deref())) {
+    match VerificationTarget::parse(channel, id, signup_fallback_email(row.email.as_deref())) {
         Some(target) => {
-            crate::provision::enqueue_signup_verification(state, row.id, did, row.channel, &target)
+            crate::provision::enqueue_signup_verification(state, row.id, did, channel, &target)
                 .await;
             true
         }
         None => {
-            warn!(did = %did, channel = ?row.channel, "We skipped {context} because the account doesn't have a valid recipient");
+            warn!(did = %did, channel = ?channel, "We skipped {context} because the account doesn't have a valid recipient");
             false
         }
     }
@@ -187,7 +162,7 @@ pub async fn auto_resend_verification(state: &AppState, did: &Did) -> Option<Aut
     if row.channel.verifies_via_bot() || debounced {
         return Some(result);
     }
-    if resend_signup_verification(state, &row, did, "auto-resend verification").await {
+    if resend_signup_verification(state, &row, did, row.channel, "auto-resend verification").await {
         let _ = state
             .cache
             .set(&debounce_key, "1", AUTO_VERIFY_DEBOUNCE)
@@ -238,7 +213,8 @@ pub async fn verify_token(
             handle_channel_update(state, &token_data.did, token_data.channel, &identifier).await
         }
         VerificationPurpose::Signup => {
-            handle_signup_verification(state, &token_data.did, token_data.channel).await
+            handle_signup_verification(state, &token_data.did, token_data.channel, &identifier)
+                .await
         }
     }
 }
@@ -249,30 +225,29 @@ async fn handle_migration_verification(
     channel: CommsChannel,
     identifier: &str,
 ) -> Result<VerifyTokenOutput, ApiError> {
-    let user = state
+    let row = state
         .repos
         .user
-        .get_verification_info(did)
+        .get_resend_verification_by_did(did)
         .await
         .log_db_err("during migration verification")?
         .ok_or(ApiError::AccountNotFound)?;
 
-    match channel {
-        CommsChannel::Email => {
-            if user.email.as_ref().map(|e| e.to_lowercase()) != Some(identifier.to_string()) {
-                return Err(ApiError::IdentifierMismatch);
-            }
-            if !user.channel_verification.email {
-                state
-                    .repos
-                    .user
-                    .set_email_verified_flag(user.id)
-                    .await
-                    .log_db_err("updating email_verified status")?;
-            }
-        }
-        _ => set_channel_verified_flag(state.repos.user.as_ref(), user.id, channel).await?,
-    };
+    if !row.identifier_on(channel).is_some_and(|stored| {
+        tranquil_pds::auth::verification_token::hash_identifier(stored)
+            == tranquil_pds::auth::verification_token::hash_identifier(identifier)
+    }) {
+        warn!(
+            did = %did,
+            channel = ?channel,
+            "Migration verification identifier doesn't match channel which it's supposed to be"
+        );
+        return Err(ApiError::IdentifierMismatch);
+    }
+    if let Err(e) = state.repos.user.set_channel_verified(did, channel).await {
+        error!("Failed to update verification status: {:?}", e);
+        return Err(ApiError::InternalError(None));
+    }
 
     info!(did = %did, channel = ?channel, "Migration verification completed successfully");
 
@@ -361,17 +336,17 @@ async fn handle_signup_verification(
     state: &AppState,
     did: &Did,
     channel: CommsChannel,
+    identifier: &str,
 ) -> Result<VerifyTokenOutput, ApiError> {
-    let user = state
+    let row = state
         .repos
         .user
-        .get_verification_info(did)
+        .get_resend_verification_by_did(did)
         .await
         .log_db_err("during signup verification")?
         .ok_or(ApiError::AccountNotFound)?;
 
-    let is_verified = user.channel_verification.has_any_verified();
-    if is_verified {
+    if row.channel_verification.has_any_verified() {
         info!(did = %did, "Account already verified");
         return Ok(VerifyTokenOutput {
             success: true,
@@ -381,14 +356,29 @@ async fn handle_signup_verification(
         });
     }
 
-    set_channel_verified_flag(state.repos.user.as_ref(), user.id, channel).await?;
+    if !row.identifier_on(channel).is_some_and(|stored| {
+        tranquil_pds::auth::verification_token::hash_identifier(stored)
+            == tranquil_pds::auth::verification_token::hash_identifier(identifier)
+    }) {
+        warn!(
+            did = %did,
+            channel = ?channel,
+            "Signup verification identifier doesn't match the channel it's supposed to be"
+        );
+        return Err(ApiError::IdentifierMismatch);
+    }
+
+    if let Err(e) = state.repos.user.set_channel_verified(did, channel).await {
+        error!("Failed to update verification status: {:?}", e);
+        return Err(ApiError::InternalError(None));
+    }
 
     info!(did = %did, channel = ?channel, "Signup verified successfully");
 
     if let Err(e) = tranquil_pds::comms::notify_account(
         state.repos.user.as_ref(),
         state.repos.infra.as_ref(),
-        user.id,
+        row.id,
         tranquil_pds::comms::AccountNotice::ChannelVerified { channel },
     )
     .await

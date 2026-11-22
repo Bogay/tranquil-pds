@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { navigate, routes, getFullUrl, getCurrentPath } from '../lib/router.svelte'
+  import { navigate, routes, getCurrentPath } from '../lib/router.svelte'
   import { api } from '../lib/api'
   import { _ } from '../lib/i18n'
   import {
@@ -8,10 +8,10 @@
     VerificationStep,
     KeyChoiceStep,
     DidDocStep,
+    AppPasswordStep,
+    PasskeySetupStep,
   } from '../lib/registration'
   import type { RegistrationMode } from '../lib/registration'
-  import AppPasswordStep from '../components/migration/AppPasswordStep.svelte'
-  import PasskeySetupStep from '../components/migration/PasskeySetupStep.svelte'
   import { performPasskeyRegistration, PasskeyCancelledError } from '../lib/flows/perform-passkey-registration'
   import AccountTypeSwitcher from '../components/AccountTypeSwitcher.svelte'
   import HandleInput from '../components/HandleInput.svelte'
@@ -330,17 +330,6 @@
     {/if}
 
     {#if flow.state.step === 'info'}
-      <div class="migrate-callout">
-        <div class="migrate-icon">↗</div>
-        <div class="migrate-content">
-          <strong>{$_('register.migrateTitle')}</strong>
-          <p>{$_('register.migrateDescription')}</p>
-          <a href={getFullUrl(routes.migrate)} class="migrate-link">
-            {$_('register.migrateLink')} →
-          </a>
-        </div>
-      </div>
-
       <AccountTypeSwitcher active={mode} {ssoAvailable} oauthRequestUri={getRequestUriFromUrl()} />
 
       <form class="register-form" onsubmit={handleInfoSubmit}>

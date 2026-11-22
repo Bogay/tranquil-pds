@@ -23,8 +23,8 @@ use tranquil_db_traits::{
     UserForRecovery, UserForVerification, UserIdAndHandle, UserIdAndPasswordHash,
     UserIdHandleEmail, UserInfoForAuth, UserKeyInfo, UserKeyWithId, UserLegacyLoginPref,
     UserLoginCheck, UserLoginFull, UserLoginInfo, UserPasswordInfo, UserResendVerification,
-    UserResetCodeInfo, UserRow, UserSessionInfo, UserStatus, UserVerificationInfo, UserWithKey,
-    UserWithoutBlocks, ValidatedInviteCode, WebauthnChallengeType,
+    UserResetCodeInfo, UserRow, UserSessionInfo, UserStatus, UserWithKey, UserWithoutBlocks,
+    ValidatedInviteCode, WebauthnChallengeType,
 };
 use tranquil_oauth::{
     AuthStage, AuthorizedClientData, DeviceData, RequestData, TokenData, VerifiedClientAuth,
@@ -1133,10 +1133,6 @@ pub enum UserRequest {
         verified: bool,
         tx: Tx<()>,
     },
-    CheckEmailVerifiedByIdentifier {
-        identifier: String,
-        tx: Tx<Option<bool>>,
-    },
     CheckChannelVerifiedByDid {
         did: Did,
         channel: CommsChannel,
@@ -1214,10 +1210,6 @@ pub enum UserRequest {
         handle: Option<String>,
         tx: Tx<Option<Uuid>>,
     },
-    GetVerificationInfo {
-        did: Did,
-        tx: Tx<Option<UserVerificationInfo>>,
-    },
     VerifyEmailChannel {
         user_id: Uuid,
         email: String,
@@ -1236,22 +1228,6 @@ pub enum UserRequest {
     VerifySignalChannel {
         user_id: Uuid,
         signal_username: String,
-        tx: Tx<()>,
-    },
-    SetEmailVerifiedFlag {
-        user_id: Uuid,
-        tx: Tx<()>,
-    },
-    SetDiscordVerifiedFlag {
-        user_id: Uuid,
-        tx: Tx<()>,
-    },
-    SetTelegramVerifiedFlag {
-        user_id: Uuid,
-        tx: Tx<()>,
-    },
-    SetSignalVerifiedFlag {
-        user_id: Uuid,
         tx: Tx<()>,
     },
     HasTotpEnabled {
@@ -1626,7 +1602,6 @@ impl UserRequest {
             | Self::GetNotificationPrefs { did, .. }
             | Self::GetIdHandleEmailByDid { did, .. }
             | Self::UpdatePreferredCommsChannel { did, .. }
-            | Self::GetVerificationInfo { did, .. }
             | Self::HasTotpEnabled { did, .. }
             | Self::HasPasskeys { did, .. }
             | Self::GetPasswordHashByDid { did, .. }
@@ -1715,10 +1690,6 @@ impl UserRequest {
             | Self::VerifyDiscordChannel { user_id, .. }
             | Self::VerifyTelegramChannel { user_id, .. }
             | Self::VerifySignalChannel { user_id, .. }
-            | Self::SetEmailVerifiedFlag { user_id, .. }
-            | Self::SetDiscordVerifiedFlag { user_id, .. }
-            | Self::SetTelegramVerifiedFlag { user_id, .. }
-            | Self::SetSignalVerifiedFlag { user_id, .. }
             | Self::SetPasswordResetCode { user_id, .. }
             | Self::ClearPasswordResetCode { user_id, .. }
             | Self::UpdatePasswordHash { user_id, .. }
@@ -1750,7 +1721,6 @@ impl UserRequest {
             | Self::GetByEmail { .. }
             | Self::GetLoginCheckByIdentifier { .. }
             | Self::GetLoginInfoByIdentifier { .. }
-            | Self::CheckEmailVerifiedByIdentifier { .. }
             | Self::StoreTelegramChatId { .. }
             | Self::StoreDiscordUserId { .. }
             | Self::GetPasskeyByCredentialId { .. }
@@ -5125,12 +5095,6 @@ fn dispatch_user<S: StorageIO + 'static>(state: &HandlerState<S>, req: UserReque
                     .map_err(metastore_to_db),
             );
         }
-        UserRequest::CheckEmailVerifiedByIdentifier { identifier, tx } => {
-            let _ = tx.send(
-                user.check_email_verified_by_identifier(&identifier)
-                    .map_err(metastore_to_db),
-            );
-        }
         UserRequest::CheckChannelVerifiedByDid { did, channel, tx } => {
             let _ = tx.send(
                 user.check_channel_verified_by_did(&did, channel)
@@ -5241,9 +5205,6 @@ fn dispatch_user<S: StorageIO + 'static>(state: &HandlerState<S>, req: UserReque
                     .map_err(metastore_to_db),
             );
         }
-        UserRequest::GetVerificationInfo { did, tx } => {
-            let _ = tx.send(user.get_verification_info(&did).map_err(metastore_to_db));
-        }
         UserRequest::VerifyEmailChannel { user_id, email, tx } => {
             let _ = tx.send(
                 user.verify_email_channel(user_id, &email)
@@ -5277,30 +5238,6 @@ fn dispatch_user<S: StorageIO + 'static>(state: &HandlerState<S>, req: UserReque
         } => {
             let _ = tx.send(
                 user.verify_signal_channel(user_id, &signal_username)
-                    .map_err(metastore_to_db),
-            );
-        }
-        UserRequest::SetEmailVerifiedFlag { user_id, tx } => {
-            let _ = tx.send(
-                user.set_email_verified_flag(user_id)
-                    .map_err(metastore_to_db),
-            );
-        }
-        UserRequest::SetDiscordVerifiedFlag { user_id, tx } => {
-            let _ = tx.send(
-                user.set_discord_verified_flag(user_id)
-                    .map_err(metastore_to_db),
-            );
-        }
-        UserRequest::SetTelegramVerifiedFlag { user_id, tx } => {
-            let _ = tx.send(
-                user.set_telegram_verified_flag(user_id)
-                    .map_err(metastore_to_db),
-            );
-        }
-        UserRequest::SetSignalVerifiedFlag { user_id, tx } => {
-            let _ = tx.send(
-                user.set_signal_verified_flag(user_id)
                     .map_err(metastore_to_db),
             );
         }

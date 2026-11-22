@@ -63,7 +63,6 @@ import type {
   RecordResponse,
   RegenerateBackupCodesResponse,
   RepoDescription,
-  ResendMigrationVerificationResponse,
   ReserveSigningKeyResponse,
   SearchAccountsResponse,
   ServerConfig,
@@ -82,7 +81,6 @@ import type {
   UpdateNotificationPrefsResponse,
   UploadBlobResponse,
   VerificationChannel,
-  VerifyMigrationEmailResponse,
   VerifyTokenResponse,
 } from "./types/api.ts";
 
@@ -439,46 +437,6 @@ export const api = {
     return data;
   },
 
-  async createAccountWithServiceAuth(
-    serviceAuthToken: string,
-    params: {
-      did: Did;
-      handle: Handle;
-      email?: EmailAddress;
-      password: string;
-      inviteCode?: string;
-      verificationChannel?: string;
-      discordUsername?: string;
-      telegramUsername?: string;
-      signalUsername?: string;
-    },
-  ): Promise<Session> {
-    const url = `${API_BASE}/com.atproto.server.createAccount`;
-    const response = await fetch(url, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Authorization": `Bearer ${serviceAuthToken}`,
-      },
-      body: JSON.stringify({
-        did: params.did,
-        handle: params.handle,
-        email: params.email,
-        password: params.password,
-        inviteCode: params.inviteCode,
-        verificationChannel: params.verificationChannel,
-        discordUsername: params.discordUsername,
-        telegramUsername: params.telegramUsername,
-        signalUsername: params.signalUsername,
-      }),
-    });
-    const data = await response.json();
-    if (!response.ok) {
-      throw new ApiError(response.status, data.error, data.message);
-    }
-    return castSession(data);
-  },
-
   confirmSignup(
     did: Did,
     verificationCode: string,
@@ -502,13 +460,6 @@ export const api = {
       body: { identifier, password },
     });
     return castSession(raw);
-  },
-
-  checkEmailVerified(identifier: string): Promise<{ verified: boolean }> {
-    return xrpc("_checkEmailVerified", {
-      method: "POST",
-      body: { identifier },
-    });
   },
 
   checkChannelVerified(
@@ -1241,26 +1192,6 @@ export const api = {
     });
   },
 
-  verifyMigrationEmail(
-    token: string,
-    email: EmailAddress,
-  ): Promise<VerifyMigrationEmailResponse> {
-    return xrpc("com.atproto.server.verifyMigrationEmail", {
-      method: "POST",
-      body: { token, email },
-    });
-  },
-
-  resendMigrationVerification(
-    channel: string,
-    identifier: string,
-  ): Promise<ResendMigrationVerificationResponse> {
-    return xrpc("com.atproto.server.resendMigrationVerification", {
-      method: "POST",
-      body: { channel, identifier },
-    });
-  },
-
   verifyToken(
     token: string,
     identifier: string,
@@ -1316,43 +1247,6 @@ export const api = {
       throw new ApiError(res.status, errData.error, errData.message);
     }
     return res.arrayBuffer();
-  },
-
-  async importRepo(token: AccessToken, car: Uint8Array): Promise<void> {
-    const res = await authenticatedFetch(
-      `${API_BASE}/com.atproto.repo.importRepo`,
-      {
-        method: "POST",
-        token,
-        headers: { "Content-Type": "application/vnd.ipld.car" },
-        body: car as unknown as BodyInit,
-      },
-    );
-    if (!res.ok) {
-      const errData = await res.json().catch(() => ({
-        error: "Unknown",
-        message: res.statusText,
-      }));
-      throw new ApiError(res.status, errData.error, errData.message);
-    }
-  },
-
-  async establishOAuthSession(
-    token: AccessToken,
-  ): Promise<{ success: boolean; device_id: string }> {
-    const res = await authenticatedFetch("/oauth/establish-session", {
-      method: "POST",
-      token,
-      headers: { "Content-Type": "application/json" },
-    });
-    if (!res.ok) {
-      const errData = await res.json().catch(() => ({
-        error: "Unknown",
-        message: res.statusText,
-      }));
-      throw new ApiError(res.status, errData.error, errData.message);
-    }
-    return res.json();
   },
 
   async getSsoLinkedAccounts(

@@ -121,21 +121,6 @@ describe("OAuth utilities", () => {
       expect(result).toEqual({ code: "auth-code-123", state: "state-456" });
     });
 
-    it("returns null on migrate path even with code/state", () => {
-      Object.defineProperty(globalThis.location, "search", {
-        value: "?code=auth-code-123&state=state-456",
-        writable: true,
-        configurable: true,
-      });
-      Object.defineProperty(globalThis.location, "pathname", {
-        value: "/app/migrate",
-        writable: true,
-        configurable: true,
-      });
-
-      expect(checkForOAuthCallback()).toBeNull();
-    });
-
     it("returns null when only code is present", () => {
       Object.defineProperty(globalThis.location, "search", {
         value: "?code=auth-code-123",

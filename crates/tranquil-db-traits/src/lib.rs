@@ -69,6 +69,6 @@ pub use user::{
     UserForVerification, UserIdAndHandle, UserIdAndPasswordHash, UserIdHandleEmail,
     UserInfoForAuth, UserKeyInfo, UserKeyWithId, UserLegacyLoginPref, UserLoginCheck,
     UserLoginFull, UserLoginInfo, UserPasswordInfo, UserRepository, UserResendVerification,
-    UserResetCodeInfo, UserRow, UserSessionInfo, UserStatus, UserVerificationInfo, UserWithKey,
-    VerifiedTotpRecord, WebauthnChallengeType,
+    UserResetCodeInfo, UserRow, UserSessionInfo, UserStatus, UserWithKey, VerifiedTotpRecord,
+    WebauthnChallengeType,
 };
