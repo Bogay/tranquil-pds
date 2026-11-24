@@ -26,8 +26,7 @@ pub(super) fn build(
         .to(to)
         .subject(subject)
         .message_id(Some(message_id))
-        .header(MIME_VERSION_1_0)
-        .header(ContentType::TEXT_PLAIN);
+        .header(MIME_VERSION_1_0);
 
     let category = apply_atmos_categories
         .then(|| atmos_category(qc.comms_type))
@@ -47,6 +46,7 @@ pub(super) fn build(
             )
             .map_err(|e| SendError::MessageBuild(e.to_string())),
         None => builder
+            .header(ContentType::TEXT_PLAIN)
             .body(qc.body.clone())
             .map_err(|e| SendError::MessageBuild(e.to_string())),
     }
@@ -190,6 +190,52 @@ mod tests {
         assert!(lower.contains("text/html"), "{raw}");
         assert!(raw.contains("Hello plain."));
         assert!(raw.contains("<p>Hello <b>html</b>.</p>"));
+    }
+
+    fn top_level_content_types(raw: &str) -> Vec<String> {
+        let (headers, _) = raw
+            .split_once("\r\n\r\n")
+            .expect("message has a header block");
+        headers
+            .lines()
+            .filter(|line| line.to_lowercase().starts_with("content-type:"))
+            .map(str::to_lowercase)
+            .collect()
+    }
+
+    #[test]
+    fn multipart_message_has_one_content_type() {
+        let msg = build(
+            &from_mailbox(),
+            &fixture(
+                "user@nel.pet",
+                Some("Welcome"),
+                "Hello plain.",
+                Some("<p>Hello <b>html</b>.</p>"),
+            ),
+            &to("user@jola.dev"),
+            false,
+        )
+        .unwrap();
+        let raw = String::from_utf8(msg.formatted()).unwrap();
+        let content_types = top_level_content_types(&raw);
+        assert_eq!(content_types.len(), 1, "{raw}");
+        assert!(content_types[0].contains("multipart/alternative"), "{raw}");
+    }
+
+    #[test]
+    fn plain_message_has_one_content_type() {
+        let msg = build(
+            &from_mailbox(),
+            &fixture("user@nel.pet", Some("Welcome"), "Hello world.", None),
+            &to("user@nel.pet"),
+            false,
+        )
+        .unwrap();
+        let raw = String::from_utf8(msg.formatted()).unwrap();
+        let content_types = top_level_content_types(&raw);
+        assert_eq!(content_types.len(), 1, "{raw}");
+        assert!(content_types[0].contains("text/plain"), "{raw}");
     }
 
     #[test]
