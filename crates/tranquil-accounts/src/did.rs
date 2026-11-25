@@ -3,7 +3,7 @@ use k256::SecretKey;
 use k256::elliptic_curve::sec1::ToEncodedPoint;
 use serde_json::json;
 use tranquil_pds::api::error::{ApiError, DbResultExt};
-use tranquil_pds::plc::{PlcError, create_update_op, sign_operation, signing_key_to_did_key};
+use tranquil_pds::plc::{PlcError, authorized_signer, create_update_op, sign_operation};
 use tranquil_pds::types::Did;
 
 pub fn create_self_hosted_did_web(handle: &str) -> Result<Did, ApiError> {
@@ -216,13 +216,11 @@ pub async fn update_plc_handle(
     if last_op.is_tombstone() {
         return Err(ApiError::from(PlcError::Tombstoned));
     }
-    if !last_op.authorizes(&signing_key_to_did_key(&signing_key)) {
-        return Err(ApiError::from(PlcError::SigningKeyUnauthorized));
-    }
+    let signer = authorized_signer(&last_op, &signing_key).map_err(ApiError::from)?;
     let new_also_known_as = vec![format!("at://{}", new_handle)];
     let update_op = create_update_op(&last_op, None, None, Some(new_also_known_as), None)
         .map_err(ApiError::from)?;
-    let signed_op = sign_operation(&update_op, &signing_key).map_err(ApiError::from)?;
+    let signed_op = sign_operation(&update_op, signer).map_err(ApiError::from)?;
     plc_client
         .send_operation(did, &signed_op)
         .await

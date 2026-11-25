@@ -230,6 +230,15 @@
 # Can also be specified via environment variable `PLC_ROTATION_KEY`.
 #plc_rotation_key =
 
+# A private secp256k1 rotation key. This is used when importing from
+# a reference PDS, ie. please set this to the ref PDS'
+# `PDS_PLC_ROTATION_KEY_K256_PRIVATE_KEY_HEX`. Don't set this if your
+# Tranquil PDS is *not* imported from a reference PDS.
+# This should *not* be the same as the `plc_rotation_key`.
+#
+# Can also be specified via environment variable `PLC_LEGACY_ROTATION_KEY`.
+#plc_legacy_rotation_key =
+
 # Allow insecure/test secrets. NEVER enable in production.
 #
 # Can also be specified via environment variable `TRANQUIL_PDS_ALLOW_INSECURE_SECRETS`.

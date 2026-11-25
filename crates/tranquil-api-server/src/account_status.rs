@@ -241,7 +241,7 @@ async fn assert_valid_did_document_for_service(
                 error!("Failed to create signing key: {:?}", e);
                 ApiError::InternalError(None)
             })?;
-            let expected_did_key = tranquil_pds::plc::signing_key_to_did_key(&signing_key);
+            let expected_did_key = tranquil_types::signing_key_to_did_key(&signing_key);
 
             if doc_signing_key != Some(&expected_did_key) {
                 warn!(

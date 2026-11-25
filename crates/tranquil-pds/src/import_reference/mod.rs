@@ -232,12 +232,7 @@ pub enum EnvError {
     S3Unsupported,
 }
 
-fn preflight_env(
-    env_path: &Path,
-    hostname: &str,
-    service_did: &Did,
-    plc_key_set: bool,
-) -> Result<(), ImportRunError> {
+fn preflight_env(env_path: &Path, hostname: &str, service_did: &Did) -> Result<(), ImportRunError> {
     let env: BTreeMap<String, String> = dotenvy::from_path_iter(env_path)
         .and_then(|entries| entries.collect::<Result<_, _>>())
         .map_err(|source| EnvError::Unreadable {
@@ -263,10 +258,21 @@ fn preflight_env(
         return Err(ImportRunError::from(EnvError::S3Unsupported));
     }
     let plc_key = env.get("PDS_PLC_ROTATION_KEY_K256_PRIVATE_KEY_HEX");
-    if plc_key.is_some_and(|key| !key.is_empty()) && !plc_key_set {
-        eprintln!(
-            "warning: the ref has PDS_PLC_ROTATION_KEY_K256_PRIVATE_KEY_HEX but `plc_rotation_key` is missing from our sink config. Please copy it across full stop or bad things happen. Very important"
-        );
+    if let Some(ref_key) = plc_key.filter(|key| !key.is_empty()) {
+        let same_key = tranquil_config::get()
+            .secrets
+            .plc_legacy_rotation_key
+            .as_ref()
+            .is_some_and(|legacy| {
+                hex::decode(ref_key.trim()).is_ok_and(|bytes| {
+                    bytes.as_slice() == legacy.signing_key().to_bytes().as_slice()
+                })
+            });
+        if !same_key {
+            eprintln!(
+                "warning: secrets.plc_legacy_rotation_key (PLC_LEGACY_ROTATION_KEY) is unset or differs from the reference PDS environment's PDS_PLC_ROTATION_KEY_K256_PRIVATE_KEY_HEX. This humble Tranquil PDS can't sign PLC operations for imported accounts until it matches"
+            );
+        }
     }
     Ok(())
 }
@@ -967,7 +973,6 @@ where
     let hostname = config.server.hostname.clone();
     let service_did = Did::new(format!("did:web:{hostname}"))
         .map_err(|_| ImportRunError::BadServiceDid(hostname.clone()))?;
-    let plc_key_set = config.secrets.plc_rotation_key.is_some();
     tranquil_config::init(config);
 
     let blob_dir = match ref_blob_dir.unwrap_or(&ref_dir.join("blobs")) {
@@ -975,7 +980,7 @@ where
         _ => return Err(ImportRunError::BlobDirUnknown),
     };
     if let Some(env_path) = ref_env_path {
-        preflight_env(env_path, &hostname, &service_did, plc_key_set)?;
+        preflight_env(env_path, &hostname, &service_did)?;
     }
 
     let account_db = reader::read_account_db(ref_dir).await?;

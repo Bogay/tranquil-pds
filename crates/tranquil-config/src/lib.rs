@@ -229,6 +229,15 @@ impl TranquilConfig {
                 );
             }
         }
+        if let Some(legacy) = &self.secrets.plc_legacy_rotation_key
+            && let Some(operator) = &self.secrets.plc_rotation_key
+            && legacy.did_key() == operator
+        {
+            errors.push(
+                "secrets.plc_legacy_rotation_key (PLC_LEGACY_ROTATION_KEY) seems to derive to the same key as our secrets.plc_rotation_key (PLC_ROTATION_KEY). THIS IS WRONG :P . The legacy rotation key should never be the same as the operator rotation key because then this old reference PDS' key will have authority over every native account. We don't do that kinda single-key setup here."
+                    .to_string(),
+            );
+        }
 
         if let Err(e) = Hostname::new(self.server.hostname.as_str()) {
             errors.push(format!(
@@ -662,6 +671,14 @@ pub struct SecretsConfig {
     #[config(env = "PLC_ROTATION_KEY")]
     pub plc_rotation_key: Option<tranquil_types::DidKey>,
 
+    /// A private secp256k1 rotation key. This is used when importing from
+    /// a reference PDS, ie. please set this to the ref PDS'
+    /// `PDS_PLC_ROTATION_KEY_K256_PRIVATE_KEY_HEX`. Don't set this if your
+    /// Tranquil PDS is *not* imported from a reference PDS.
+    /// This should *not* be the same as the `plc_rotation_key`.
+    #[config(env = "PLC_LEGACY_ROTATION_KEY")]
+    pub plc_legacy_rotation_key: Option<tranquil_types::LegacyRotationKey>,
+
     /// Allow insecure/test secrets. NEVER enable in production.
     #[config(env = "TRANQUIL_PDS_ALLOW_INSECURE_SECRETS", default = false)]
     pub allow_insecure: bool,
@@ -685,6 +702,10 @@ impl std::fmt::Debug for SecretsConfig {
             .field(
                 "plc_rotation_key",
                 &self.plc_rotation_key.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field(
+                "plc_legacy_rotation_key",
+                &self.plc_legacy_rotation_key.as_ref().map(|_| "[REDACTED]"),
             )
             .field("allow_insecure", &self.allow_insecure)
             .finish()
@@ -1763,6 +1784,64 @@ foo = "bar"
             err.contains("totally_made_up"),
             "expected totally_made_up in error, got {err:?}"
         );
+    }
+    #[test]
+    #[serial]
+    fn validate_screams_if_legacy_rotation_key_equal_to_operator_key() {
+        seed_required_env();
+        let legacy_hex = "11".repeat(32);
+        let legacy_did_key = tranquil_types::LegacyRotationKey::from_hex(&legacy_hex)
+            .unwrap()
+            .did_key()
+            .as_str()
+            .to_owned();
+        let unrelated_did_key = tranquil_types::LegacyRotationKey::from_hex(&"42".repeat(32))
+            .unwrap()
+            .did_key()
+            .as_str()
+            .to_owned();
+        for (operator_key, expect_collision) in [(legacy_did_key, true), (unrelated_did_key, false)]
+        {
+            let dir = std::env::temp_dir().join(format!(
+                "tranquil-config-legacy-collision-{}-{expect_collision}",
+                std::process::id()
+            ));
+            std::fs::create_dir_all(&dir).expect("mkdir tempdir");
+            let path = dir.join("config.toml");
+            std::fs::write(
+                &path,
+                format!(
+                    r#"
+[server]
+hostname = "test.local"
+
+[secrets]
+plc_legacy_rotation_key = "{legacy_hex}"
+plc_rotation_key = "{operator_key}"
+"#
+                ),
+            )
+            .expect("write tempfile");
+
+            let config = TranquilConfig::builder()
+                .file(&path)
+                .env()
+                .load()
+                .expect("load");
+            let _ = std::fs::remove_file(&path);
+            let _ = std::fs::remove_dir(&dir);
+
+            let result = config.validate(true);
+            if expect_collision {
+                let err = format!("{:#}", result.expect_err("collision must fail validation"));
+                assert!(
+                    err.contains("secrets.plc_rotation_key"),
+                    "the same-key error oughtta mention secrets.plc_rotation_key: {err}"
+                );
+            } else {
+                result.expect("unrelated operator key mustn't have problems");
+            }
+        }
     }
 
     #[test]

@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 use thiserror::Error;
+use tranquil_types::signing_key_to_did_key;
 
 #[derive(Error, Debug)]
 pub enum PlcError {
@@ -31,7 +32,7 @@ pub enum PlcError {
     #[error("Service unavailable (circuit breaker open)")]
     CircuitBreakerOpen,
     #[error(
-        "That particular account signing key isn't an authorized rotation key on this DID, so our PDS can't sign this operation. The operator must repair the DID document with their own rotation key, such that the signing key is in rotationKeys"
+        "That particular account signing key isn't an authorized rotation key on this DID, so our PDS can't sign this operation. The operator must repair the DID document with their own rotation key, such that the signing key is in rotationKeys. If this is an imported account from the reference PDS,  please set secrets.plc_legacy_rotation_key to the reference pds's key: ie. PDS_PLC_ROTATION_KEY_K256_PRIVATE_KEY_HEX from that old .env file"
     )]
     SigningKeyUnauthorized,
 }
@@ -118,7 +119,6 @@ impl<'de> Deserialize<'de> for ServiceType {
     }
 }
 
-pub const SECP256K1_MULTICODEC_PREFIX: [u8; 2] = [0xe7, 0x01];
 pub const P256_MULTICODEC_PREFIX: [u8; 2] = [0x80, 0x24];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -372,15 +372,23 @@ pub fn create_update_op(
     serde_json::to_value(new_op).map_err(|e| PlcError::Serialization(e.to_string()))
 }
 
-pub fn signing_key_to_did_key(signing_key: &SigningKey) -> DidKey {
-    let verifying_key = signing_key.verifying_key();
-    let point = verifying_key.to_encoded_point(true);
-    let compressed_bytes = point.as_bytes();
-    let mut prefixed = Vec::from(SECP256K1_MULTICODEC_PREFIX);
-    prefixed.extend_from_slice(compressed_bytes);
-    let encoded = multibase::encode(multibase::Base::Base58Btc, &prefixed);
-    DidKey::new(format!("did:key:{}", encoded))
-        .expect("a compressed secp256k1 point with its multicodec prefix is a valid did:key")
+pub fn authorized_signer<'a>(
+    last_op: &PlcOpOrTombstone,
+    signing_key: &'a SigningKey,
+) -> Result<&'a SigningKey, PlcError> {
+    let signing_did_key = signing_key_to_did_key(signing_key);
+    let legacy = tranquil_config::get()
+        .secrets
+        .plc_legacy_rotation_key
+        .as_ref()
+        .filter(|legacy| last_op.authorizes(legacy.did_key()));
+    if last_op.authorizes(&signing_did_key) {
+        Ok(signing_key)
+    } else if let Some(legacy) = legacy {
+        Ok(legacy.signing_key())
+    } else {
+        Err(PlcError::SigningKeyUnauthorized)
+    }
 }
 
 pub fn rotation_keys_for(
@@ -551,8 +559,8 @@ fn verify_signature_with_did_key(
     use k256::ecdsa::{VerifyingKey, signature::Verifier};
     let (_, decoded) = multibase::decode(did_key.multibase_payload())
         .map_err(|e| PlcError::InvalidResponse(format!("Failed to decode did:key: {}", e)))?;
-    let key_bytes = if decoded.starts_with(&SECP256K1_MULTICODEC_PREFIX) {
-        &decoded[SECP256K1_MULTICODEC_PREFIX.len()..]
+    let key_bytes = if decoded.starts_with(&tranquil_types::SECP256K1_MULTICODEC_PREFIX) {
+        &decoded[tranquil_types::SECP256K1_MULTICODEC_PREFIX.len()..]
     } else {
         return Err(PlcError::InvalidResponse(
             "Unsupported key type in did:key (expected secp256k1)".to_string(),
@@ -645,7 +653,7 @@ mod tests {
             missing_required_rotation_key(
                 std::slice::from_ref(&signing),
                 &signing,
-                Some(&operator)
+                Some(&operator),
             ),
             Some(RequiredRotationKey::Operator)
         );
@@ -653,7 +661,7 @@ mod tests {
             missing_required_rotation_key(
                 &[operator.clone(), signing.clone()],
                 &signing,
-                Some(&operator)
+                Some(&operator),
             ),
             None
         );

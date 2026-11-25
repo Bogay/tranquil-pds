@@ -43,6 +43,8 @@ Explanation of the options:
 - `--ref-blob-dir`: the source directory of blob files. If unspecified, we'll look in `<ref-dir>/blobs`.
 - `--error-on-blob-issues`: to not just skip bad blobs with warnings but to halt on them.
 
+On the reference PDS, there's only one single rotation key, compared to Tranquil that has them per account for security. For now, let's take the reference's single rotation key private half and put it into Tranquil even though over time as PLC ops start happening, peoples' accounts' security will upgrade to per-account-keys. `PDS_PLC_ROTATION_KEY_K256_PRIVATE_KEY_HEX` from the copied environment file shall go into `plc_legacy_rotation_key` (/ `PLC_LEGACY_ROTATION_KEY`) in your Tranquil config!
+
 3. If no errors remain, then run the thing, but minus the `--dry-run`!
 
 ```

@@ -10,7 +10,7 @@ use tranquil_pds::api::error::DbResultExt;
 use tranquil_pds::auth::{Auth, Permissive};
 use tranquil_pds::circuit_breaker::with_circuit_breaker;
 use tranquil_pds::plc::{
-    PlcError, PlcService, create_update_op, sign_operation, signing_key_to_did_key,
+    PlcError, PlcService, authorized_signer, create_update_op, sign_operation,
 };
 use tranquil_pds::state::AppState;
 use tranquil_pds::types::DidKey;
@@ -117,9 +117,7 @@ pub async fn sign_plc_operation(
     if last_op.is_tombstone() {
         return Err(ApiError::from(PlcError::Tombstoned));
     }
-    if !last_op.authorizes(&signing_key_to_did_key(&signing_key)) {
-        return Err(ApiError::from(PlcError::SigningKeyUnauthorized));
-    }
+    let signer = authorized_signer(&last_op, &signing_key).map_err(ApiError::from)?;
     let unsigned_op = create_update_op(
         &last_op,
         rotation_keys,
@@ -135,7 +133,7 @@ pub async fn sign_plc_operation(
         }
     })?;
 
-    let signed_op = sign_operation(&unsigned_op, &signing_key).map_err(|e| {
+    let signed_op = sign_operation(&unsigned_op, signer).map_err(|e| {
         error!("Failed to sign PLC operation: {:?}", e);
         ApiError::InternalError(None)
     })?;

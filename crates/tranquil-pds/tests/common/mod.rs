@@ -21,6 +21,7 @@ static SERVER_URL: OnceLock<String> = OnceLock::new();
 static APP_PORT: OnceLock<u16> = OnceLock::new();
 static MOCK_APPVIEW: OnceLock<MockServer> = OnceLock::new();
 pub static MOCK_PLC: OnceLock<MockServer> = OnceLock::new();
+pub const LEGACY_ROTATION_KEY: [u8; 32] = [0x11; 32];
 static MOCK_OIDC: tokio::sync::OnceCell<mock_oidc::MockOidcProvider> =
     tokio::sync::OnceCell::const_new();
 static TEST_DB_POOL: OnceLock<sqlx::PgPool> = OnceLock::new();
@@ -202,6 +203,7 @@ async fn setup_with_external_infra() -> String {
     unsafe {
         configure_external_storage_env();
         std::env::set_var("PLC_DIRECTORY_URL", &plc_url);
+        std::env::set_var("PLC_LEGACY_ROTATION_KEY", hex::encode(LEGACY_ROTATION_KEY));
     }
     register_mock_appview().await;
     spawn_app(database_url).await
@@ -221,6 +223,7 @@ async fn setup_with_testcontainers() -> String {
         std::env::set_var("MAX_IMPORT_SIZE", "100000000");
         std::env::set_var("SKIP_IMPORT_VERIFICATION", "true");
         std::env::set_var("PLC_DIRECTORY_URL", &plc_url);
+        std::env::set_var("PLC_LEGACY_ROTATION_KEY", hex::encode(LEGACY_ROTATION_KEY));
     }
     register_mock_appview().await;
     let container = Postgres::default()
@@ -668,6 +671,7 @@ async fn setup_store_backend() -> String {
         std::env::set_var("MAX_IMPORT_SIZE", "100000000");
         std::env::set_var("SKIP_IMPORT_VERIFICATION", "true");
         std::env::set_var("PLC_DIRECTORY_URL", &plc_url);
+        std::env::set_var("PLC_LEGACY_ROTATION_KEY", hex::encode(LEGACY_ROTATION_KEY));
         std::env::set_var("REPO_BACKEND", "tranquil-store");
         std::env::set_var("TRANQUIL_STORE_DATA_DIR", store_path.to_str().unwrap());
         std::env::set_var("DATABASE_URL", "postgres://unused/unused");

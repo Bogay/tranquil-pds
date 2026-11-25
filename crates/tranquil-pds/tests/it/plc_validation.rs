@@ -3,8 +3,9 @@ use serde_json::json;
 use std::collections::HashMap;
 use tranquil_pds::plc::{
     PlcError, PlcOpType, PlcOperation, PlcService, cid_for_cbor, sign_operation,
-    signing_key_to_did_key, validate_plc_operation, verify_operation_signature,
+    validate_plc_operation, verify_operation_signature,
 };
+use tranquil_types::signing_key_to_did_key;
 
 fn create_valid_operation() -> serde_json::Value {
     let key = SigningKey::random(&mut rand::thread_rng());

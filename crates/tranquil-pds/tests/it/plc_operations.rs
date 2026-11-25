@@ -1,7 +1,8 @@
 use crate::common::*;
+use k256::ecdsa::SigningKey;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
-use tranquil_types::Did;
+use tranquil_types::{Did, DidKey, signing_key_to_did_key};
 
 #[tokio::test]
 async fn test_plc_operation_auth() {
@@ -293,18 +294,21 @@ async fn post_plc_event(client: &reqwest::Client, did: &str, event: Value) {
         .unwrap();
 }
 
+fn plc_operation_authorizing(rotation_keys: &[DidKey], did: &str) -> Value {
+    json!({
+        "type": "plc_operation",
+        "rotationKeys": rotation_keys,
+        "alsoKnownAs": [format!("at://{}", did)],
+        "verificationMethods": {}, "services": {}, "prev": null, "sig": "somesignature"
+    })
+}
+
 async fn lock_account_key_out_of_rotation_keys(client: &reqwest::Client, did: &str) {
+    let foreign = signing_key_to_did_key(&k256::ecdsa::SigningKey::from_slice(&[9u8; 32]).unwrap());
     post_plc_event(
         client,
         did,
-        json!({
-            "type": "plc_operation",
-            "rotationKeys": [tranquil_pds::plc::signing_key_to_did_key(
-                &k256::ecdsa::SigningKey::from_slice(&[9u8; 32]).unwrap(),
-            )],
-            "alsoKnownAs": [format!("at://{}", did)],
-            "verificationMethods": {}, "services": {}, "prev": null, "sig": "somesignature"
-        }),
+        plc_operation_authorizing(std::slice::from_ref(&foreign), did),
     )
     .await;
 }
@@ -380,6 +384,47 @@ async fn test_sign_reject_unauthed_empty_or_malformed_rotation_keys() {
 }
 
 #[tokio::test]
+async fn test_sign_plc_operation_allows_replacing_rotation_keys() {
+    let client = client();
+    let (token, did) = create_account_and_login(&client).await;
+    let legacy_did_key =
+        signing_key_to_did_key(&SigningKey::from_slice(&LEGACY_ROTATION_KEY).unwrap());
+    post_plc_event(
+        &client,
+        &did,
+        plc_operation_authorizing(std::slice::from_ref(&legacy_did_key), &did),
+    )
+    .await;
+    let plc_token = minted_plc_token(&client, &token, &Did::new(did.clone()).unwrap()).await;
+    let foreign_did_key = signing_key_to_did_key(&SigningKey::from_slice(&[0x42; 32]).unwrap());
+    let (status, body) = post_xrpc(
+        &client,
+        &token,
+        "com.atproto.identity.signPlcOperation",
+        json!({ "token": plc_token, "rotationKeys": [foreign_did_key] }),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "signing must accept a rotationset that drops our beloved ones: {body}"
+    );
+    assert_eq!(
+        body["operation"]["rotationKeys"],
+        json!([foreign_did_key]),
+        "submitted set must be admitted unmodified: {body}"
+    );
+    assert!(
+        tranquil_pds::plc::verify_operation_signature(
+            &body["operation"],
+            std::slice::from_ref(&legacy_did_key)
+        )
+        .unwrap_or(false),
+        "signed op must verify against legacy rotation key: {body}"
+    );
+}
+
+#[tokio::test]
 async fn test_update_handle_should_fail_signing_key_isnt_rotation_key() {
     let client = client();
     let (token, did) = create_account_and_login(&client).await;
@@ -450,4 +495,92 @@ async fn test_update_handle_should_mention_tombstoned_did() {
         "tombstoned",
     )
     .await;
+}
+
+#[tokio::test]
+async fn sign_plc_op_n_update_handle_with_legacy_rotation_key() {
+    let client = client();
+    let (token, did) = create_account_and_login(&client).await;
+    let legacy_did_key =
+        signing_key_to_did_key(&SigningKey::from_slice(&LEGACY_ROTATION_KEY).unwrap());
+    post_plc_event(
+        &client,
+        &did,
+        plc_operation_authorizing(std::slice::from_ref(&legacy_did_key), &did),
+    )
+    .await;
+    let plc_token = minted_plc_token(&client, &token, &Did::new(did.clone()).unwrap()).await;
+    let (status, body) = post_xrpc(
+        &client,
+        &token,
+        "com.atproto.identity.signPlcOperation",
+        json!({ "token": plc_token }),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "signPlcOperation must become happy when only the legacy rotation key is authorized: {body}"
+    );
+    assert!(
+        tranquil_pds::plc::verify_operation_signature(
+            &body["operation"],
+            std::slice::from_ref(&legacy_did_key)
+        )
+        .unwrap_or(false),
+        "signed op must verify against legacy rotation key: {body}"
+    );
+    let new_handle = format!(
+        "legacy{}.pds.test",
+        &uuid::Uuid::new_v4().simple().to_string()[..10]
+    );
+    let (status, body) = post_xrpc(
+        &client,
+        &token,
+        "com.atproto.identity.updateHandle",
+        json!({ "handle": new_handle.clone() }),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "updateHandle must be accepted even when only legacy rotation key is authorized: {body}"
+    );
+    let stored_handle = get_test_repos()
+        .await
+        .user
+        .get_id_and_handle_by_did(&Did::new(did.clone()).unwrap())
+        .await
+        .unwrap()
+        .expect("account row")
+        .handle;
+    assert_eq!(
+        stored_handle, new_handle,
+        "successful PLC handle update must update account's handle"
+    );
+    let last_op: Value = client
+        .get(format!(
+            "{}/{}/log/last",
+            MOCK_PLC.get().expect("mock plc directory").uri(),
+            did
+        ))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        last_op["alsoKnownAs"][0],
+        json!(format!("at://{}", new_handle)),
+        "plcdir op must move alsoKnownAs to new handle: {last_op}"
+    );
+    assert!(
+        tranquil_pds::plc::verify_operation_signature(
+            &last_op,
+            std::slice::from_ref(&legacy_did_key)
+        )
+        .unwrap_or(false),
+        "handle-change op must verify w the legacy rotation key: {last_op}"
+    );
 }

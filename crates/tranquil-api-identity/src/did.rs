@@ -12,12 +12,11 @@ use tranquil_pds::api::error::DbResultExt;
 use tranquil_pds::api::validation::HandleValidationError;
 use tranquil_pds::api::{ApiError, DidResponse, EmptyResponse};
 use tranquil_pds::auth::{Auth, NotTakendown};
-use tranquil_pds::plc::signing_key_to_did_key;
 use tranquil_pds::rate_limit::{
     HandleUpdateDailyLimit, HandleUpdateLimit, check_user_rate_limit_with_message,
 };
 use tranquil_pds::state::AppState;
-use tranquil_pds::types::Handle;
+use tranquil_pds::types::{Handle, signing_key_to_did_key};
 use tranquil_pds::util::get_header_str;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

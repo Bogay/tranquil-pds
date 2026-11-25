@@ -394,6 +394,83 @@ impl DidKey {
         &self.as_str()["did:key:".len()..]
     }
 }
+pub const SECP256K1_MULTICODEC_PREFIX: [u8; 2] = [0xe7, 0x01];
+
+pub struct LegacyRotationKey {
+    signing_key: k256::ecdsa::SigningKey,
+    did_key: DidKey,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum LegacyRotationKeyError {
+    #[error("isn't valid hex: {0}")]
+    NotHex(#[from] hex::FromHexError),
+    #[error("must be 64 hex chars comprising a secp256k1 private key, got {0} hex chars")]
+    WrongLength(usize),
+    #[error("isn't a valid secp256k1 private key")]
+    NotAScalar,
+}
+
+impl LegacyRotationKey {
+    pub fn from_hex(hex_key: &str) -> Result<Self, LegacyRotationKeyError> {
+        let bytes = hex::decode(hex_key.trim())?;
+        let key_bytes: [u8; 32] = bytes
+            .try_into()
+            .map_err(|bytes: Vec<u8>| LegacyRotationKeyError::WrongLength(bytes.len() * 2))?;
+        let signing_key = k256::ecdsa::SigningKey::from_slice(&key_bytes)
+            .map_err(|_| LegacyRotationKeyError::NotAScalar)?;
+        let did_key = signing_key_to_did_key(&signing_key);
+        Ok(Self {
+            signing_key,
+            did_key,
+        })
+    }
+
+    pub fn signing_key(&self) -> &k256::ecdsa::SigningKey {
+        &self.signing_key
+    }
+
+    pub fn did_key(&self) -> &DidKey {
+        &self.did_key
+    }
+}
+
+impl<'de> Deserialize<'de> for LegacyRotationKey {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let hex_key = String::deserialize(deserializer)?;
+        Self::from_hex(&hex_key).map_err(serde::de::Error::custom)
+    }
+}
+
+pub fn signing_key_to_did_key(signing_key: &k256::ecdsa::SigningKey) -> DidKey {
+    let point = signing_key.verifying_key().to_encoded_point(true);
+    let compressed_bytes = point.as_bytes();
+    let mut prefixed = Vec::from(SECP256K1_MULTICODEC_PREFIX);
+    prefixed.extend_from_slice(compressed_bytes);
+    let encoded = multibase::encode(multibase::Base::Base58Btc, &prefixed);
+    DidKey::new(format!("did:key:{}", encoded))
+        .expect("compressed secp256k1 point w/ 'multicodec-prefix' is valid did:key")
+}
+
+#[cfg(test)]
+mod legacy_rotation_key_tests {
+    use super::LegacyRotationKey;
+
+    #[test]
+    fn from_hex_rejects_malformed() {
+        ["", "   ", "not-hex", &"ab".repeat(31), &"00".repeat(32)]
+            .into_iter()
+            .for_each(|malformed| {
+                assert!(
+                    LegacyRotationKey::from_hex(malformed).is_err(),
+                    "expected rejection: {malformed}"
+                );
+            });
+    }
+}
 
 #[cfg(test)]
 mod did_key_tests {

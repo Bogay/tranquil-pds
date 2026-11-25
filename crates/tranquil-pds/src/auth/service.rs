@@ -363,8 +363,8 @@ fn parse_did_key_multibase(multibase: &str) -> Result<VerifyingKey, ServiceToken
         return Err(ServiceTokenError::InvalidMulticodec);
     }
 
-    let key_bytes = if decoded.starts_with(&crate::plc::SECP256K1_MULTICODEC_PREFIX) {
-        &decoded[crate::plc::SECP256K1_MULTICODEC_PREFIX.len()..]
+    let key_bytes = if decoded.starts_with(&tranquil_types::SECP256K1_MULTICODEC_PREFIX) {
+        &decoded[tranquil_types::SECP256K1_MULTICODEC_PREFIX.len()..]
     } else {
         return Err(ServiceTokenError::UnsupportedKeyType);
     };

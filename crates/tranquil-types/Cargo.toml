@@ -8,6 +8,7 @@ license.workspace = true
 base64 = { workspace = true }
 chrono = { workspace = true }
 cid = { workspace = true }
+hex = { workspace = true }
 jacquard-common = { workspace = true }
 k256 = { workspace = true }
 multibase = { workspace = true }

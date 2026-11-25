@@ -8949,7 +8949,7 @@ dependencies = [
 
 [[package]]
 name = "tranquil-star"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "hex",
  "ipld-core",
@@ -9083,6 +9083,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "cid",
+ "hex",
  "jacquard-common",
  "k256",
  "multibase",
