@@ -9,6 +9,9 @@ base64 = { workspace = true }
 chrono = { workspace = true }
 cid = { workspace = true }
 jacquard-common = { workspace = true }
+k256 = { workspace = true }
+multibase = { workspace = true }
+p256 = { workspace = true }
 rand = { workspace = true }
 reqwest = { workspace = true }
 serde = { workspace = true }

@@ -1,3 +1,4 @@
+use crate::HOST_INSIDE_SITE_DOMAIN;
 use crate::common::{base_url, client, create_account_and_login, get_test_repos};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
@@ -860,6 +861,89 @@ async fn test_sso_check_handle_invalid() {
     let body: Value = res.json().await.unwrap();
     assert_eq!(body["available"], false);
     assert!(body["reason"].is_string());
+}
+
+#[tokio::test]
+async fn test_sso_check_handle_should_accept_dotted_domain_param_for_now() {
+    let client = client();
+    let hostname = std::env::var("PDS_HOSTNAME").unwrap_or_else(|_| "pds.test".to_string());
+    let handle = format!("dotdm{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
+    let res = client
+        .get(format!(
+            "{}/oauth/sso/check-handle-available?handle={}&domain=.{}",
+            base_url().await,
+            handle,
+            hostname.split(':').next().unwrap_or(&hostname)
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(
+        body["available"], true,
+        "a domain param that starts with a dot should be accepted: {body}"
+    );
+}
+
+#[tokio::test]
+async fn test_sso_complete_registration_rejects_domain_squat() {
+    let repos = get_test_repos().await;
+    let client = client();
+    let uid = uuid::Uuid::new_v4().simple();
+    let token = format!("squat_reg_{uid}");
+    let provider_email = format!("squat_{uid}@oyster.cafe");
+    let request_uri = format!("urn:ietf:params:oauth:request_uri:{}", uuid::Uuid::new_v4());
+    repos
+        .oauth
+        .create_authorization_request(&RequestId::new(&request_uri), &test_request_data())
+        .await
+        .unwrap();
+    repos
+        .sso
+        .create_pending_registration(
+            &token,
+            &request_uri,
+            SsoProviderType::Github,
+            &format!("squat_user_{uid}"),
+            Some("garfield"),
+            Some(&provider_email),
+            true,
+        )
+        .await
+        .unwrap();
+    let squat = format!("garfield{}", HOST_INSIDE_SITE_DOMAIN);
+    let res = client
+        .post(format!(
+            "{}/oauth/sso/complete-registration",
+            base_url().await
+        ))
+        .json(
+            &json!({ "token": token, "handle": squat, "email": provider_email,
+            "verification_channel": "email" }),
+        )
+        .send()
+        .await
+        .unwrap();
+    let status = res.status();
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "a squat of the handle domain mustn't register over SSO, got {body}"
+    );
+    assert!(
+        body["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("lookalike"),
+        "err msg should contain \"lookalike\": {body}"
+    );
+    let retained = repos.sso.get_pending_registration(&token).await.unwrap();
+    assert!(
+        retained.is_some(),
+        "registration which didn't like, go through, should have pending token spent on it"
+    );
 }
 
 #[tokio::test]

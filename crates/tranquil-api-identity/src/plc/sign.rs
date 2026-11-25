@@ -9,8 +9,11 @@ use tranquil_pds::api::ApiError;
 use tranquil_pds::api::error::DbResultExt;
 use tranquil_pds::auth::{Auth, Permissive};
 use tranquil_pds::circuit_breaker::with_circuit_breaker;
-use tranquil_pds::plc::{PlcError, PlcService, create_update_op, sign_operation};
+use tranquil_pds::plc::{
+    PlcError, PlcService, create_update_op, sign_operation, signing_key_to_did_key,
+};
 use tranquil_pds::state::AppState;
+use tranquil_pds::types::DidKey;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -39,6 +42,24 @@ pub async fn sign_plc_operation(
             "PLC operations are only valid for did:plc identities".into(),
         ));
     }
+    let rotation_keys = input
+        .rotation_keys
+        .as_ref()
+        .map(|keys| {
+            if keys.is_empty() {
+                return Err(ApiError::InvalidRequest(
+                    "rotationKeys can't be empty: the DID would have no key left to sign with"
+                        .into(),
+                ));
+            }
+            keys.iter()
+                .map(|key| {
+                    DidKey::new(key)
+                        .map_err(|e| ApiError::InvalidRequest(format!("Invalid rotation key: {e}")))
+                })
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .transpose()?;
     let raw_token = input.token.as_ref().ok_or_else(|| {
         ApiError::InvalidRequest("Email confirmation token required to sign PLC operations".into())
     })?;
@@ -96,9 +117,12 @@ pub async fn sign_plc_operation(
     if last_op.is_tombstone() {
         return Err(ApiError::from(PlcError::Tombstoned));
     }
+    if !last_op.authorizes(&signing_key_to_did_key(&signing_key)) {
+        return Err(ApiError::from(PlcError::SigningKeyUnauthorized));
+    }
     let unsigned_op = create_update_op(
         &last_op,
-        input.rotation_keys,
+        rotation_keys,
         input.verification_methods,
         input.also_known_as,
         input.services,

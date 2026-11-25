@@ -288,6 +288,18 @@ describe("migration/atproto-client", () => {
       );
     });
 
+    // I think this whole thing ought to be done a different way given more time. Opted not to juggle the whole functionality at this particular point in time of writing.
+    it("strips the leading dot from availableUserDomains", async () => {
+      globalThis.fetch = vi.fn().mockResolvedValue(
+        createMockJsonResponse({ availableUserDomains: [".nel.pet"] }),
+      );
+
+      const client = new AtprotoClient("https://pds.nel.pet");
+      const described = await client.describeServer();
+
+      expect(described.availableUserDomains).toEqual(["nel.pet"]);
+    });
+
     it("returns verified result with method", async () => {
       globalThis.fetch = vi.fn().mockResolvedValue(
         createMockJsonResponse({ verified: true, method: "dns" }),

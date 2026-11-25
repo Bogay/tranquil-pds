@@ -4,7 +4,7 @@ use reqwest::StatusCode;
 use reqwest::header;
 use serde_json::{Value, json};
 
-const HANDLE_DOMAIN: &str = "handles.test";
+const HANDLE_DOMAIN: &str = "users.handles.test";
 
 fn set_handle_domain() {
     unsafe {
@@ -31,10 +31,11 @@ async fn describe_server_returns_configured_domain() {
     let domains = body["availableUserDomains"]
         .as_array()
         .expect("No availableUserDomains");
+    let dotted = format!(".{HANDLE_DOMAIN}");
     assert!(
-        domains.iter().any(|d| d.as_str() == Some(HANDLE_DOMAIN)),
+        domains.iter().any(|d| d.as_str() == Some(dotted.as_str())),
         "availableUserDomains should contain {}, got {:?}",
-        HANDLE_DOMAIN,
+        dotted,
         domains
     );
 }
@@ -275,4 +276,41 @@ async fn did_web_uses_handle_domain_not_hostname() {
         "did:web should use handle domain '{}', not PDS hostname",
         HANDLE_DOMAIN
     );
+}
+
+async fn attempt_signup(handle: String) -> (StatusCode, Value) {
+    let res = client()
+        .post(format!(
+            "{}/xrpc/com.atproto.server.createAccount",
+            base_url_with_domain().await
+        ))
+        .json(&json!({
+            "handle": handle,
+            "email": format!("{}@oyster.cafe", &uuid::Uuid::new_v4().simple().to_string()[..12]),
+            "password": "Testpass123!"
+        }))
+        .send()
+        .await
+        .expect("createAccount request has failed");
+    (res.status(), res.json().await.expect("Invalid JSON"))
+}
+
+#[tokio::test]
+async fn signup_shouldnt_allow_squat_or_reserved_handles() {
+    for (handle, message_fragment, squat_reported) in [
+        (format!("garfield{HANDLE_DOMAIN}"), "lookalike", true),
+        (format!("!!garfield{HANDLE_DOMAIN}"), "lookalike", false),
+        (HANDLE_DOMAIN.to_string(), "Reserved handle", true),
+    ] {
+        let (status, body) = attempt_signup(handle).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(
+            body["message"]
+                .as_str()
+                .unwrap_or_default()
+                .contains(message_fragment),
+            squat_reported,
+            "{body}"
+        );
+    }
 }

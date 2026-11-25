@@ -836,6 +836,9 @@ impl From<crate::plc::PlcError> for ApiError {
                 tracing::error!("PLC signing error: {}", msg);
                 Self::InternalError(Some(format!("PLC signing error: {}", msg)))
             }
+            PlcError::SigningKeyUnauthorized => {
+                Self::InvalidRequest(PlcError::SigningKeyUnauthorized.to_string())
+            }
         }
     }
 }

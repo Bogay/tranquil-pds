@@ -46,7 +46,7 @@ pub async fn submit_plc_genesis(
 
     let genesis_result = tranquil_pds::plc::create_genesis_operation(
         signing_key,
-        tranquil_config::get().secrets.plc_rotation_key.as_deref(),
+        tranquil_config::get().secrets.plc_rotation_key.as_ref(),
         handle,
         &pds_endpoint,
     )

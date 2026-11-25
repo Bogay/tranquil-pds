@@ -264,7 +264,7 @@ export const mockData = {
     ...overrides,
   }),
   describeServer: (overrides?: Record<string, unknown>) => ({
-    availableUserDomains: ["test.tranquil.dev"],
+    availableUserDomains: [".test.tranquil.dev"],
     inviteCodeRequired: false,
     did: "did:web:test.tranquil.dev",
     contact: {

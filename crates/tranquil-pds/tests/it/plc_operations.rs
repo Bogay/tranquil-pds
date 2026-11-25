@@ -1,6 +1,6 @@
 use crate::common::*;
 use reqwest::StatusCode;
-use serde_json::json;
+use serde_json::{Value, json};
 use tranquil_types::Did;
 
 #[tokio::test]
@@ -239,4 +239,215 @@ async fn test_plc_token_lifecycle() {
         .await
         .unwrap();
     assert_eq!(count, 1, "Should only have one token per user");
+}
+
+async fn post_xrpc(
+    client: &reqwest::Client,
+    token: &str,
+    method: &str,
+    body: Value,
+) -> (StatusCode, Value) {
+    let res = client
+        .post(format!("{}/xrpc/{method}", base_url().await))
+        .bearer_auth(token)
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    (res.status(), res.json().await.expect("response body"))
+}
+
+async fn expect_bad_request(
+    client: &reqwest::Client,
+    token: &str,
+    method: &str,
+    body: Value,
+    message_fragment: &str,
+) -> Value {
+    let (status, body) = post_xrpc(client, token, method, body).await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "{method} must reject the request, got {body}"
+    );
+    assert!(
+        body["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains(message_fragment),
+        "error message should contain {message_fragment:?}: {body}"
+    );
+    body
+}
+
+async fn post_plc_event(client: &reqwest::Client, did: &str, event: Value) {
+    client
+        .post(format!(
+            "{}/{}",
+            MOCK_PLC.get().expect("mock plc directory").uri(),
+            did
+        ))
+        .json(&event)
+        .send()
+        .await
+        .unwrap();
+}
+
+async fn lock_account_key_out_of_rotation_keys(client: &reqwest::Client, did: &str) {
+    post_plc_event(
+        client,
+        did,
+        json!({
+            "type": "plc_operation",
+            "rotationKeys": [tranquil_pds::plc::signing_key_to_did_key(
+                &k256::ecdsa::SigningKey::from_slice(&[9u8; 32]).unwrap(),
+            )],
+            "alsoKnownAs": [format!("at://{}", did)],
+            "verificationMethods": {}, "services": {}, "prev": null, "sig": "somesignature"
+        }),
+    )
+    .await;
+}
+
+async fn minted_plc_token(client: &reqwest::Client, token: &str, did: &Did) -> String {
+    let (status, _) = post_xrpc(
+        client,
+        token,
+        "com.atproto.identity.requestPlcOperationSignature",
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    get_test_repos()
+        .await
+        .infra
+        .get_plc_tokens_by_did(did)
+        .await
+        .unwrap()[0]
+        .token
+        .clone()
+}
+
+async fn rejected_sign(lock_key: bool, extra_body: Value, message_fragment: &str) {
+    let client = client();
+    let (token, did) = create_account_and_login(&client).await;
+    if lock_key {
+        lock_account_key_out_of_rotation_keys(&client, &did).await;
+    }
+    let mut body = extra_body;
+    body["token"] = json!(minted_plc_token(&client, &token, &Did::new(did).unwrap()).await);
+    expect_bad_request(
+        &client,
+        &token,
+        "com.atproto.identity.signPlcOperation",
+        body,
+        message_fragment,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn test_plc_req_fails_without_verified_channel() {
+    let client = client();
+    let (token, did) = create_account_and_login(&client).await;
+    let repos = get_test_repos().await;
+    let parsed_did = Did::new(did.clone()).unwrap();
+    repos
+        .user
+        .set_email_verified(user_id_of(repos, &parsed_did).await, false)
+        .await
+        .unwrap();
+    expect_bad_request(
+        &client,
+        &token,
+        "com.atproto.identity.requestPlcOperationSignature",
+        json!({}),
+        "notification channels",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn test_sign_reject_unauthed_empty_or_malformed_rotation_keys() {
+    rejected_sign(true, json!({}), "isn't an authorized rotation key").await;
+    rejected_sign(false, json!({ "rotationKeys": [] }), "can't be empty").await;
+    rejected_sign(
+        false,
+        json!({ "rotationKeys": ["did:plc:notakey"] }),
+        "Invalid rotation key",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn test_update_handle_should_fail_signing_key_isnt_rotation_key() {
+    let client = client();
+    let (token, did) = create_account_and_login(&client).await;
+    lock_account_key_out_of_rotation_keys(&client, &did).await;
+    let parsed_did = Did::new(did).unwrap();
+    let repos = get_test_repos().await;
+    let current_handle = || async {
+        repos
+            .user
+            .get_id_and_handle_by_did(&parsed_did)
+            .await
+            .unwrap()
+            .expect("account row")
+            .handle
+    };
+    let handle_before = current_handle().await;
+    expect_bad_request(
+        &client,
+        &token,
+        "com.atproto.identity.updateHandle",
+        json!({ "handle": format!("locked{}", &uuid::Uuid::new_v4().simple().to_string()[..10]) }),
+        "isn't an authorized rotation key",
+    )
+    .await;
+    assert_eq!(
+        current_handle().await,
+        handle_before,
+        "PLC operation that didn't take effect shouldn't touch account's handle"
+    );
+}
+
+#[tokio::test]
+async fn test_submit_reject_malformed_rotation_keys() {
+    let client = client();
+    let (token, _) = create_account_and_login(&client).await;
+    for (rotation_keys, message_fragment) in [
+        (json!([42]), "must be strings"),
+        (json!("did:key:zNotAnArray"), "must be an array"),
+    ] {
+        expect_bad_request(
+            &client,
+            &token,
+            "com.atproto.identity.submitPlcOperation",
+            json!({ "operation": { "type": "plc_operation", "rotationKeys": rotation_keys,
+                "verificationMethods": {}, "alsoKnownAs": [], "services": {}, "prev": null,
+                "sig": "fake" } }),
+            message_fragment,
+        )
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn test_update_handle_should_mention_tombstoned_did() {
+    let client = client();
+    let (token, did) = create_account_and_login(&client).await;
+    post_plc_event(
+        &client,
+        &did,
+        json!({ "type": "plc_tombstone", "prev": "bafyreig6xxxxxyyyyyzzzzzz", "sig": "test" }),
+    )
+    .await;
+    expect_bad_request(
+        &client,
+        &token,
+        "com.atproto.identity.updateHandle",
+        json!({ "handle": format!("tomb{}", &uuid::Uuid::new_v4().simple().to_string()[..10]) }),
+        "tombstoned",
+    )
+    .await;
 }

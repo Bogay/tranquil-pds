@@ -20,6 +20,7 @@ pub enum HandleValidationError {
     InvalidSyntax,
     DisallowedTld,
     UnusableHandleDomain,
+    DomainSquat,
 }
 
 impl std::fmt::Display for HandleValidationError {
@@ -50,6 +51,11 @@ impl std::fmt::Display for HandleValidationError {
             Self::UnusableHandleDomain => write!(
                 f,
                 "This server's handle domain has a reserved TLD, so no handle under it is a valid atproto handle"
+            ),
+            // As you can see, it'd be best if basically we didn't have to deal with both kinds of frontends that expect '.ao.oyster.cafe' vs 'ao.oyster.cafe' heh. This is only a possible problem when a frontend that *does* expect the first dot doesn't get it and then puts on garfieldao.oyster.cafe when it concats handle onto domain.
+            Self::DomainSquat => write!(
+                f,
+                "Handle ends with one of this server's handle domains but doesn't have the dot separator, making it what the kids call a lookalike rather than a subdomain"
             ),
         }
     }
@@ -135,7 +141,14 @@ pub fn resolve_handle_input(input: &str) -> Result<Handle, HandleValidationError
             false => Ok(handle),
         }
     } else {
-        validate_full_domain_handle(input)
+        if domains.contains(input.trim()) {
+            return Err(HandleValidationError::Reserved);
+        }
+        let handle = validate_full_domain_handle(input)?;
+        match domains.squats_configured_domain(&handle) {
+            true => Err(HandleValidationError::DomainSquat),
+            false => Ok(handle),
+        }
     }
 }
 

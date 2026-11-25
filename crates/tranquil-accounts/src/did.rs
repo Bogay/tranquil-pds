@@ -2,7 +2,8 @@ use base64::Engine;
 use k256::SecretKey;
 use k256::elliptic_curve::sec1::ToEncodedPoint;
 use serde_json::json;
-use tranquil_pds::api::error::ApiError;
+use tranquil_pds::api::error::{ApiError, DbResultExt};
+use tranquil_pds::plc::{PlcError, create_update_op, sign_operation, signing_key_to_did_key};
 use tranquil_pds::types::Did;
 
 pub fn create_self_hosted_did_web(handle: &str) -> Result<Did, ApiError> {
@@ -186,23 +187,45 @@ pub async fn update_plc_handle(
     state: &tranquil_pds::state::AppState,
     did: &tranquil_pds::types::Did,
     new_handle: &tranquil_pds::types::Handle,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+) -> Result<(), ApiError> {
     if !did.as_str().starts_with("did:plc:") {
         return Ok(());
     }
-    let user_row = match state.repos.user.get_user_with_key_by_did(did).await? {
-        Some(r) => r,
-        None => return Ok(()),
-    };
+    let user_row = state
+        .repos
+        .user
+        .get_user_with_key_by_did(did)
+        .await
+        .log_db_err("fetching signing key for handle update")?
+        .ok_or(ApiError::InternalError(Some(
+            "User signing key not found".into(),
+        )))?;
     let key_bytes =
-        tranquil_pds::config::decrypt_key(&user_row.key_bytes, user_row.encryption_version)?;
-    let signing_key = k256::ecdsa::SigningKey::from_slice(&key_bytes)?;
+        tranquil_pds::config::decrypt_key(&user_row.key_bytes, user_row.encryption_version)
+            .map_err(|e| {
+                // Lewis' version of Matrix notification
+                tracing::error!("Failed to decrypt user key for handle update: {}", e);
+                ApiError::InternalError(None)
+            })?;
+    let signing_key = k256::ecdsa::SigningKey::from_slice(&key_bytes).map_err(|e| {
+        tracing::error!("Failed to create signing key for handle update: {:?}", e);
+        ApiError::InternalError(None)
+    })?;
     let plc_client = state.plc_client();
-    let last_op = plc_client.get_last_op(did).await?;
+    let last_op = plc_client.get_last_op(did).await.map_err(ApiError::from)?;
+    if last_op.is_tombstone() {
+        return Err(ApiError::from(PlcError::Tombstoned));
+    }
+    if !last_op.authorizes(&signing_key_to_did_key(&signing_key)) {
+        return Err(ApiError::from(PlcError::SigningKeyUnauthorized));
+    }
     let new_also_known_as = vec![format!("at://{}", new_handle)];
-    let update_op =
-        tranquil_pds::plc::create_update_op(&last_op, None, None, Some(new_also_known_as), None)?;
-    let signed_op = tranquil_pds::plc::sign_operation(&update_op, &signing_key)?;
-    plc_client.send_operation(did, &signed_op).await?;
+    let update_op = create_update_op(&last_op, None, None, Some(new_also_known_as), None)
+        .map_err(ApiError::from)?;
+    let signed_op = sign_operation(&update_op, &signing_key).map_err(ApiError::from)?;
+    plc_client
+        .send_operation(did, &signed_op)
+        .await
+        .map_err(ApiError::from)?;
     Ok(())
 }

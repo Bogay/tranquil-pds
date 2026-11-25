@@ -68,9 +68,9 @@ pub async fn describe_server(State(state): State<AppState>) -> Json<DescribeServ
     Json(DescribeServerOutput {
         available_user_domains: match cfg.server.user_handle_domains.as_deref() {
             Some(domains) if !domains.is_empty() => {
-                domains.iter().map(|d| d.as_str().to_owned()).collect()
+                domains.iter().map(|d| format!(".{d}")).collect()
             }
-            _ => vec![cfg.server.hostname_without_port().to_owned()],
+            _ => vec![format!(".{}", cfg.server.hostname_without_port())],
         },
         invite_code_required: cfg.server.invite_code_required,
         did: format!("did:web:{}", pds_hostname),

@@ -104,7 +104,7 @@
 
 <div class="verification-step">
   {#if isTelegram && telegramBotUsername}
-    {@const handle = flow.account?.handle ?? `${flow.info.handle.trim()}.${flow.state.pdsHostname}`}
+    {@const handle = flow.account?.handle ?? flow.getFullHandle()}
     {@const encodedHandle = handle.replaceAll('.', '_')}
     <p class="info-text">
       <a href="https://t.me/{telegramBotUsername}?start={encodedHandle}" target="_blank" rel="noopener">Open Telegram to verify</a>,
@@ -112,7 +112,7 @@
     </p>
     <p class="info-text waiting">Waiting for verification...</p>
   {:else if isDiscord && discordAppId}
-    {@const handle = flow.account?.handle ?? `${flow.info.handle.trim()}.${flow.state.pdsHostname}`}
+    {@const handle = flow.account?.handle ?? flow.getFullHandle()}
     <p class="info-text">
       <a href="https://discord.com/users/{discordAppId}" target="_blank" rel="noopener">Open Discord to verify</a>,
       or send <code>/start {handle}</code> to <strong>{discordBotUsername ?? 'the bot'}</strong> manually.

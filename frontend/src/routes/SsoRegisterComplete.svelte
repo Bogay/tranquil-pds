@@ -3,6 +3,7 @@
   import { _ } from '../lib/i18n'
   import { toast } from '../lib/toast.svelte'
   import SsoIcon from '../components/SsoIcon.svelte'
+  import { api } from '../lib/api'
   import HandleInput from '../components/HandleInput.svelte'
   import IdentityTypeSection from '../components/IdentityTypeSection.svelte'
 
@@ -107,23 +108,20 @@
 
   async function loadServerInfo() {
     try {
-      const response = await fetch('/xrpc/com.atproto.server.describeServer')
-      if (response.ok) {
-        const data = await response.json()
-        serverInfo = {
-          availableUserDomains: data.availableUserDomains || [],
-          inviteCodeRequired: data.inviteCodeRequired ?? false,
-          selfHostedDidWebEnabled: data.selfHostedDidWebEnabled ?? false,
-        }
-        const available: string[] = data.availableCommsChannels ?? ['email']
-        commsChannels = {
-          email: available.includes('email'),
-          discord: available.includes('discord'),
-          telegram: available.includes('telegram'),
-          signal: available.includes('signal'),
-        }
-        selectedDomain = data.availableUserDomains?.[0] || window.location.hostname
+      const data = await api.describeServer()
+      serverInfo = {
+        availableUserDomains: data.availableUserDomains || [],
+        inviteCodeRequired: data.inviteCodeRequired ?? false,
+        selfHostedDidWebEnabled: data.selfHostedDidWebEnabled ?? false,
       }
+      const available: string[] = data.availableCommsChannels ?? ['email']
+      commsChannels = {
+        email: available.includes('email'),
+        discord: available.includes('discord'),
+        telegram: available.includes('telegram'),
+        signal: available.includes('signal'),
+      }
+      selectedDomain = data.availableUserDomains?.[0] || window.location.hostname
     } catch {
       serverInfo = null
     }

@@ -121,8 +121,7 @@
         serverInfo = await api.describeServer()
       } else {
         serverInfo = await api.describeServer()
-        const hostname = serverInfo?.availableUserDomains?.[0] || window.location.hostname
-        flow = createRegistrationFlow(mode, hostname)
+        flow = createRegistrationFlow(mode, window.location.hostname)
       }
       selectedDomain = serverInfo?.availableUserDomains?.[0] || window.location.hostname
       if (flow) flow.setSelectedDomain(selectedDomain)

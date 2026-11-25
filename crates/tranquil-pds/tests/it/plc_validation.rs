@@ -2,9 +2,8 @@ use k256::ecdsa::SigningKey;
 use serde_json::json;
 use std::collections::HashMap;
 use tranquil_pds::plc::{
-    PlcError, PlcOpType, PlcOperation, PlcService, PlcValidationContext, cid_for_cbor,
-    sign_operation, signing_key_to_did_key, validate_plc_operation,
-    validate_plc_operation_for_submission, verify_operation_signature,
+    PlcError, PlcOpType, PlcOperation, PlcService, cid_for_cbor, sign_operation,
+    signing_key_to_did_key, validate_plc_operation, verify_operation_signature,
 };
 
 fn create_valid_operation() -> serde_json::Value {
@@ -73,97 +72,6 @@ fn test_plc_operation_basic_validation() {
 }
 
 #[test]
-fn test_plc_submission_validation() {
-    let key = SigningKey::random(&mut rand::thread_rng());
-    let did_key = signing_key_to_did_key(&key);
-    let server_key = "did:key:zServer123";
-
-    let base_op = |rotation_key: &str,
-                   signing_key: &str,
-                   handle: &str,
-                   service_type: &str,
-                   endpoint: &str| {
-        json!({
-            "type": "plc_operation",
-            "rotationKeys": [rotation_key],
-            "verificationMethods": {"atproto": signing_key},
-            "alsoKnownAs": [format!("at://{}", handle)],
-            "services": { "atproto_pds": { "type": service_type, "endpoint": endpoint } },
-            "sig": "test"
-        })
-    };
-
-    let ctx = PlcValidationContext {
-        server_rotation_key: server_key.to_string(),
-        expected_signing_key: did_key.clone(),
-        expected_handle: "test.handle".to_string(),
-        expected_pds_endpoint: "https://pds.example.com".to_string(),
-    };
-
-    let op = base_op(
-        &did_key,
-        &did_key,
-        "test.handle",
-        "AtprotoPersonalDataServer",
-        "https://pds.example.com",
-    );
-    assert!(
-        matches!(validate_plc_operation_for_submission(&op, &ctx), Err(PlcError::InvalidResponse(msg)) if msg.contains("rotation key"))
-    );
-
-    let ctx_with_user_key = PlcValidationContext {
-        server_rotation_key: did_key.clone(),
-        expected_signing_key: did_key.clone(),
-        expected_handle: "test.handle".to_string(),
-        expected_pds_endpoint: "https://pds.example.com".to_string(),
-    };
-
-    let wrong_signing = base_op(
-        &did_key,
-        "did:key:zWrongKey",
-        "test.handle",
-        "AtprotoPersonalDataServer",
-        "https://pds.example.com",
-    );
-    assert!(
-        matches!(validate_plc_operation_for_submission(&wrong_signing, &ctx_with_user_key), Err(PlcError::InvalidResponse(msg)) if msg.contains("signing key"))
-    );
-
-    let wrong_handle = base_op(
-        &did_key,
-        &did_key,
-        "wrong.handle",
-        "AtprotoPersonalDataServer",
-        "https://pds.example.com",
-    );
-    assert!(
-        matches!(validate_plc_operation_for_submission(&wrong_handle, &ctx_with_user_key), Err(PlcError::InvalidResponse(msg)) if msg.contains("handle"))
-    );
-
-    let wrong_service_type = base_op(
-        &did_key,
-        &did_key,
-        "test.handle",
-        "WrongServiceType",
-        "https://pds.example.com",
-    );
-    assert!(
-        matches!(validate_plc_operation_for_submission(&wrong_service_type, &ctx_with_user_key), Err(PlcError::InvalidResponse(msg)) if msg.contains("type"))
-    );
-
-    let wrong_endpoint = base_op(
-        &did_key,
-        &did_key,
-        "test.handle",
-        "AtprotoPersonalDataServer",
-        "https://wrong.endpoint.com",
-    );
-    assert!(
-        matches!(validate_plc_operation_for_submission(&wrong_endpoint, &ctx_with_user_key), Err(PlcError::InvalidResponse(msg)) if msg.contains("endpoint"))
-    );
-}
-
-#[test]
 fn test_signature_verification() {
     let key = SigningKey::random(&mut rand::thread_rng());
     let did_key = signing_key_to_did_key(&key);
@@ -179,10 +87,6 @@ fn test_signature_verification() {
     let other_did = signing_key_to_did_key(&other_key);
     let result = verify_operation_signature(&signed, &[other_did]);
     assert!(result.is_ok() && !result.unwrap());
-
-    let result = verify_operation_signature(&signed, &["not-a-did-key".to_string()]);
-    assert!(result.is_ok() && !result.unwrap());
-
     let missing_sig = json!({ "type": "plc_operation", "rotationKeys": [], "verificationMethods": {}, "alsoKnownAs": [], "services": {} });
     assert!(
         matches!(verify_operation_signature(&missing_sig, &[]), Err(PlcError::InvalidResponse(msg)) if msg.contains("sig"))
@@ -235,16 +139,6 @@ fn test_tombstone_operations() {
     let tombstone =
         json!({ "type": "plc_tombstone", "prev": "bafyreig6xxxxxyyyyyzzzzzz", "sig": "test" });
     assert!(validate_plc_operation(&tombstone).is_ok());
-
-    let key = SigningKey::random(&mut rand::thread_rng());
-    let did_key = signing_key_to_did_key(&key);
-    let ctx = PlcValidationContext {
-        server_rotation_key: did_key.clone(),
-        expected_signing_key: did_key,
-        expected_handle: "test.handle".to_string(),
-        expected_pds_endpoint: "https://pds.example.com".to_string(),
-    };
-    assert!(validate_plc_operation_for_submission(&tombstone, &ctx).is_ok());
 }
 
 #[test]
@@ -272,7 +166,7 @@ fn test_sign_operation_and_struct() {
     verification_methods.insert("atproto".to_string(), "did:key:zTest123".to_string());
     let op = PlcOperation {
         op_type: PlcOpType::Operation,
-        rotation_keys: vec!["did:key:zTest123".to_string()],
+        rotation_keys: vec![signing_key_to_did_key(&key).as_str().to_string()],
         verification_methods,
         also_known_as: vec!["at://test.handle".to_string()],
         services,

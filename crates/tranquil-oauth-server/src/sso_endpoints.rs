@@ -846,15 +846,16 @@ pub async fn check_handle_available(
     };
 
     let available_domains = tranquil_pds::handle::ServiceDomains::for_user_handles();
-    if let Some(d) = &query.domain
-        && !available_domains.contains(d.as_str())
+    let query_domain = query
+        .domain
+        .as_deref()
+        .map(|d| d.strip_prefix('.').unwrap_or(d));
+    if let Some(d) = query_domain
+        && !available_domains.contains(d)
     {
         return Err(ApiError::InvalidRequest("Unknown user domain".into()));
     }
-    let domain = query
-        .domain
-        .as_deref()
-        .unwrap_or_else(|| available_domains.primary().as_str());
+    let domain = query_domain.unwrap_or_else(|| available_domains.primary().as_str());
     let full_handle = format!("{}.{}", validated, domain);
     let handle: tranquil_pds::types::Handle = match full_handle.parse() {
         Ok(h) => h,
@@ -941,33 +942,9 @@ pub async fn complete_registration(
 
     let cfg = tranquil_config::get();
     let hostname = &cfg.server.hostname;
-    let available_domains = tranquil_pds::handle::ServiceDomains::for_user_handles();
-
-    let split = available_domains.split_handle(&input.handle);
-
-    let handle: tranquil_pds::types::Handle = if !input.handle.contains('.') || split.is_some() {
-        let handle_to_validate = match split {
-            Some((_domain, short)) => short,
-            None => input.handle.as_str(),
-        };
-        match tranquil_pds::api::validation::validate_short_handle(handle_to_validate) {
-            Ok(h) => format!(
-                "{}.{}",
-                h,
-                split
-                    .map(|(d, _)| d)
-                    .unwrap_or_else(|| available_domains.primary())
-            )
-            .parse()
-            .map_err(|_| ApiError::InvalidHandle(None))?,
-            Err(_) => return Err(ApiError::InvalidHandle(None)),
-        }
-    } else {
-        match tranquil_pds::api::validation::validate_full_domain_handle(&input.handle) {
-            Ok(h) => h,
-            Err(_) => return Err(ApiError::InvalidHandle(None)),
-        }
-    };
+    let handle: tranquil_pds::types::Handle =
+        tranquil_pds::api::validation::resolve_handle_input(&input.handle)
+            .map_err(ApiError::from)?;
 
     let verification_channel = input
         .verification_channel
@@ -1072,7 +1049,7 @@ pub async fn complete_registration(
         _ => {
             let genesis_result = match tranquil_pds::plc::create_genesis_operation(
                 &signing_key,
-                tranquil_config::get().secrets.plc_rotation_key.as_deref(),
+                tranquil_config::get().secrets.plc_rotation_key.as_ref(),
                 &handle,
                 &pds_endpoint,
             ) {

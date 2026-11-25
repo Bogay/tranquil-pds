@@ -9,6 +9,7 @@ use serde_json::json;
 use tracing::{error, warn};
 use tranquil_accounts::did::{get_public_key_multibase, update_plc_handle};
 use tranquil_pds::api::error::DbResultExt;
+use tranquil_pds::api::validation::HandleValidationError;
 use tranquil_pds::api::{ApiError, DidResponse, EmptyResponse};
 use tranquil_pds::auth::{Auth, NotTakendown};
 use tranquil_pds::plc::signing_key_to_did_key;
@@ -324,14 +325,16 @@ pub async fn get_recommended_did_credentials(
         vec![]
     } else {
         tranquil_pds::plc::rotation_keys_for(
-            tranquil_config::get().secrets.plc_rotation_key.as_deref(),
+            tranquil_config::get().secrets.plc_rotation_key.as_ref(),
             &signing_key,
         )
     };
     Ok(Json(GetRecommendedDidCredentialsOutput {
-        rotation_keys,
+        rotation_keys: rotation_keys.into_iter().map(String::from).collect(),
         also_known_as: vec![format!("at://{}", handle)],
-        verification_methods: VerificationMethods { atproto: did_key },
+        verification_methods: VerificationMethods {
+            atproto: did_key.into(),
+        },
         services: Services {
             atproto_pds: AtprotoPds {
                 service_type: tranquil_pds::plc::ServiceType::Pds.as_str().to_string(),
@@ -453,6 +456,11 @@ pub async fn update_handle(
             }
             return Ok(Json(EmptyResponse {}));
         }
+        if handle_domains.squats_configured_domain(&handle) {
+            return Err(ApiError::InvalidHandle(Some(
+                HandleValidationError::DomainSquat.to_string(),
+            )));
+        }
         match tranquil_pds::handle::verify_handle_ownership(&handle, &did).await {
             Ok(()) => {}
             Err(tranquil_pds::handle::HandleResolutionError::NotFound) => {
@@ -483,6 +491,7 @@ pub async fn update_handle(
     if handle_exists {
         return Err(ApiError::HandleTaken);
     }
+    update_plc_handle(&state, &did, &handle).await?;
     state
         .repos
         .user
@@ -507,9 +516,6 @@ pub async fn update_handle(
         tranquil_pds::repo_ops::sequence_identity_event(&state, &did, Some(&handle)).await
     {
         warn!("Failed to sequence identity event for handle update: {}", e);
-    }
-    if let Err(e) = update_plc_handle(&state, &did, &handle).await {
-        warn!("Failed to update PLC handle: {}", e);
     }
     Ok(Json(EmptyResponse {}))
 }

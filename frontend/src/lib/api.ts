@@ -663,7 +663,12 @@ export const api = {
   },
 
   describeServer(): Promise<ServerDescription> {
-    return xrpc("com.atproto.server.describeServer");
+    return xrpc<ServerDescription>("com.atproto.server.describeServer").then(
+      ({ availableUserDomains, ...rest }) => ({
+        ...rest,
+        availableUserDomains: availableUserDomains.map((d) => d.replace(/^\./, "")),
+      }),
+    );
   },
 
   listRepos(limit?: number): Promise<ListReposResponse> {

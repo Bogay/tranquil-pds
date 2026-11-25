@@ -1,5 +1,5 @@
 use crate::cache::Cache;
-use crate::types::{Did, Handle};
+use crate::types::{Did, DidKey, Handle};
 use base32::Alphabet;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use k256::ecdsa::{Signature, SigningKey, signature::Signer};
@@ -30,6 +30,10 @@ pub enum PlcError {
     Timeout,
     #[error("Service unavailable (circuit breaker open)")]
     CircuitBreakerOpen,
+    #[error(
+        "That particular account signing key isn't an authorized rotation key on this DID, so our PDS can't sign this operation. The operator must repair the DID document with their own rotation key, such that the signing key is in rotationKeys"
+    )]
+    SigningKeyUnauthorized,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -161,6 +165,16 @@ impl PlcOpOrTombstone {
         match self {
             PlcOpOrTombstone::Tombstone(_) => true,
             PlcOpOrTombstone::Operation(op) => op.op_type == PlcOpType::Tombstone,
+        }
+    }
+
+    pub fn authorizes(&self, did_key: &DidKey) -> bool {
+        match self {
+            PlcOpOrTombstone::Operation(op) => op
+                .rotation_keys
+                .iter()
+                .any(|key| key.as_str() == did_key.as_str()),
+            PlcOpOrTombstone::Tombstone(_) => false,
         }
     }
 }
@@ -317,7 +331,7 @@ pub fn sign_operation(operation: &Value, signing_key: &SigningKey) -> Result<Val
 
 pub fn create_update_op(
     last_op: &PlcOpOrTombstone,
-    rotation_keys: Option<Vec<String>>,
+    rotation_keys: Option<Vec<DidKey>>,
     verification_methods: Option<HashMap<String, String>>,
     also_known_as: Option<Vec<String>>,
     services: Option<HashMap<String, PlcService>>,
@@ -343,9 +357,12 @@ pub fn create_update_op(
                 return Err(PlcError::Tombstoned);
             }
         };
+    let rotation_keys = rotation_keys
+        .map(|keys| keys.into_iter().map(String::from).collect())
+        .unwrap_or(base_rotation_keys);
     let new_op = PlcOperation {
         op_type: PlcOpType::Operation,
-        rotation_keys: rotation_keys.unwrap_or(base_rotation_keys),
+        rotation_keys,
         verification_methods: verification_methods.unwrap_or(base_verification_methods),
         also_known_as: also_known_as.unwrap_or(base_also_known_as),
         services: services.unwrap_or(base_services),
@@ -355,23 +372,24 @@ pub fn create_update_op(
     serde_json::to_value(new_op).map_err(|e| PlcError::Serialization(e.to_string()))
 }
 
-pub fn signing_key_to_did_key(signing_key: &SigningKey) -> String {
+pub fn signing_key_to_did_key(signing_key: &SigningKey) -> DidKey {
     let verifying_key = signing_key.verifying_key();
     let point = verifying_key.to_encoded_point(true);
     let compressed_bytes = point.as_bytes();
     let mut prefixed = Vec::from(SECP256K1_MULTICODEC_PREFIX);
     prefixed.extend_from_slice(compressed_bytes);
     let encoded = multibase::encode(multibase::Base::Base58Btc, &prefixed);
-    format!("did:key:{}", encoded)
+    DidKey::new(format!("did:key:{}", encoded))
+        .expect("a compressed secp256k1 point with its multicodec prefix is a valid did:key")
 }
 
 pub fn rotation_keys_for(
-    configured_rotation_key: Option<&str>,
+    configured_rotation_key: Option<&DidKey>,
     signing_key: &SigningKey,
-) -> Vec<String> {
+) -> Vec<DidKey> {
     let signing_did_key = signing_key_to_did_key(signing_key);
     match configured_rotation_key {
-        Some(key) if key != signing_did_key.as_str() => vec![key.to_string(), signing_did_key],
+        Some(key) if key != &signing_did_key => vec![key.clone(), signing_did_key],
         _ => vec![signing_did_key],
     }
 }
@@ -396,66 +414,18 @@ impl RequiredRotationKey {
 }
 
 pub fn missing_required_rotation_key(
-    rotation_keys: &[&str],
-    signing_did_key: &str,
-    configured_rotation_key: Option<&str>,
+    rotation_keys: &[DidKey],
+    signing_did_key: &DidKey,
+    configured_rotation_key: Option<&DidKey>,
 ) -> Option<RequiredRotationKey> {
-    if !rotation_keys.contains(&signing_did_key) {
+    if !rotation_keys.contains(signing_did_key) {
         return Some(RequiredRotationKey::Signing);
     }
     match configured_rotation_key {
-        Some(operator_key) if !rotation_keys.contains(&operator_key) => {
+        Some(operator_key) if !rotation_keys.contains(operator_key) => {
             Some(RequiredRotationKey::Operator)
         }
         _ => None,
-    }
-}
-
-fn validate_compressed_did_key<V, E>(
-    key_bytes: &[u8],
-    label: &str,
-    did_key: &str,
-    parse: impl Fn(&[u8]) -> Result<V, E>,
-) -> Result<(), String>
-where
-    E: std::fmt::Display,
-{
-    if key_bytes.len() != 33 {
-        return Err(format!(
-            "`{did_key}` must be a compressed {label} public key"
-        ));
-    }
-    parse(key_bytes)
-        .map(|_| ())
-        .map_err(|e| format!("`{did_key}` is not a valid {label} public key: {e}"))
-}
-
-pub fn validate_rotation_did_key(did_key: &str) -> Result<(), String> {
-    let multibase_part = did_key
-        .strip_prefix("did:key:")
-        .ok_or_else(|| format!("must be a did:key, got `{did_key}`"))?;
-    let (base, decoded) = multibase::decode(multibase_part)
-        .map_err(|e| format!("`{did_key}` is not valid multibase: {e}"))?;
-    if base != multibase::Base::Base58Btc {
-        return Err(format!("`{did_key}` must use base58btc multibase encoding"));
-    }
-    let (prefix, key_bytes) = decoded.split_at(decoded.len().min(2));
-    if prefix == SECP256K1_MULTICODEC_PREFIX {
-        validate_compressed_did_key(
-            key_bytes,
-            "secp256k1",
-            did_key,
-            k256::ecdsa::VerifyingKey::from_sec1_bytes,
-        )
-    } else if prefix == P256_MULTICODEC_PREFIX {
-        validate_compressed_did_key(
-            key_bytes,
-            "p256",
-            did_key,
-            p256::ecdsa::VerifyingKey::from_sec1_bytes,
-        )
-    } else {
-        Err(format!("`{did_key}` is not a secp256k1 or p256 did:key"))
     }
 }
 
@@ -466,14 +436,14 @@ pub struct GenesisResult {
 
 pub fn create_genesis_operation(
     signing_key: &SigningKey,
-    configured_rotation_key: Option<&str>,
+    configured_rotation_key: Option<&DidKey>,
     handle: &Handle,
     pds_endpoint: &str,
 ) -> Result<GenesisResult, PlcError> {
     let signing_did_key = signing_key_to_did_key(signing_key);
     let rotation_keys = rotation_keys_for(configured_rotation_key, signing_key);
     let mut verification_methods = HashMap::new();
-    verification_methods.insert("atproto".to_string(), signing_did_key);
+    verification_methods.insert("atproto".to_string(), signing_did_key.into());
     let mut services = HashMap::new();
     services.insert(
         "atproto_pds".to_string(),
@@ -484,7 +454,7 @@ pub fn create_genesis_operation(
     );
     let genesis_op = PlcOperation {
         op_type: PlcOpType::Operation,
-        rotation_keys,
+        rotation_keys: rotation_keys.into_iter().map(String::from).collect(),
         verification_methods,
         also_known_as: vec![format!("at://{}", handle)],
         services,
@@ -548,89 +518,7 @@ pub fn validate_plc_operation(op: &Value) -> Result<PlcOpType, PlcError> {
     Ok(op_type)
 }
 
-pub struct PlcValidationContext {
-    pub server_rotation_key: String,
-    pub expected_signing_key: String,
-    pub expected_handle: String,
-    pub expected_pds_endpoint: String,
-}
-
-pub fn validate_plc_operation_for_submission(
-    op: &Value,
-    ctx: &PlcValidationContext,
-) -> Result<(), PlcError> {
-    let op_type = validate_plc_operation(op)?;
-    if op_type != PlcOpType::Operation {
-        return Ok(());
-    }
-    let obj = op
-        .as_object()
-        .ok_or_else(|| PlcError::InvalidResponse("Operation must be an object".to_string()))?;
-    let rotation_keys = obj
-        .get("rotationKeys")
-        .and_then(|v| v.as_array())
-        .ok_or_else(|| PlcError::InvalidResponse("rotationKeys must be an array".to_string()))?;
-    let rotation_key_strings: Vec<&str> = rotation_keys.iter().filter_map(|v| v.as_str()).collect();
-    if !rotation_key_strings.contains(&ctx.server_rotation_key.as_str()) {
-        return Err(PlcError::InvalidResponse(
-            "Rotation keys do not include server's rotation key".to_string(),
-        ));
-    }
-    let verification_methods = obj
-        .get("verificationMethods")
-        .and_then(|v| v.as_object())
-        .ok_or_else(|| {
-            PlcError::InvalidResponse("verificationMethods must be an object".to_string())
-        })?;
-    if let Some(atproto_key) = verification_methods.get("atproto").and_then(|v| v.as_str())
-        && atproto_key != ctx.expected_signing_key
-    {
-        return Err(PlcError::InvalidResponse(
-            "Incorrect signing key".to_string(),
-        ));
-    }
-    let also_known_as = obj
-        .get("alsoKnownAs")
-        .and_then(|v| v.as_array())
-        .ok_or_else(|| PlcError::InvalidResponse("alsoKnownAs must be an array".to_string()))?;
-    let expected_handle_uri = format!("at://{}", ctx.expected_handle);
-    let has_correct_handle = also_known_as
-        .iter()
-        .filter_map(|v| v.as_str())
-        .any(|s| s == expected_handle_uri);
-    if !has_correct_handle && !also_known_as.is_empty() {
-        return Err(PlcError::InvalidResponse(
-            "Incorrect handle in alsoKnownAs".to_string(),
-        ));
-    }
-    let services = obj
-        .get("services")
-        .and_then(|v| v.as_object())
-        .ok_or_else(|| PlcError::InvalidResponse("services must be an object".to_string()))?;
-    if let Some(pds_service) = services.get("atproto_pds").and_then(|v| v.as_object()) {
-        let service_type = pds_service
-            .get("type")
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-        if service_type != ServiceType::Pds.as_str() {
-            return Err(PlcError::InvalidResponse(
-                "Incorrect type on atproto_pds service".to_string(),
-            ));
-        }
-        let endpoint = pds_service
-            .get("endpoint")
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-        if endpoint != ctx.expected_pds_endpoint {
-            return Err(PlcError::InvalidResponse(
-                "Incorrect endpoint on atproto_pds service".to_string(),
-            ));
-        }
-    }
-    Ok(())
-}
-
-pub fn verify_operation_signature(op: &Value, rotation_keys: &[String]) -> Result<bool, PlcError> {
+pub fn verify_operation_signature(op: &Value, rotation_keys: &[DidKey]) -> Result<bool, PlcError> {
     let obj = op
         .as_object()
         .ok_or_else(|| PlcError::InvalidResponse("Operation must be an object".to_string()))?;
@@ -656,24 +544,13 @@ pub fn verify_operation_signature(op: &Value, rotation_keys: &[String]) -> Resul
 }
 
 fn verify_signature_with_did_key(
-    did_key: &str,
+    did_key: &DidKey,
     message: &[u8],
     signature: &Signature,
 ) -> Result<bool, PlcError> {
     use k256::ecdsa::{VerifyingKey, signature::Verifier};
-    if !did_key.starts_with("did:key:z") {
-        return Err(PlcError::InvalidResponse(
-            "Invalid did:key format".to_string(),
-        ));
-    }
-    let multibase_part = &did_key[8..];
-    let (_, decoded) = multibase::decode(multibase_part)
+    let (_, decoded) = multibase::decode(did_key.multibase_payload())
         .map_err(|e| PlcError::InvalidResponse(format!("Failed to decode did:key: {}", e)))?;
-    if decoded.len() < 2 {
-        return Err(PlcError::InvalidResponse(
-            "Invalid did:key data".to_string(),
-        ));
-    }
     let key_bytes = if decoded.starts_with(&SECP256K1_MULTICODEC_PREFIX) {
         &decoded[SECP256K1_MULTICODEC_PREFIX.len()..]
     } else {
@@ -691,10 +568,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_signing_key_to_did_key() {
-        let key = SigningKey::random(&mut rand::thread_rng());
-        let did_key = signing_key_to_did_key(&key);
-        assert!(did_key.starts_with("did:key:z"));
+    fn tombstone_authorizes_no_key() {
+        let key = signing_key_to_did_key(&SigningKey::random(&mut rand::thread_rng()));
+        let tombstone: PlcOpOrTombstone = serde_json::from_value(json!({
+            "type": "plc_tombstone", "prev": "bafyreig6xxxxxyyyyyzzzzzz", "sig": "test"
+        }))
+        .unwrap();
+        assert!(!tombstone.authorizes(&key));
     }
 
     #[test]
@@ -708,10 +588,10 @@ mod tests {
     fn test_rotation_keys_prepends_operator_key() {
         let key = SigningKey::random(&mut rand::thread_rng());
         let signing_did_key = signing_key_to_did_key(&key);
-        let operator_key = "did:key:zQ3shScallopRecoveryKey";
+        let operator_key = signing_key_to_did_key(&SigningKey::random(&mut rand::thread_rng()));
         assert_eq!(
-            rotation_keys_for(Some(operator_key), &key),
-            vec![operator_key.to_string(), signing_did_key.clone()]
+            rotation_keys_for(Some(&operator_key), &key),
+            vec![operator_key.clone(), signing_did_key.clone()]
         );
     }
 
@@ -729,10 +609,10 @@ mod tests {
     fn test_genesis_includes_signing_key_with_operator_rotation_key() {
         let key = SigningKey::random(&mut rand::thread_rng());
         let signing_did_key = signing_key_to_did_key(&key);
-        let operator_key = "did:key:zQ3shWhelkOperatorKey";
+        let operator_key = signing_key_to_did_key(&SigningKey::random(&mut rand::thread_rng()));
         let result = create_genesis_operation(
             &key,
-            Some(operator_key),
+            Some(&operator_key),
             &crate::types::Handle::new("whelk.nel.pet").expect("valid handle"),
             "https://nel.pet",
         )
@@ -743,86 +623,42 @@ mod tests {
             .iter()
             .filter_map(|v| v.as_str())
             .collect::<Vec<_>>();
-        assert_eq!(rotation_keys, vec![operator_key, signing_did_key.as_str()]);
+        assert_eq!(
+            rotation_keys,
+            vec![operator_key.as_str(), signing_did_key.as_str()]
+        );
         assert!(
-            verify_operation_signature(
-                &result.signed_operation,
-                &[operator_key.to_string(), signing_did_key]
-            )
-            .unwrap()
+            verify_operation_signature(&result.signed_operation, &[operator_key, signing_did_key])
+                .unwrap()
         );
-    }
-
-    fn p256_did_key(key: &p256::ecdsa::SigningKey) -> String {
-        let point = key.verifying_key().to_encoded_point(true);
-        let mut prefixed = Vec::from(P256_MULTICODEC_PREFIX);
-        prefixed.extend_from_slice(point.as_bytes());
-        format!(
-            "did:key:{}",
-            multibase::encode(multibase::Base::Base58Btc, &prefixed)
-        )
-    }
-
-    #[test]
-    fn test_validate_rotation_did_key_accepts_secp256k1() {
-        let key = SigningKey::random(&mut rand::thread_rng());
-        assert!(validate_rotation_did_key(&signing_key_to_did_key(&key)).is_ok());
-    }
-
-    #[test]
-    fn test_validate_rotation_did_key_accepts_p256() {
-        let key = p256::ecdsa::SigningKey::random(&mut rand::thread_rng());
-        assert!(validate_rotation_did_key(&p256_did_key(&key)).is_ok());
-    }
-
-    #[test]
-    fn test_validate_rotation_did_key_rejects_non_did_key() {
-        assert!(validate_rotation_did_key("did:plc:squid").is_err());
-        assert!(validate_rotation_did_key("zSomeMultibaseButNoPrefix").is_err());
-    }
-
-    #[test]
-    fn test_validate_rotation_did_key_rejects_unknown_multicodec() {
-        let mut ed25519 = vec![0xed, 0x01];
-        ed25519.extend_from_slice(&[0u8; 32]);
-        let did_key = format!(
-            "did:key:{}",
-            multibase::encode(multibase::Base::Base58Btc, &ed25519)
-        );
-        assert!(validate_rotation_did_key(&did_key).is_err());
-    }
-
-    #[test]
-    fn test_validate_rotation_did_key_rejects_non_base58btc() {
-        let key = SigningKey::random(&mut rand::thread_rng());
-        let point = key.verifying_key().to_encoded_point(true);
-        let mut prefixed = Vec::from(SECP256K1_MULTICODEC_PREFIX);
-        prefixed.extend_from_slice(point.as_bytes());
-        let hex_did_key = format!(
-            "did:key:{}",
-            multibase::encode(multibase::Base::Base16Lower, &prefixed)
-        );
-        assert!(validate_rotation_did_key(&hex_did_key).is_err());
     }
 
     #[test]
     fn test_missing_required_rotation_key() {
-        let signing = "did:key:zSigning";
-        let operator = "did:key:zOperator";
+        let signing = signing_key_to_did_key(&SigningKey::random(&mut rand::thread_rng()));
+        let operator = signing_key_to_did_key(&SigningKey::random(&mut rand::thread_rng()));
         assert_eq!(
-            missing_required_rotation_key(&[operator], signing, None),
+            missing_required_rotation_key(std::slice::from_ref(&operator), &signing, None),
             Some(RequiredRotationKey::Signing)
         );
         assert_eq!(
-            missing_required_rotation_key(&[signing], signing, Some(operator)),
+            missing_required_rotation_key(
+                std::slice::from_ref(&signing),
+                &signing,
+                Some(&operator)
+            ),
             Some(RequiredRotationKey::Operator)
         );
         assert_eq!(
-            missing_required_rotation_key(&[operator, signing], signing, Some(operator)),
+            missing_required_rotation_key(
+                &[operator.clone(), signing.clone()],
+                &signing,
+                Some(&operator)
+            ),
             None
         );
         assert_eq!(
-            missing_required_rotation_key(&[signing], signing, None),
+            missing_required_rotation_key(std::slice::from_ref(&signing), &signing, None),
             None
         );
     }
@@ -908,9 +744,10 @@ mod tests {
 
     #[test]
     fn test_plc_operation_with_custom_service_round_trips() {
+        let rotation = signing_key_to_did_key(&SigningKey::random(&mut rand::thread_rng()));
         let op_json = json!({
             "type": "plc_operation",
-            "rotationKeys": ["did:key:zScallop"],
+            "rotationKeys": [rotation.as_str()],
             "verificationMethods": { "atproto": "did:key:zUni" },
             "alsoKnownAs": ["at://whelk.nel.pet"],
             "services": {

@@ -154,11 +154,20 @@ impl<'a> ServiceDomains<'a> {
             .filter_map(|d| d.strip_from(handle).map(|short| (d, short)))
             .max_by_key(|(d, _)| d.as_str().len())
     }
+
+    pub fn squats_configured_domain(&self, handle: &Handle) -> bool {
+        self.split_handle(handle).is_none()
+            && self.iter().any(|domain| {
+                domain.is_host_inside_a_site()
+                    && handle.ends_with(domain.as_str())
+                    && !domain.eq_name(handle)
+            })
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Domain, ServiceDomains};
+    use super::{Domain, Handle, ServiceDomains};
     use std::sync::LazyLock;
 
     static HOST: LazyLock<Domain> = LazyLock::new(|| "pds.oyster.cafe".parse().unwrap());
@@ -175,6 +184,11 @@ mod tests {
         list.iter().map(|d| d.parse().unwrap()).collect()
     }
 
+    fn squats(domains: ServiceDomains<'_>, handle: &str) -> bool {
+        let parsed: Handle = handle.parse().unwrap();
+        domains.squats_configured_domain(&parsed)
+    }
+
     #[test]
     fn thostname_until_domains_are_configured() {
         assert!(domains(&[], false).contains("pds.oyster.cafe"));
@@ -189,6 +203,25 @@ mod tests {
         let configured = owned(&["oyster.cafe"]);
         assert!(domains(&configured, true).contains("pds.oyster.cafe"));
         assert!(domains(&configured, true).contains("oyster.cafe"));
+    }
+
+    #[test]
+    fn squatter_detector_9000() {
+        let configured = owned(&["ao.oyster.cafe"]);
+        let domains = domains(&configured, false);
+        assert!(squats(domains, "garfieldao.oyster.cafe"));
+        assert!(squats(domains, "garfieldAO.oyster.cafe"));
+        assert!(!squats(domains, "garfield.ao.oyster.cafe"));
+        assert!(!squats(domains, "ao.oyster.cafe"));
+    }
+
+    #[test]
+    fn gluing_2_label_handle_domain_is_tested_as_a_sibling_site() {
+        let configured = owned(&["nel.pet"]);
+        let domains = domains(&configured, false);
+        assert!(!squats(domains, "tunnel.pet"));
+        assert!(!squats(domains, "personnel.pet"));
+        assert!(!squats(domains, "x.ynel.pet"));
     }
 
     #[test]

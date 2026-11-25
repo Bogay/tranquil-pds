@@ -1,6 +1,6 @@
 use axum::{Json, extract::State};
 use chrono::Utc;
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 use tranquil_pds::api::EmptyResponse;
 use tranquil_pds::api::error::{ApiError, DbResultExt};
 use tranquil_pds::auth::{Auth, Permissive};
@@ -47,13 +47,18 @@ pub async fn request_plc_operation_signature(
     {
         Ok(Some(_)) => {}
         Ok(None) => {
+            warn!(
+                did = %auth.did,
+                "a PLC operation code was requested, however this account hasn't got any verified notification channel"
+            );
             return Err(ApiError::InvalidRequest(
                 "We couldn't deliver the PLC operation code to your notification channels. Please contact the PDS owner."
                     .into(),
             ));
         }
         Err(e) => {
-            warn!("Failed to enqueue PLC operation notification: {:?}", e);
+            error!("Failed to enqueue a PLC operation notification: {:?}", e);
+            return Err(ApiError::InternalError(None));
         }
     }
     info!("PLC operation signature requested for user {}", auth.did);

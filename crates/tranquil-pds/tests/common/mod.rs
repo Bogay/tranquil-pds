@@ -20,7 +20,7 @@ use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 static SERVER_URL: OnceLock<String> = OnceLock::new();
 static APP_PORT: OnceLock<u16> = OnceLock::new();
 static MOCK_APPVIEW: OnceLock<MockServer> = OnceLock::new();
-static MOCK_PLC: OnceLock<MockServer> = OnceLock::new();
+pub static MOCK_PLC: OnceLock<MockServer> = OnceLock::new();
 static MOCK_OIDC: tokio::sync::OnceCell<mock_oidc::MockOidcProvider> =
     tokio::sync::OnceCell::const_new();
 static TEST_DB_POOL: OnceLock<sqlx::PgPool> = OnceLock::new();

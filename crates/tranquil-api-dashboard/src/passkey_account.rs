@@ -233,7 +233,7 @@ pub async fn create_passkey_account(
             } else {
                 let genesis_result = match tranquil_pds::plc::create_genesis_operation(
                     &secret_key,
-                    tranquil_config::get().secrets.plc_rotation_key.as_deref(),
+                    tranquil_config::get().secrets.plc_rotation_key.as_ref(),
                     &handle,
                     &pds_endpoint,
                 ) {

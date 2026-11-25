@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/svelte";
+import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import {
   clearMocks,
   jsonResponse,
@@ -10,6 +10,7 @@ import {
 } from "./mocks.ts";
 import { _testSetState } from "../lib/auth.svelte.ts";
 import type { RegistrationMode } from "../lib/registration/types.ts";
+import Register from "../routes/Register.svelte";
 
 describe("OAuth Registration Flow", () => {
   beforeEach(() => {
@@ -477,6 +478,23 @@ describe("OAuth Registration Flow", () => {
         expect(switcher?.textContent).toContain("Passkey");
         expect(switcher?.textContent).toContain("Password");
       });
+    });
+
+    it("should check handle on page's own origin when the handle domain is just like, a suffix", async () => {
+      mockEndpoint("com.atproto.server.describeServer", () =>
+        jsonResponse(mockData.describeServer()));
+      let checkedUrl: string | null = null;
+      mockEndpoint("https://localhost/oauth/sso/check-handle-available", (url) => {
+        checkedUrl = url;
+        return jsonResponse({ available: true });
+      });
+      render(Register);
+      const handle = await screen.findByLabelText(/handle/i);
+      await fireEvent.input(handle, { target: { value: "newuser" } });
+      await waitFor(() => expect(checkedUrl).not.toBeNull(), { timeout: 3000 });
+      expect(checkedUrl).toMatch(
+        /^https:\/\/localhost\/oauth\/sso\/check-handle-available\?handle=newuser&domain=test\.tranquil\.dev$/,
+      );
     });
 
     it("displays client name in subtitle when available", async () => {

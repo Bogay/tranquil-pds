@@ -660,7 +660,7 @@ pub struct SecretsConfig {
     /// continues to sign PLC operations with the per-account signing key, which
     /// always remains in `rotationKeys`.
     #[config(env = "PLC_ROTATION_KEY")]
-    pub plc_rotation_key: Option<String>,
+    pub plc_rotation_key: Option<tranquil_types::DidKey>,
 
     /// Allow insecure/test secrets. NEVER enable in production.
     #[config(env = "TRANQUIL_PDS_ALLOW_INSECURE_SECRETS", default = false)]

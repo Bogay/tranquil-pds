@@ -85,3 +85,15 @@ mod user_blocks_reachability;
 mod validation_edge_cases;
 mod verify_live_commit;
 mod whole_story;
+
+const HOST_INSIDE_SITE_DOMAIN: &str = "ao.oyster.cafe";
+
+#[ctor::ctor]
+fn add_host_inside_site_handle_domain() {
+    unsafe {
+        std::env::set_var(
+            "PDS_USER_HANDLE_DOMAINS",
+            format!("pds.test,{}", HOST_INSIDE_SITE_DOMAIN),
+        );
+    }
+}

@@ -327,7 +327,14 @@ export class AtprotoClient {
   }
 
   describeServer(): Promise<ServerDescription> {
-    return this.xrpc<ServerDescription>("com.atproto.server.describeServer");
+    return this.xrpc<ServerDescription>("com.atproto.server.describeServer").then(
+      ({ availableUserDomains, ...rest }) => ({
+        ...rest,
+        availableUserDomains: availableUserDomains.map((domain) =>
+          domain.replace(/^\./, ""),
+        ),
+      }),
+    );
   }
 
   getServiceAuth(

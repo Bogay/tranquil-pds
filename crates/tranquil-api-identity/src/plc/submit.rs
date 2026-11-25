@@ -15,6 +15,15 @@ pub struct SubmitPlcOperationInput {
     pub operation: Value,
 }
 
+fn expect_shape<'a, T>(
+    value: &'a Value,
+    field: &str,
+    kind: &str,
+    cast: impl FnOnce(&'a Value) -> Option<T>,
+) -> Result<T, ApiError> {
+    cast(value).ok_or_else(|| ApiError::InvalidRequest(format!("{field} must be {kind}")))
+}
+
 pub async fn submit_plc_operation(
     State(state): State<AppState>,
     auth: Auth<Permissive>,
@@ -63,44 +72,69 @@ pub async fn submit_plc_operation(
     })?;
 
     let user_did_key = signing_key_to_did_key(&signing_key);
-    if let Some(rotation_keys) = op.get("rotationKeys").and_then(Value::as_array) {
-        let rotation_key_strs: Vec<&str> = rotation_keys.iter().filter_map(Value::as_str).collect();
+    if let Some(rotation_keys) = op.get("rotationKeys") {
+        let rotation_keys =
+            expect_shape(rotation_keys, "rotationKeys", "an array", Value::as_array)?;
+        let rotation_keys = rotation_keys
+            .iter()
+            .map(|v| {
+                let key = expect_shape(v, "rotationKeys", "strings", Value::as_str)?;
+                tranquil_pds::types::DidKey::new(key)
+                    .map_err(|e| ApiError::InvalidRequest(format!("Invalid rotation key: {e}")))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         if let Some(missing) = tranquil_pds::plc::missing_required_rotation_key(
-            &rotation_key_strs,
+            &rotation_keys,
             &user_did_key,
-            tranquil_config::get().secrets.plc_rotation_key.as_deref(),
+            tranquil_config::get().secrets.plc_rotation_key.as_ref(),
         ) {
             return Err(ApiError::InvalidRequest(missing.message().into()));
         }
     }
-    if let Some(services) = op.get("services").and_then(Value::as_object)
-        && let Some(pds) = services.get("atproto_pds").and_then(Value::as_object)
-    {
-        let service_type = pds.get("type").and_then(Value::as_str);
-        let endpoint = pds.get("endpoint").and_then(Value::as_str);
-        if service_type != Some(tranquil_pds::plc::ServiceType::Pds.as_str()) {
-            return Err(ApiError::InvalidRequest(
-                "Incorrect type on atproto_pds service".into(),
-            ));
-        }
-        if endpoint != Some(&public_url) {
-            return Err(ApiError::InvalidRequest(
-                "Incorrect endpoint on atproto_pds service".into(),
-            ));
+    if let Some(services) = op.get("services") {
+        let services = expect_shape(services, "services", "an object", Value::as_object)?;
+        if let Some(pds) = services.get("atproto_pds") {
+            let pds = expect_shape(pds, "services.atproto_pds", "an object", Value::as_object)?;
+            let service_type = pds.get("type").and_then(Value::as_str);
+            let endpoint = pds.get("endpoint").and_then(Value::as_str);
+            if service_type != Some(tranquil_pds::plc::ServiceType::Pds.as_str()) {
+                return Err(ApiError::InvalidRequest(
+                    "Incorrect type on atproto_pds service".into(),
+                ));
+            }
+            if endpoint != Some(&public_url) {
+                return Err(ApiError::InvalidRequest(
+                    "Incorrect endpoint on atproto_pds service".into(),
+                ));
+            }
         }
     }
-    if let Some(verification_methods) = op.get("verificationMethods").and_then(Value::as_object)
-        && let Some(atproto_key) = verification_methods.get("atproto").and_then(Value::as_str)
-        && atproto_key != user_did_key
-    {
-        return Err(ApiError::InvalidRequest(
-            "Incorrect signing key in verificationMethods".into(),
-        ));
+    if let Some(methods) = op.get("verificationMethods") {
+        let methods = expect_shape(
+            methods,
+            "verificationMethods",
+            "an object",
+            Value::as_object,
+        )?;
+        if let Some(atproto) = methods.get("atproto") {
+            let atproto_key = expect_shape(
+                atproto,
+                "verificationMethods.atproto",
+                "a string",
+                Value::as_str,
+            )?;
+            if atproto_key != user_did_key.as_str() {
+                return Err(ApiError::InvalidRequest(
+                    "Incorrect signing key in verificationMethods".into(),
+                ));
+            }
+        }
     }
-    if let Some(also_known_as) = (!user.handle.is_empty())
-        .then(|| op.get("alsoKnownAs").and_then(Value::as_array))
-        .flatten()
+    if !user.handle.is_empty()
+        && let Some(also_known_as) = op.get("alsoKnownAs")
     {
+        let also_known_as =
+            expect_shape(also_known_as, "alsoKnownAs", "an array", Value::as_array)?;
         let expected_handle = format!("at://{}", user.handle);
         let first_aka = also_known_as.first().and_then(Value::as_str);
         if first_aka != Some(&expected_handle) {

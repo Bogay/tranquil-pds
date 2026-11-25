@@ -361,6 +361,80 @@ impl Domain {
             .then(|| &handle[..handle.len() - domain_len - 1])
             .filter(|_| handle[handle.len() - domain_len..].eq_ignore_ascii_case(self.as_str()))
     }
+
+    pub fn is_host_inside_a_site(&self) -> bool {
+        self.as_str().matches('.').count() > 1
+    }
+}
+
+validated_string_newtype! {
+    pub struct DidKey;
+    error = DidKeyError;
+    label = "did:key";
+    validator = |s| {
+        let encoded = s.strip_prefix("did:key:").ok_or(())?;
+        let (base, decoded) = multibase::decode(encoded).map_err(|_| ())?;
+        let on_curve = match decoded.as_slice() {
+            [0xe7, 0x01, key_bytes @ ..] => {
+                k256::ecdsa::VerifyingKey::from_sec1_bytes(key_bytes).is_ok()
+            }
+            [0x80, 0x24, key_bytes @ ..] => {
+                p256::ecdsa::VerifyingKey::from_sec1_bytes(key_bytes).is_ok()
+            }
+            _ => false,
+        };
+        (base == multibase::Base::Base58Btc && decoded.len() == 35 && on_curve)
+            .then(|| s.to_owned())
+            .ok_or(())
+    };
+}
+
+impl DidKey {
+    pub fn multibase_payload(&self) -> &str {
+        &self.as_str()["did:key:".len()..]
+    }
+}
+
+#[cfg(test)]
+mod did_key_tests {
+    use super::DidKey;
+
+    fn did_key(prefix: [u8; 2], key_bytes: &[u8]) -> String {
+        let mut prefixed = prefix.to_vec();
+        prefixed.extend_from_slice(key_bytes);
+        format!(
+            "did:key:{}",
+            multibase::encode(multibase::Base::Base58Btc, &prefixed)
+        )
+    }
+
+    #[test]
+    fn accepts_on_curve_p256() {
+        let key = p256::ecdsa::SigningKey::random(&mut rand::thread_rng());
+        let compressed = key.verifying_key().to_encoded_point(true);
+        assert!(DidKey::new(did_key([0x80, 0x24], compressed.as_bytes())).is_ok());
+    }
+
+    #[test]
+    fn rejects_off_curve_point_and_unknown_multicodec() {
+        let mut off_curve = vec![0x02];
+        off_curve.extend_from_slice(&[0xff; 32]);
+        for invalid in [
+            did_key([0xe7, 0x01], &off_curve),
+            did_key([0xed, 0x01], &[0u8; 32]),
+        ] {
+            assert!(DidKey::new(&invalid).is_err(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn rejects_non_base58btc() {
+        let key = k256::ecdsa::SigningKey::random(&mut rand::thread_rng());
+        let mut prefixed = vec![0xe7, 0x01];
+        prefixed.extend_from_slice(key.verifying_key().to_encoded_point(true).as_bytes());
+        let hex = multibase::encode(multibase::Base::Base16Lower, &prefixed);
+        assert!(DidKey::new(format!("did:key:{hex}")).is_err());
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

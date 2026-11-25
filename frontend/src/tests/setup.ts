@@ -36,6 +36,7 @@ Object.defineProperty(window, "location", {
       locationHash = value.startsWith("#") ? value : `#${value}`;
     },
     href: "http://localhost:3000/",
+    hostname: "localhost",
     origin: "http://localhost:3000",
     pathname: "/",
     search: "",

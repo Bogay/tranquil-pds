@@ -23,7 +23,16 @@ async fn test_server_basics() {
         .unwrap();
     assert_eq!(describe.status(), StatusCode::OK);
     let body: Value = describe.json().await.unwrap();
-    assert!(body.get("availableUserDomains").is_some());
+    let domains = body["availableUserDomains"]
+        .as_array()
+        .expect("availableUserDomains should be an array");
+    assert!(
+        !domains.is_empty()
+            && domains
+                .iter()
+                .all(|d| d.as_str().is_some_and(|d| d.starts_with('.'))),
+        "availableUserDomains entries are supposed to be only dot-then-suffix, but got {domains:?}"
+    );
 }
 
 #[tokio::test]

@@ -90,6 +90,7 @@ pub async fn update_account_handle(
     {
         return Err(ApiError::HandleTaken);
     }
+    tranquil_accounts::did::update_plc_handle(&state, did, &handle_for_check).await?;
     match state
         .repos
         .user
@@ -119,11 +120,6 @@ pub async fn update_account_handle(
                     "Failed to sequence identity event for admin handle update: {}",
                     e
                 );
-            }
-            if let Err(e) =
-                tranquil_accounts::did::update_plc_handle(&state, did, &handle_for_check).await
-            {
-                warn!("Failed to update PLC handle for admin handle update: {}", e);
             }
             Ok(Json(EmptyResponse {}))
         }
