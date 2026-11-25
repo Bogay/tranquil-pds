@@ -12,6 +12,7 @@ skip-fsync = []
 [dependencies]
 memmap2 = "0.9"
 serde = { workspace = true }
+thiserror = { workspace = true }
 
 [dev-dependencies]
 tempfile = "3"

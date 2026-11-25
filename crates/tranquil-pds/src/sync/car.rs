@@ -3,6 +3,7 @@ use cid::Cid;
 use iroh_car::CarHeader;
 use jacquard_repo::storage::BlockStore;
 use std::io::Write;
+use tranquil_io::write_varint;
 
 use crate::repo::AnyBlockStore;
 use crate::repo_ops::collect_current_repo_blocks;
@@ -21,21 +22,6 @@ impl std::fmt::Display for CarEncodeError {
 }
 
 impl std::error::Error for CarEncodeError {}
-
-pub fn write_varint<W: Write>(mut writer: W, mut value: u64) -> std::io::Result<()> {
-    loop {
-        let mut byte = (value & 0x7F) as u8;
-        value >>= 7;
-        if value != 0 {
-            byte |= 0x80;
-        }
-        writer.write_all(&[byte])?;
-        if value == 0 {
-            break;
-        }
-    }
-    Ok(())
-}
 
 pub fn ld_write<W: Write>(mut writer: W, data: &[u8]) -> std::io::Result<()> {
     write_varint(

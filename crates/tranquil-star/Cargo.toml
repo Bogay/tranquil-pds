@@ -1,0 +1,15 @@
+[package]
+name = "tranquil-star"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ipld-core = { workspace = true }
+serde_ipld_dagcbor = { workspace = true }
+thiserror = { workspace = true }
+tranquil-io = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+hex = { workspace = true }

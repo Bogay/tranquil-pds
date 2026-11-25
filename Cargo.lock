@@ -8615,6 +8615,7 @@ dependencies = [
  "memmap2",
  "serde",
  "tempfile",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -8944,6 +8945,18 @@ dependencies = [
  "sha2 0.10.9",
  "thiserror 2.0.21",
  "tranquil-types",
+]
+
+[[package]]
+name = "tranquil-star"
+version = "0.9.0"
+dependencies = [
+ "hex",
+ "ipld-core",
+ "serde_ipld_dagcbor",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tranquil-io",
 ]
 
 [[package]]
