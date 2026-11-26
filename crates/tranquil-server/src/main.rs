@@ -12,7 +12,9 @@ use tranquil_pds::Did;
 use tranquil_pds::crawlers::{Crawlers, start_crawlers_service};
 use tranquil_pds::import_reference::{ImportSpec, run_import};
 use tranquil_scheduled_tasks::start_scheduled_tasks;
-use tranquil_startup::{backfill_record_blob_refs, backfill_repo_rev, backfill_user_blocks};
+use tranquil_startup::{
+    backfill_record_blob_refs, backfill_repo_rev, backfill_user_blocks, reconcile_user_blocks,
+};
 
 mod http3;
 mod tls;
@@ -259,6 +261,23 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             backfill_user_blocks(backfill_repo_repo, backfill_block_store),
         );
     });
+
+    if state.block_store.as_postgres().is_some() {
+        let reconcile_infra_repo = state.repos.infra.clone();
+        let reconcile_repo_repo = state.repos.repo.clone();
+        let reconcile_block_store = state.block_store.clone();
+        tokio::spawn(async move {
+            if let Err(e) = reconcile_user_blocks(
+                reconcile_infra_repo.as_ref(),
+                reconcile_repo_repo.as_ref(),
+                &reconcile_block_store,
+            )
+            .await
+            {
+                tracing::error!("User blocks reconciliation failed: {e:#}");
+            }
+        });
+    }
 
     let mut comms_service = CommsService::new(state.repos.infra.clone());
     let mut deferred_discord_endpoint: Option<(DiscordSender, String, String)> = None;

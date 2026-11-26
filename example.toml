@@ -791,6 +791,14 @@
 # Default value: 3600
 #blob_gc_interval_secs = 3600
 
+# Interval in seconds between block GC runs, deleting unreferenced repo blocks.
+# Set to 0 to disable.
+#
+# Can also be specified via environment variable `BLOCK_GC_INTERVAL_SECS`.
+#
+# Default value: 3600
+#block_gc_interval_secs = 3600
+
 # Interval in seconds between data file compaction scans (tranquil-store only).
 # Set to 0 to disable.
 #

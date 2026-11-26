@@ -8,6 +8,9 @@ use crate::DbError;
 use crate::backlink::Backlink;
 use crate::sequence::SequenceNumber;
 
+pub const USER_BLOCKS_COMPLETE_KEY: &str = "user_blocks_complete";
+pub const BLOCK_GC_GRACE_HOURS: i64 = 6;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, sqlx::Type)]
 #[sqlx(type_name = "text", rename_all = "snake_case")]
 #[serde(rename_all = "snake_case")]

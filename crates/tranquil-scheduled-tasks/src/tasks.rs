@@ -9,7 +9,8 @@ use tokio::time::interval;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, error, info, warn};
 use tranquil_db_traits::{
-    BlobRepository, InfraRepository, OAuthRepository, RepoRepository, SsoRepository, UserRepository,
+    BLOCK_GC_GRACE_HOURS, BlobRepository, InfraRepository, OAuthRepository, RepoRepository,
+    SsoRepository, UserRepository,
 };
 use tranquil_pds::oauth::DPOP_JTI_RETENTION_SECS;
 use tranquil_pds::repo::AnyBlockStore;
@@ -19,6 +20,7 @@ use tranquil_store::blockstore::CidBytes;
 use tranquil_types::{CidLink, Did};
 
 use crate::blob_gc::collect_unreferenced_blobs;
+use crate::block_gc::collect_unreferenced_blocks;
 use crate::bloom::BloomFilter;
 
 const BLOB_GC_GRACE_HOURS: i64 = 6;
@@ -41,6 +43,8 @@ pub async fn start_scheduled_tasks(
     let check_interval = Duration::from_secs(cfg.scheduled.delete_check_interval_secs);
     let blob_gc_enabled = cfg.scheduled.blob_gc_interval_secs > 0;
     let blob_gc_interval = Duration::from_secs(cfg.scheduled.blob_gc_interval_secs.max(60));
+    let block_gc_enabled = cfg.scheduled.block_gc_interval_secs > 0;
+    let block_gc_interval = Duration::from_secs(cfg.scheduled.block_gc_interval_secs.max(60));
     let compaction_enabled = cfg.scheduled.compaction_interval_secs > 0;
     let reachability_enabled = cfg.scheduled.reachability_walk_interval_secs > 0;
     let archival_enabled_secs = cfg.scheduled.archival_interval_secs > 0;
@@ -92,6 +96,8 @@ pub async fn start_scheduled_tasks(
         check_interval_secs = check_interval.as_secs(),
         blob_gc_enabled,
         blob_gc_interval_secs = cfg.scheduled.blob_gc_interval_secs,
+        block_gc_enabled,
+        block_gc_interval_secs = cfg.scheduled.block_gc_interval_secs,
         compaction_enabled,
         compaction_interval_secs = cfg.scheduled.compaction_interval_secs,
         reachability_enabled,
@@ -108,6 +114,9 @@ pub async fn start_scheduled_tasks(
 
     let mut blob_gc_ticker = interval(blob_gc_interval);
     blob_gc_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
+    let mut block_gc_ticker = interval(block_gc_interval);
+    block_gc_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
     let mut compaction_ticker = interval(compaction_interval);
     compaction_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -196,6 +205,22 @@ pub async fn start_scheduled_tasks(
                     Ok(deleted) if deleted > 0 => info!(deleted, "Blob GC pass complete"),
                     Ok(_) => {},
                     Err(e) => error!("Blob GC error: {e:#}"),
+                }
+            }
+
+            _ = block_gc_ticker.tick(), if block_gc_enabled => {
+                if let Some(store) = block_store.as_postgres() {
+                    let written_before = chrono::Utc::now() - chrono::Duration::hours(BLOCK_GC_GRACE_HOURS);
+                    match collect_unreferenced_blocks(
+                        infra_repo.as_ref(),
+                        store,
+                        written_before,
+                        &shutdown,
+                    ).await {
+                        Ok(deleted) if deleted > 0 => info!(deleted, "Block GC pass complete"),
+                        Ok(_) => {},
+                        Err(e) => error!("Block GC error: {e:#}"),
+                    }
                 }
             }
 

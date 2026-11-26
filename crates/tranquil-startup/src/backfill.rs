@@ -8,7 +8,9 @@ use jacquard_repo::storage::BlockStore;
 use std::str::FromStr;
 use std::sync::Arc;
 use tracing::{debug, error, info, warn};
-use tranquil_db_traits::{InfraRepository, RECORD_BLOB_REFS_COMPLETE_KEY, RepoRepository};
+use tranquil_db_traits::{
+    InfraRepository, RECORD_BLOB_REFS_COMPLETE_KEY, RepoRepository, USER_BLOCKS_COMPLETE_KEY,
+};
 use tranquil_pds::repo::AnyBlockStore;
 use tranquil_pds::repo_ops::collect_current_repo_blocks;
 use tranquil_types::{AtUri, CidLink, Did};
@@ -85,35 +87,26 @@ pub async fn backfill_repo_rev(repo_repo: Arc<dyn RepoRepository>, block_store: 
     info!(success, failed, "Completed repo_rev backfill");
 }
 
-async fn process_user_blocks(
+async fn write_repo_user_blocks(
     repo_repo: &dyn RepoRepository,
     block_store: &AnyBlockStore,
     user_id: uuid::Uuid,
-    repo_root_cid: String,
+    repo_root_cid: &CidLink,
     repo_rev: Option<tranquil_types::Tid>,
-) -> Result<(uuid::Uuid, usize), uuid::Uuid> {
-    let root_cid = Cid::from_str(&repo_root_cid).map_err(|_| user_id)?;
-    let walk = collect_current_repo_blocks(block_store, &root_cid)
-        .await
-        .map_err(|_| user_id)?;
-    if !walk.is_complete() {
-        error!(
-            user_id = %user_id,
-            unreadable = walk.unreadable,
-            "user_blocks backfill recorded an incomplete set becuase the walk couldn't read every block"
-        );
-    }
-    let block_cids = walk.block_cids;
-    if block_cids.is_empty() {
-        return Err(user_id);
-    }
-    let count = block_cids.len();
+) -> anyhow::Result<usize> {
+    let root_cid = Cid::from_str(repo_root_cid.as_str()).context("invalid repo root cid")?;
+    let walk = collect_current_repo_blocks(block_store, &root_cid).await?;
+    anyhow::ensure!(
+        walk.is_complete(),
+        "repo walk couldn't read {} blocks",
+        walk.unreadable
+    );
     let rev = repo_rev.unwrap_or_else(tranquil_types::Tid::earliest);
     repo_repo
-        .insert_user_blocks(user_id, &block_cids, &rev)
+        .insert_user_blocks(user_id, &walk.block_cids, &rev)
         .await
-        .map_err(|_| user_id)?;
-    Ok((user_id, count))
+        .context("failed to write user blocks")?;
+    Ok(walk.block_cids.len())
 }
 
 pub async fn backfill_user_blocks(repo_repo: Arc<dyn RepoRepository>, block_store: AnyBlockStore) {
@@ -139,29 +132,31 @@ pub async fn backfill_user_blocks(repo_repo: Arc<dyn RepoRepository>, block_stor
         let repo_repo = repo_repo.clone();
         let block_store = block_store.clone();
         async move {
-            process_user_blocks(
+            let result = write_repo_user_blocks(
                 repo_repo.as_ref(),
                 &block_store,
                 user.user_id,
-                user.repo_root_cid.to_string(),
+                &user.repo_root_cid,
                 user.repo_rev,
             )
-            .await
+            .await;
+            (user.user_id, result)
         }
     }))
     .await;
 
-    let (success, failed) = results.iter().fold((0, 0), |(s, f), r| match r {
-        Ok((user_id, count)) => {
-            info!(user_id = %user_id, block_count = count, "Backfilled user_blocks");
-            (s + 1, f)
-        }
-        Err(user_id) => {
-            warn!(user_id = %user_id, "Failed to backfill user_blocks");
-            (s, f + 1)
-        }
-    });
-
+    let (success, failed) = results
+        .iter()
+        .fold((0, 0), |(s, f), (user_id, result)| match result {
+            Ok(count) => {
+                info!(user_id = %user_id, block_count = count, "Backfilled user_blocks");
+                (s + 1, f)
+            }
+            Err(e) => {
+                warn!(user_id = %user_id, "Failed to backfill user_blocks: {e:#}");
+                (s, f + 1)
+            }
+        });
     info!(success, failed, "Completed user_blocks backfill");
 }
 
@@ -278,5 +273,66 @@ pub async fn backfill_record_blob_refs(
         .await
         .context("failed to set record blob refs marker")?;
     info!("Completed record blob refs backfill");
+    Ok(())
+}
+
+async fn add_missing_user_blocks(
+    repo_repo: &dyn RepoRepository,
+    block_store: &AnyBlockStore,
+    user_id: uuid::Uuid,
+) -> anyhow::Result<()> {
+    let Some(repo) = repo_repo
+        .get_repo(user_id)
+        .await
+        .context("failed to read repo")?
+    else {
+        return Ok(());
+    };
+    write_repo_user_blocks(
+        repo_repo,
+        block_store,
+        user_id,
+        &repo.repo_root_cid,
+        repo.repo_rev,
+    )
+    .await
+    .map(drop)
+}
+
+pub async fn reconcile_user_blocks(
+    infra_repo: &dyn InfraRepository,
+    repo_repo: &dyn RepoRepository,
+    block_store: &AnyBlockStore,
+) -> anyhow::Result<()> {
+    if infra_repo
+        .get_server_config(USER_BLOCKS_COMPLETE_KEY)
+        .await
+        .context("failed to read user blocks marker")?
+        .is_some()
+    {
+        return Ok(());
+    }
+
+    let repos = repo_repo
+        .get_all_repo_identities()
+        .await
+        .context("failed to list repos")?;
+
+    info!(count = repos.len(), "Reconciling user blocks");
+
+    futures::stream::iter(repos)
+        .map(Ok)
+        .try_for_each_concurrent(BACKFILL_REPO_CONCURRENCY, |repo| async move {
+            add_missing_user_blocks(repo_repo, block_store, repo.user_id)
+                .await
+                .with_context(|| format!("failed to reconcile user blocks of {}", repo.did))
+        })
+        .await?;
+
+    infra_repo
+        .upsert_server_config(USER_BLOCKS_COMPLETE_KEY, "1")
+        .await
+        .context("failed to set user blocks marker")?;
+    info!("Completed user blocks reconciliation");
     Ok(())
 }

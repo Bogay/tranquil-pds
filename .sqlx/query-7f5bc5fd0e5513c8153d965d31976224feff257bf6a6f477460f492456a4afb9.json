@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            INSERT INTO blocks (cid, data) VALUES ($1, $2)\n            ON CONFLICT (cid) DO UPDATE SET created_at = NOW()\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7f5bc5fd0e5513c8153d965d31976224feff257bf6a6f477460f492456a4afb9"
+}

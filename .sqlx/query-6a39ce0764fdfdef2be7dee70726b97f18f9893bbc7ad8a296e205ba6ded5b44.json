@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                WITH page AS (\n                    SELECT cid FROM blocks WHERE cid > $2 ORDER BY cid LIMIT $3\n                ),\n                swept AS (\n                    DELETE FROM blocks b\n                    USING page\n                    WHERE b.cid = page.cid\n                      AND b.created_at < $1\n                      AND NOT EXISTS (SELECT 1 FROM user_blocks ub WHERE ub.block_cid =\n    b.cid)\n                    RETURNING b.cid\n                )\n                SELECT (SELECT cid FROM page ORDER BY cid DESC LIMIT 1) AS last,\n                       (SELECT COUNT(*) FROM swept) AS \"deleted!\"\n                ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "last",
+        "type_info": "Bytea"
+      },
+      {
+        "ordinal": 1,
+        "name": "deleted!",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Bytea",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "6a39ce0764fdfdef2be7dee70726b97f18f9893bbc7ad8a296e205ba6ded5b44"
+}

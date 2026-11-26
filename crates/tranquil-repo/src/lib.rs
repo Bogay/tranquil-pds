@@ -6,12 +6,21 @@ use jacquard_repo::storage::BlockStore;
 use multihash::Multihash;
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
+use sqlx::types::chrono::{DateTime, Utc};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 #[derive(Clone)]
 pub struct PostgresBlockStore {
     pool: PgPool,
+}
+
+#[derive(Default)]
+pub struct SweepCursor(Vec<u8>);
+
+pub struct SweepPage {
+    pub deleted: u64,
+    pub next: Option<SweepCursor>,
 }
 
 impl PostgresBlockStore {
@@ -21,6 +30,43 @@ impl PostgresBlockStore {
 
     pub fn pool(&self) -> &PgPool {
         &self.pool
+    }
+
+    pub async fn sweep_unreferenced(
+        &self,
+        written_before: DateTime<Utc>,
+        after: &SweepCursor,
+        limit: i64,
+    ) -> Result<SweepPage, RepoError> {
+        let row = sqlx::query!(
+            r#"
+                WITH page AS (
+                    SELECT cid FROM blocks WHERE cid > $2 ORDER BY cid LIMIT $3
+                ),
+                swept AS (
+                    DELETE FROM blocks b
+                    USING page
+                    WHERE b.cid = page.cid
+                      AND b.created_at < $1
+                      AND NOT EXISTS (SELECT 1 FROM user_blocks ub WHERE ub.block_cid =
+    b.cid)
+                    RETURNING b.cid
+                )
+                SELECT (SELECT cid FROM page ORDER BY cid DESC LIMIT 1) AS last,
+                       (SELECT COUNT(*) FROM swept) AS "deleted!"
+                "#,
+            written_before,
+            &after.0,
+            limit
+        )
+        .fetch_one(&self.pool)
+        .await
+        .map_err(RepoError::storage)?;
+
+        Ok(SweepPage {
+            deleted: row.deleted.unsigned_abs(),
+            next: row.last.map(SweepCursor),
+        })
     }
 }
 
@@ -50,7 +96,10 @@ impl BlockStore for PostgresBlockStore {
         let cid = Cid::new_v1(0x71, multihash);
         let cid_bytes = cid.to_bytes();
         sqlx::query!(
-            "INSERT INTO blocks (cid, data) VALUES ($1, $2) ON CONFLICT (cid) DO NOTHING",
+            r#"
+            INSERT INTO blocks (cid, data) VALUES ($1, $2)
+            ON CONFLICT (cid) DO UPDATE SET created_at = NOW()
+            "#,
             &cid_bytes,
             data
         )
@@ -82,8 +131,9 @@ impl BlockStore for PostgresBlockStore {
         sqlx::query!(
             r#"
             INSERT INTO blocks (cid, data)
-            SELECT * FROM UNNEST($1::bytea[], $2::bytea[])
-            ON CONFLICT (cid) DO NOTHING
+            SELECT DISTINCT ON (cid) cid, data
+            FROM UNNEST($1::bytea[], $2::bytea[]) AS t(cid, data)
+            ON CONFLICT (cid) DO UPDATE SET created_at = NOW()
             "#,
             &cids,
             &data as &[&[u8]]

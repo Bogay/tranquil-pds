@@ -3,10 +3,10 @@ use chrono::{DateTime, Utc};
 use futures::{StreamExt, TryStreamExt};
 use sqlx::PgPool;
 use tranquil_db_traits::{
-    AccountStatus, CommitEventData, DbError, EventBlockInline, EventBlocks, FullRecordInfo,
-    ImportBlock, ImportRecord, ImportRepoError, PruneCount, RecordInfo, RecordWithTakedown,
-    RepoAccountInfo, RepoEventType, RepoIdentity, RepoInfo, RepoListItem, RepoRepository,
-    RepoWithoutRev, SequenceNumber, SequencedEvent, UserWithoutBlocks,
+    AccountStatus, BLOCK_GC_GRACE_HOURS, CommitEventData, DbError, EventBlockInline, EventBlocks,
+    FullRecordInfo, ImportBlock, ImportRecord, ImportRepoError, PruneCount, RecordInfo,
+    RecordWithTakedown, RepoAccountInfo, RepoEventType, RepoIdentity, RepoInfo, RepoListItem,
+    RepoRepository, RepoWithoutRev, SequenceNumber, SequencedEvent, UserWithoutBlocks,
 };
 use tranquil_types::{AtUri, CidLink, Did, Handle, Nsid, Rkey, Tid};
 use uuid::Uuid;
@@ -194,6 +194,60 @@ async fn assign_one_batch(
         notify_repo_pending(pool).await;
     }
     Ok(count)
+}
+
+enum BlocksClaim {
+    Held,
+    Swept,
+}
+
+async fn reference_blocks(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    user_id: Uuid,
+    block_cids: &[Vec<u8>],
+    repo_rev: &Tid,
+) -> Result<BlocksClaim, sqlx::Error> {
+    let newly_referenced: Vec<Vec<u8>> = sqlx::query_scalar(
+        r#"
+         INSERT INTO user_blocks (user_id, block_cid, repo_rev)
+         SELECT $1, block_cid, $3 FROM UNNEST($2::bytea[]) AS t(block_cid)
+         ON CONFLICT (user_id, block_cid) DO NOTHING
+         RETURNING block_cid
+         "#,
+    )
+    .bind(user_id)
+    .bind(block_cids)
+    .bind(repo_rev.as_str())
+    .fetch_all(&mut **tx)
+    .await?;
+
+    if newly_referenced.is_empty() {
+        return Ok(BlocksClaim::Held);
+    }
+
+    let refresh_before = Utc::now() - chrono::Duration::hours(BLOCK_GC_GRACE_HOURS / 2);
+    // Stop block GC from claiming the blocks we're working with.
+    sqlx::query!(
+        "UPDATE blocks SET created_at = NOW() WHERE cid = ANY($1) AND created_at < $2",
+        &newly_referenced,
+        refresh_before
+    )
+    .execute(&mut **tx)
+    .await?;
+
+    let present = sqlx::query_scalar!(
+        r#"SELECT COUNT(*) as "count!" FROM blocks WHERE cid = ANY($1)"#,
+        &newly_referenced
+    )
+    .fetch_one(&mut **tx)
+    .await?;
+
+    Ok(
+        match usize::try_from(present) == Ok(newly_referenced.len()) {
+            true => BlocksClaim::Held,
+            false => BlocksClaim::Swept,
+        },
+    )
 }
 
 pub struct PostgresRepoRepository {
@@ -797,21 +851,16 @@ impl RepoRepository for PostgresRepoRepository {
         block_cids: &[Vec<u8>],
         repo_rev: &Tid,
     ) -> Result<(), DbError> {
-        sqlx::query(
-            r#"
-            INSERT INTO user_blocks (user_id, block_cid, repo_rev)
-            SELECT $1, block_cid, $3 FROM UNNEST($2::bytea[]) AS t(block_cid)
-            ON CONFLICT (user_id, block_cid) DO NOTHING
-            "#,
-        )
-        .bind(user_id)
-        .bind(block_cids)
-        .bind(repo_rev.as_str())
-        .execute(&self.pool)
-        .await
-        .map_err(map_sqlx_error)?;
-
-        Ok(())
+        let mut tx = self.pool.begin().await.map_err(map_sqlx_error)?;
+        let claim = reference_blocks(&mut tx, user_id, block_cids, repo_rev)
+            .await
+            .map_err(map_sqlx_error)?;
+        match claim {
+            BlocksClaim::Held => tx.commit().await.map_err(map_sqlx_error),
+            BlocksClaim::Swept => Err(DbError::Query(
+                "referenced block is missing from the block store".to_string(),
+            )),
+        }
     }
 
     async fn delete_user_blocks(
@@ -1350,8 +1399,9 @@ impl RepoRepository for PostgresRepoRepository {
                 sqlx::query(
                     r#"
                     INSERT INTO blocks (cid, data)
-                    SELECT * FROM UNNEST($1::bytea[], $2::bytea[])
-                    ON CONFLICT (cid) DO NOTHING
+                    SELECT DISTINCT ON (cid) cid, data
+                    FROM UNNEST($1::bytea[], $2::bytea[]) AS t(cid, data)
+                    ON CONFLICT (cid) DO UPDATE SET created_at = NOW()
                     "#,
                 )
                 .bind(&cids)
@@ -1503,19 +1553,17 @@ impl RepoRepository for PostgresRepoRepository {
             .map_err(|e| ApplyCommitError::Database(e.to_string()))?;
 
         if !input.new_block_cids.is_empty() {
-            sqlx::query(
-                r#"
-                INSERT INTO user_blocks (user_id, block_cid, repo_rev)
-                SELECT $1, block_cid, $3 FROM UNNEST($2::bytea[]) AS t(block_cid)
-                ON CONFLICT (user_id, block_cid) DO NOTHING
-                "#,
+            let claim = reference_blocks(
+                &mut tx,
+                input.user_id,
+                &input.new_block_cids,
+                &input.new_rev,
             )
-            .bind(input.user_id)
-            .bind(&input.new_block_cids)
-            .bind(&input.new_rev)
-            .execute(&mut *tx)
             .await
             .map_err(|e| ApplyCommitError::Database(e.to_string()))?;
+            if let BlocksClaim::Swept = claim {
+                return Err(ApplyCommitError::ConcurrentModification);
+            }
         }
 
         if !input.obsolete_block_cids.is_empty() {

@@ -1,4 +1,4 @@
-pub use tranquil_repo::PostgresBlockStore;
+pub use tranquil_repo::{PostgresBlockStore, SweepCursor};
 
 pub type TrackingBlockStore = tranquil_repo::TrackingBlockStore<AnyBlockStore>;
 

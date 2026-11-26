@@ -1604,6 +1604,11 @@ pub struct ScheduledConfig {
     #[config(env = "BLOB_GC_INTERVAL_SECS", default = 3600)]
     pub blob_gc_interval_secs: u64,
 
+    /// Interval in seconds between block GC runs, deleting unreferenced repo blocks.
+    /// Set to 0 to disable.
+    #[config(env = "BLOCK_GC_INTERVAL_SECS", default = 3600)]
+    pub block_gc_interval_secs: u64,
+
     /// Interval in seconds between data file compaction scans (tranquil-store only).
     /// Set to 0 to disable.
     #[config(env = "COMPACTION_INTERVAL_SECS", default = 3600)]

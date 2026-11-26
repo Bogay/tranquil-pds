@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            INSERT INTO blocks (cid, data)\n            SELECT DISTINCT ON (cid) cid, data\n            FROM UNNEST($1::bytea[], $2::bytea[]) AS t(cid, data)\n            ON CONFLICT (cid) DO UPDATE SET created_at = NOW()\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "ByteaArray",
+        "ByteaArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "cd1f71a4256f1d16bf2b0d9ebbf05192e64addfbfacba89a101ce91fb1dfba77"
+}

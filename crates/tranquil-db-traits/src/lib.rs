@@ -37,11 +37,12 @@ pub use oauth::{
     TwoFactorChallenge,
 };
 pub use repo::{
-    AccountStatus, ApplyCommitError, ApplyCommitInput, ApplyCommitResult, CommitEventData,
-    EventBlockInline, EventBlocks, FullRecordInfo, ImportBlock, ImportRecord, ImportRepoError,
-    PruneCount, RecordDelete, RecordInfo, RecordUpsert, RecordWithTakedown, RepoAccountInfo,
-    RepoEventNotifier, RepoEventReceiver, RepoEventType, RepoIdentity, RepoInfo, RepoListItem,
-    RepoRepository, RepoSeqEvent, RepoWithoutRev, SequencedEvent, UserWithoutBlocks,
+    AccountStatus, ApplyCommitError, ApplyCommitInput, ApplyCommitResult, BLOCK_GC_GRACE_HOURS,
+    CommitEventData, EventBlockInline, EventBlocks, FullRecordInfo, ImportBlock, ImportRecord,
+    ImportRepoError, PruneCount, RecordDelete, RecordInfo, RecordUpsert, RecordWithTakedown,
+    RepoAccountInfo, RepoEventNotifier, RepoEventReceiver, RepoEventType, RepoIdentity, RepoInfo,
+    RepoListItem, RepoRepository, RepoSeqEvent, RepoWithoutRev, SequencedEvent,
+    USER_BLOCKS_COMPLETE_KEY, UserWithoutBlocks,
 };
 pub use repositories::Repositories;
 pub use sequence::{SequenceNumber, deserialize_optional_sequence};
