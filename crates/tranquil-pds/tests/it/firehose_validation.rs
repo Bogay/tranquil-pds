@@ -848,6 +848,68 @@ async fn test_firehose_outdated_cursor_info() {
 }
 
 #[tokio::test]
+async fn test_get_min_seq_since_returns_first_event_at_cutoff() {
+    if is_store_backend() {
+        return;
+    }
+    let repos = get_test_repos().await;
+    let pool = get_test_db_pool().await;
+    let did = tranquil_types::Did::new(format!("did:plc:minseq{}", uuid::Uuid::new_v4().simple()))
+        .unwrap();
+
+    let baseline = flushed_max_seq(repos).await;
+    repos.repo.insert_identity_event(&did, None).await.unwrap();
+    repos.repo.insert_identity_event(&did, None).await.unwrap();
+    repos.repo.flush_pending_sequences().await.unwrap();
+
+    let seqs: Vec<_> = repos
+        .repo
+        .get_events_since_seq(baseline, None)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|event| event.did == did)
+        .map(|event| event.seq)
+        .collect();
+    let [before_cutoff, after_cutoff] = seqs[..] else {
+        panic!("expected two events for {did}, got {}", seqs.len());
+    };
+
+    let future = chrono::Utc::now() + chrono::Duration::days(3650);
+    for (seq, created_at) in [
+        (before_cutoff, future),
+        (after_cutoff, future + chrono::Duration::days(2)),
+    ] {
+        sqlx::query("UPDATE repo_seq SET created_at = $1 WHERE seq = $2")
+            .bind(created_at)
+            .bind(seq.as_i64())
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+
+    let found = repos
+        .repo
+        .get_min_seq_since(future + chrono::Duration::days(1))
+        .await
+        .unwrap();
+    assert_eq!(found, Some(after_cutoff));
+
+    let none = repos
+        .repo
+        .get_min_seq_since(future + chrono::Duration::days(3650))
+        .await
+        .unwrap();
+    assert_eq!(none, None);
+
+    sqlx::query("DELETE FROM repo_seq WHERE did = $1")
+        .bind(did.as_str())
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
 async fn test_firehose_car_contains_mst_blocks() {
     let client = client();
     let (token, did) = create_account_and_login(&client).await;

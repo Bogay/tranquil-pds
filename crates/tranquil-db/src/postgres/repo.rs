@@ -1090,11 +1090,15 @@ impl RepoRepository for PostgresRepoRepository {
         &self,
         since: DateTime<Utc>,
     ) -> Result<Option<SequenceNumber>, DbError> {
+        // Ordering by created_at means we can use the existing index.
         let seq = sqlx::query_scalar!(
-            "SELECT MIN(seq) FROM repo_seq WHERE created_at >= $1",
+            r#"SELECT seq as "seq!" FROM repo_seq
+               WHERE created_at >= $1 AND seq IS NOT NULL
+               ORDER BY created_at, seq
+               LIMIT 1"#,
             since
         )
-        .fetch_one(&self.pool)
+        .fetch_optional(&self.pool)
         .await
         .map_err(map_sqlx_error)?;
 
