@@ -383,6 +383,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         state.blob_store.clone(),
         state.blob_locks.clone(),
         state.repos.sso.clone(),
+        state.repos.oauth.clone(),
         state.repos.repo.clone(),
         state.block_store.clone(),
         state.eventlog_segments_dir.clone(),

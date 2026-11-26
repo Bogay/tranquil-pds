@@ -13,9 +13,9 @@ use super::oauth_schema::{
     oauth_2fa_challenge_key, oauth_2fa_challenge_prefix, oauth_account_device_key,
     oauth_auth_by_code_key, oauth_auth_client_key, oauth_auth_request_key,
     oauth_auth_request_prefix, oauth_device_key, oauth_device_trust_key, oauth_device_trust_prefix,
-    oauth_dpop_jti_key, oauth_dpop_jti_prefix, oauth_scope_prefs_key, oauth_token_by_family_key,
-    oauth_token_by_id_key, oauth_token_by_refresh_key, oauth_token_family_counter_key,
-    oauth_token_key, oauth_token_user_prefix, oauth_used_refresh_key, serialize_family_counter,
+    oauth_dpop_jti_key, oauth_scope_prefs_key, oauth_token_by_family_key, oauth_token_by_id_key,
+    oauth_token_by_refresh_key, oauth_token_family_counter_key, oauth_token_key,
+    oauth_token_user_prefix, oauth_used_refresh_key, serialize_family_counter,
 };
 use super::scan::point_lookup;
 use super::users::UserValue;
@@ -1094,38 +1094,6 @@ impl OAuthOps {
                     .insert(key.as_slice(), value.serialize_with_ttl())
                     .map_err(MetastoreError::Fjall)?;
                 Ok(true)
-            }
-        }
-    }
-
-    pub fn cleanup_expired_dpop_jtis(&self, max_age_secs: i64) -> Result<u64, MetastoreError> {
-        let cutoff_ms = Utc::now()
-            .timestamp_millis()
-            .saturating_sub(max_age_secs.saturating_mul(1000));
-        let prefix = oauth_dpop_jti_prefix();
-        let mut keys_to_remove: Vec<Vec<u8>> = Vec::new();
-
-        self.auth.prefix(prefix.as_slice()).try_for_each(|guard| {
-            let (key_bytes, val_bytes) = guard.into_inner().map_err(MetastoreError::Fjall)?;
-            match DpopJtiValue::ttl_ms(&val_bytes) {
-                Some(recorded_ms) if (recorded_ms as i64) < cutoff_ms => {
-                    keys_to_remove.push(key_bytes.to_vec());
-                }
-                _ => {}
-            }
-            Ok::<(), MetastoreError>(())
-        })?;
-
-        let count = u64::try_from(keys_to_remove.len()).unwrap_or(u64::MAX);
-        match count {
-            0 => Ok(0),
-            _ => {
-                let mut batch = self.db.batch();
-                keys_to_remove.iter().for_each(|key| {
-                    batch.remove(&self.auth, key);
-                });
-                batch.commit().map_err(MetastoreError::Fjall)?;
-                Ok(count)
             }
         }
     }

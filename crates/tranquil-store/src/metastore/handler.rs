@@ -2255,10 +2255,6 @@ pub enum OAuthRequest {
         jti: DPoPProofId,
         tx: Tx<bool>,
     },
-    CleanupExpiredDpopJtis {
-        max_age_secs: i64,
-        tx: Tx<u64>,
-    },
     Create2faChallenge {
         did: Did,
         request_uri: RequestId,
@@ -2425,7 +2421,6 @@ impl OAuthRequest {
             | Self::DeleteDevice { .. }
             | Self::GetDeviceAccounts { .. }
             | Self::CheckAndRecordDpopJti { .. }
-            | Self::CleanupExpiredDpopJtis { .. }
             | Self::Get2faChallenge { .. }
             | Self::Increment2faAttempts { .. }
             | Self::Delete2faChallenge { .. }
@@ -4722,14 +4717,6 @@ fn dispatch_oauth<S: StorageIO>(state: &HandlerState<S>, req: OAuthRequest) {
                 .metastore
                 .oauth_ops()
                 .check_and_record_dpop_jti(&jti)
-                .map_err(metastore_to_db);
-            let _ = tx.send(result);
-        }
-        OAuthRequest::CleanupExpiredDpopJtis { max_age_secs, tx } => {
-            let result = state
-                .metastore
-                .oauth_ops()
-                .cleanup_expired_dpop_jtis(max_age_secs)
                 .map_err(metastore_to_db);
             let _ = tx.send(result);
         }

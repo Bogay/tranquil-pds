@@ -9,8 +9,9 @@ use tokio::time::interval;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, error, info, warn};
 use tranquil_db_traits::{
-    BlobRepository, InfraRepository, RepoRepository, SsoRepository, UserRepository,
+    BlobRepository, InfraRepository, OAuthRepository, RepoRepository, SsoRepository, UserRepository,
 };
+use tranquil_pds::oauth::DPOP_JTI_RETENTION_SECS;
 use tranquil_pds::repo::AnyBlockStore;
 use tranquil_pds::repo_write_lock::BlobLocks;
 use tranquil_pds::storage::BlobStorage;
@@ -30,6 +31,7 @@ pub async fn start_scheduled_tasks(
     blob_store: Arc<dyn BlobStorage>,
     blob_locks: Arc<BlobLocks>,
     sso_repo: Arc<dyn SsoRepository>,
+    oauth_repo: Arc<dyn OAuthRepository>,
     repo_repo: Arc<dyn RepoRepository>,
     block_store: AnyBlockStore,
     eventlog_segments_dir: Option<std::path::PathBuf>,
@@ -167,6 +169,16 @@ pub async fn start_scheduled_tasks(
                     Ok(_) => {}
                     Err(e) => {
                         error!("Error cleaning up handle reservations: {:?}", e);
+                    }
+                }
+
+                match oauth_repo.cleanup_expired_dpop_jtis(DPOP_JTI_RETENTION_SECS).await {
+                    Ok(count) if count > 0 => {
+                        info!(count = count, "Cleaned up expired DPoP jtis");
+                    }
+                    Ok(_) => {}
+                    Err(e) => {
+                        error!("Error cleaning up DPoP jtis: {:?}", e);
                     }
                 }
             }

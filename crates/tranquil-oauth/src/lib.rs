@@ -5,9 +5,9 @@ mod types;
 
 pub use client::{ClientMetadata, ClientMetadataCache, verify_client_auth};
 pub use dpop::{
-    DPoPJwk, DPoPProofHeader, DPoPProofPayload, DPoPVerifier, DPoPVerifyResult,
-    compute_access_token_hash, compute_es256_jkt, compute_jwk_thumbprint, compute_pkce_challenge,
-    create_dpop_proof, es256_signing_key_to_jwk,
+    DPOP_JTI_RETENTION_SECS, DPoPJwk, DPoPProofHeader, DPoPProofPayload, DPoPVerifier,
+    DPoPVerifyResult, compute_access_token_hash, compute_es256_jkt, compute_jwk_thumbprint,
+    compute_pkce_challenge, create_dpop_proof, es256_signing_key_to_jwk,
 };
 pub use error::OAuthError;
 pub use types::{

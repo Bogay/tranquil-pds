@@ -1,7 +1,8 @@
 #![allow(unused_imports)]
 use crate::common::mock_oidc::MockUser;
 use crate::common::{
-    base_url, client, create_account_and_login, get_test_repos, pds_hostname, setup_mock_oidc,
+    base_url, client, create_account_and_login, get_test_db_pool, get_test_repos, is_store_backend,
+    pds_hostname, setup_mock_oidc,
 };
 use crate::helpers::verify_new_account;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -9,7 +10,7 @@ use chrono::Utc;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use tranquil_pds::oauth::{DPoPJwk, DPoPVerifier, compute_jwk_thumbprint};
+use tranquil_pds::oauth::{DPOP_JTI_RETENTION_SECS, DPoPJwk, DPoPVerifier, compute_jwk_thumbprint};
 use tranquil_types::{Did, RequestId};
 use webauthn_authenticator_rs::prelude::{
     CreationChallengeResponse, RequestChallengeResponse, Url, WebauthnAuthenticator,
@@ -3041,4 +3042,48 @@ async fn test_registration_flow() {
         token["sub"], user.did,
         "the token must be for the passkey-registered account"
     );
+}
+
+#[tokio::test]
+async fn test_dpop_jti_cleanup_deletes_expired_in_batches() {
+    if is_store_backend() {
+        eprintln!("skipping: only meaningful with the postgres backend");
+        return;
+    }
+    let pool = get_test_db_pool().await;
+    let prefix = uuid::Uuid::new_v4().simple().to_string();
+    let fresh = format!("{prefix}-fresh");
+    sqlx::query(
+        "INSERT INTO oauth_dpop_jti (jti, created_at)
+         SELECT $1::text || '-old-' || n, NOW() - INTERVAL '1 hour'
+         FROM generate_series(1, 2500) AS n",
+    )
+    .bind(&prefix)
+    .execute(pool)
+    .await
+    .expect("insert expired jtis");
+    sqlx::query("INSERT INTO oauth_dpop_jti (jti) VALUES ($1)")
+        .bind(&fresh)
+        .execute(pool)
+        .await
+        .expect("insert fresh jti");
+
+    let deleted = get_test_repos()
+        .await
+        .oauth
+        .cleanup_expired_dpop_jtis(DPOP_JTI_RETENTION_SECS)
+        .await
+        .expect("cleanup expired jtis");
+
+    assert!(
+        deleted >= 2500,
+        "every expired jti must be deleted, got {deleted}"
+    );
+    let remaining: Vec<String> =
+        sqlx::query_scalar("SELECT jti FROM oauth_dpop_jti WHERE jti LIKE $1 || '%'")
+            .bind(&prefix)
+            .fetch_all(pool)
+            .await
+            .expect("select remaining jtis");
+    assert_eq!(remaining, vec![fresh], "only the fresh jti must remain");
 }

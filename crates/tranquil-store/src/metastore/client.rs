@@ -2944,12 +2944,10 @@ impl<S: StorageIO + 'static> tranquil_db_traits::OAuthRepository for MetastoreCl
         recv(rx).await
     }
 
-    async fn cleanup_expired_dpop_jtis(&self, max_age_secs: i64) -> Result<u64, DbError> {
-        let (tx, rx) = oneshot::channel();
-        self.pool.send(MetastoreRequest::OAuth(
-            OAuthRequest::CleanupExpiredDpopJtis { max_age_secs, tx },
-        ))?;
-        recv(rx).await
+    // Clean up is not needed here because metastore entries have ttl set and are
+    // automatically cleaned up already.
+    async fn cleanup_expired_dpop_jtis(&self, _max_age_secs: i64) -> Result<u64, DbError> {
+        Ok(0)
     }
 
     async fn create_2fa_challenge(

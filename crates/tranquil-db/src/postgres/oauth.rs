@@ -22,6 +22,8 @@ use super::col;
 use super::user::map_sqlx_error;
 use super::{column, scope_set};
 
+const DPOP_JTI_CLEANUP_BATCH_SIZE: i64 = 1000;
+
 fn to_json<T: serde::Serialize>(value: &T) -> Result<serde_json::Value, DbError> {
     serde_json::to_value(value).map_err(|e| {
         tracing::error!("JSON serialization error: {}", e);
@@ -840,17 +842,29 @@ impl OAuthRepository for PostgresOAuthRepository {
     }
 
     async fn cleanup_expired_dpop_jtis(&self, max_age_secs: i64) -> Result<u64, DbError> {
-        let result = sqlx::query!(
-            r#"
-            DELETE FROM oauth_dpop_jti
-            WHERE created_at < NOW() - INTERVAL '1 second' * $1
-            "#,
-            max_age_secs as f64
-        )
-        .execute(&self.pool)
-        .await
-        .map_err(map_sqlx_error)?;
-        Ok(result.rows_affected())
+        let mut total: u64 = 0;
+        loop {
+            let result = sqlx::query!(
+                r#"
+                DELETE FROM oauth_dpop_jti
+                WHERE jti IN (
+                    SELECT jti FROM oauth_dpop_jti
+                    WHERE created_at < NOW() - INTERVAL '1 second' * $1
+                    LIMIT $2
+                )
+                "#,
+                max_age_secs as f64,
+                DPOP_JTI_CLEANUP_BATCH_SIZE
+            )
+            .execute(&self.pool)
+            .await
+            .map_err(map_sqlx_error)?;
+            let deleted = result.rows_affected();
+            total += deleted;
+            if deleted < DPOP_JTI_CLEANUP_BATCH_SIZE as u64 {
+                return Ok(total);
+            }
+        }
     }
 
     async fn create_2fa_challenge(

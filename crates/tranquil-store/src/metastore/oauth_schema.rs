@@ -270,7 +270,7 @@ pub struct DpopJtiValue {
     pub recorded_at_ms: i64,
 }
 
-const DPOP_JTI_WINDOW_MS: i64 = 300_000;
+const DPOP_JTI_WINDOW_MS: i64 = tranquil_oauth::DPOP_JTI_RETENTION_SECS * 1000;
 
 impl DpopJtiValue {
     pub fn serialize_with_ttl(&self) -> Vec<u8> {
@@ -294,14 +294,6 @@ impl DpopJtiValue {
             DPOP_JTI_SCHEMA_VERSION => postcard::from_bytes(payload).ok(),
             _ => None,
         }
-    }
-
-    pub fn ttl_ms(bytes: &[u8]) -> Option<u64> {
-        if bytes.len() < 8 {
-            return None;
-        }
-        let ttl_bytes: [u8; 8] = bytes[..8].try_into().ok()?;
-        Some(u64::from_be_bytes(ttl_bytes))
     }
 }
 
@@ -544,10 +536,6 @@ pub fn oauth_dpop_jti_key(jti: &str) -> SmallVec<[u8; 128]> {
         .tag(KeyTag::OAUTH_DPOP_JTI)
         .string(jti)
         .build()
-}
-
-pub fn oauth_dpop_jti_prefix() -> SmallVec<[u8; 128]> {
-    KeyBuilder::new().tag(KeyTag::OAUTH_DPOP_JTI).build()
 }
 
 pub fn oauth_2fa_challenge_key(id: &[u8; 16]) -> SmallVec<[u8; 128]> {

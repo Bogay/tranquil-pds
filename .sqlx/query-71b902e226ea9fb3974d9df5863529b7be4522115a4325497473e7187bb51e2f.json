@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                DELETE FROM oauth_dpop_jti\n                WHERE jti IN (\n                    SELECT jti FROM oauth_dpop_jti\n                    WHERE created_at < NOW() - INTERVAL '1 second' * $1\n                    LIMIT $2\n                )\n                ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Float8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "71b902e226ea9fb3974d9df5863529b7be4522115a4325497473e7187bb51e2f"
+}

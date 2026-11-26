@@ -9,6 +9,7 @@ use tranquil_types::{DPoPProofId, JwkThumbprint};
 
 const DPOP_NONCE_VALIDITY_SECS: i64 = 300;
 const DPOP_MAX_AGE_SECS: i64 = 300;
+pub const DPOP_JTI_RETENTION_SECS: i64 = 2 * DPOP_MAX_AGE_SECS;
 
 #[derive(Debug, Clone)]
 pub struct DPoPVerifyResult {
