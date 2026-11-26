@@ -525,7 +525,11 @@ async fn parity_collection_listing() {
     let repost_ns = Nsid::new("app.bsky.feed.repost").unwrap();
     let follow_ns = Nsid::new("app.bsky.graph.follow").unwrap();
 
-    let post_records = vec![(test_rkey("3laaaaaaaaa01"), test_cid(1))];
+    let post_records = vec![
+        (test_rkey("3laaaaaaaaa01"), test_cid(1)),
+        (test_rkey("3laaaaaaaaa05"), test_cid(5)),
+        (test_rkey("3laaaaaaaaa06"), test_cid(6)),
+    ];
     let like_records = vec![(test_rkey("3laaaaaaaaa02"), test_cid(2))];
     let repost_records = vec![(test_rkey("3laaaaaaaaa03"), test_cid(3))];
     let follow_records = vec![(test_rkey("3laaaaaaaaa04"), test_cid(4))];
@@ -567,7 +571,7 @@ async fn parity_collection_listing() {
     let pg_count = f.pg.repo.count_records(pg_uid).await.unwrap();
     let store_count = f.store.repo.count_records(store_uid).await.unwrap();
     assert_eq!(pg_count, store_count, "record count mismatch");
-    assert_eq!(pg_count, 4);
+    assert_eq!(pg_count, 6);
 }
 
 #[tokio::test]

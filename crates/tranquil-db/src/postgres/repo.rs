@@ -670,8 +670,20 @@ impl RepoRepository for PostgresRepoRepository {
     }
 
     async fn list_collections(&self, repo_id: Uuid) -> Result<Vec<Nsid>, DbError> {
+        // The recursive CTE lets us skip reading the whole DB and we can instead
+        // check per collection, which is significantly lighter.
         let rows = sqlx::query_scalar!(
-            "SELECT DISTINCT collection FROM records WHERE repo_id = $1",
+            r#"
+            WITH RECURSIVE c AS (
+                (SELECT collection FROM records WHERE repo_id = $1 ORDER BY collection LIMIT 1)
+                UNION ALL
+                SELECT (SELECT r.collection FROM records r
+                        WHERE r.repo_id = $1 AND r.collection > c.collection
+                        ORDER BY r.collection LIMIT 1)
+                FROM c WHERE c.collection IS NOT NULL
+            )
+            SELECT collection AS "collection!" FROM c WHERE collection IS NOT NULL
+            "#,
             repo_id
         )
         .fetch_all(&self.pool)

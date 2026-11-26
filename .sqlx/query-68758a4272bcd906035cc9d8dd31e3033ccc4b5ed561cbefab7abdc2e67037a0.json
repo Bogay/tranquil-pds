@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            WITH RECURSIVE c AS (\n                (SELECT collection FROM records WHERE repo_id = $1 ORDER BY collection LIMIT 1)\n                UNION ALL\n                SELECT (SELECT r.collection FROM records r\n                        WHERE r.repo_id = $1 AND r.collection > c.collection\n                        ORDER BY r.collection LIMIT 1)\n                FROM c WHERE c.collection IS NOT NULL\n            )\n            SELECT collection AS \"collection!\" FROM c WHERE collection IS NOT NULL\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "collection!",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "68758a4272bcd906035cc9d8dd31e3033ccc4b5ed561cbefab7abdc2e67037a0"
+}
