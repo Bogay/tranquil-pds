@@ -1245,7 +1245,7 @@ impl UserRepository for PostgresUserRepository {
         Ok(())
     }
 
-    async fn get_totp_record(&self, did: &Did) -> Result<Option<TotpRecord>, DbError> {
+    async fn get_totp_record_state(&self, did: &Did) -> Result<Option<TotpRecordState>, DbError> {
         let row = sqlx::query!(
             "SELECT secret_encrypted, encryption_version, verified FROM user_totp WHERE did = $1",
             did.as_str()
@@ -1254,17 +1254,13 @@ impl UserRepository for PostgresUserRepository {
         .await
         .map_err(map_sqlx_error)?;
 
-        Ok(row.map(|r| TotpRecord {
-            secret_encrypted: r.secret_encrypted,
-            encryption_version: r.encryption_version,
-            verified: r.verified,
+        Ok(row.map(|r| {
+            TotpRecordState::from(TotpRecord {
+                secret_encrypted: r.secret_encrypted,
+                encryption_version: r.encryption_version,
+                verified: r.verified,
+            })
         }))
-    }
-
-    async fn get_totp_record_state(&self, did: &Did) -> Result<Option<TotpRecordState>, DbError> {
-        self.get_totp_record(did)
-            .await
-            .map(|opt| opt.map(TotpRecordState::from))
     }
 
     async fn upsert_totp_secret(
@@ -1293,18 +1289,6 @@ impl UserRepository for PostgresUserRepository {
         Ok(())
     }
 
-    async fn set_totp_verified(&self, did: &Did) -> Result<(), DbError> {
-        sqlx::query!(
-            "UPDATE user_totp SET verified = true, last_used = NOW() WHERE did = $1",
-            did.as_str()
-        )
-        .execute(&self.pool)
-        .await
-        .map_err(map_sqlx_error)?;
-
-        Ok(())
-    }
-
     async fn update_totp_last_used(&self, did: &Did) -> Result<(), DbError> {
         sqlx::query!(
             "UPDATE user_totp SET last_used = NOW() WHERE did = $1",
@@ -1313,15 +1297,6 @@ impl UserRepository for PostgresUserRepository {
         .execute(&self.pool)
         .await
         .map_err(map_sqlx_error)?;
-
-        Ok(())
-    }
-
-    async fn delete_totp(&self, did: &Did) -> Result<(), DbError> {
-        sqlx::query!("DELETE FROM user_totp WHERE did = $1", did.as_str())
-            .execute(&self.pool)
-            .await
-            .map_err(map_sqlx_error)?;
 
         Ok(())
     }
@@ -1366,31 +1341,6 @@ impl UserRepository for PostgresUserRepository {
         .map_err(map_sqlx_error)?;
 
         Ok(row.count.unwrap_or(0))
-    }
-
-    async fn delete_backup_codes(&self, did: &Did) -> Result<u64, DbError> {
-        let result = sqlx::query!("DELETE FROM backup_codes WHERE did = $1", did.as_str())
-            .execute(&self.pool)
-            .await
-            .map_err(map_sqlx_error)?;
-
-        Ok(result.rows_affected())
-    }
-
-    async fn insert_backup_codes(&self, did: &Did, code_hashes: &[String]) -> Result<(), DbError> {
-        sqlx::query!(
-            r#"
-            INSERT INTO backup_codes (did, code_hash, created_at)
-            SELECT $1, hash, NOW() FROM UNNEST($2::text[]) AS t(hash)
-            "#,
-            did.as_str(),
-            code_hashes
-        )
-        .execute(&self.pool)
-        .await
-        .map_err(map_sqlx_error)?;
-
-        Ok(())
     }
 
     async fn enable_totp_with_backup_codes(
@@ -3430,25 +3380,6 @@ impl UserRepository for PostgresUserRepository {
             code: r.password_reset_code,
             expires_at: r.password_reset_code_expires_at,
         }))
-    }
-
-    async fn enable_totp_verified(
-        &self,
-        did: &Did,
-        encrypted_secret: &[u8],
-    ) -> Result<(), DbError> {
-        sqlx::query!(
-            r#"INSERT INTO user_totp (did, secret_encrypted, encryption_version, verified, created_at)
-               VALUES ($1, $2, 1, TRUE, NOW())
-               ON CONFLICT (did) DO UPDATE SET secret_encrypted = $2, verified = TRUE"#,
-            did.as_str(),
-            encrypted_secret
-        )
-        .execute(&self.pool)
-        .await
-        .map_err(map_sqlx_error)?;
-
-        Ok(())
     }
 
     async fn set_two_factor_enabled(&self, did: &Did, enabled: bool) -> Result<(), DbError> {

@@ -1,18 +1,10 @@
-use crate::common::{base_url, client, create_account_and_login, get_test_repos, user_id_of};
+use crate::common::{
+    base_url, client, create_account_and_login, enable_totp, get_test_repos, user_id_of,
+};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 use tranquil_db_traits::{CommsChannel, CommsMessageType};
 use tranquil_types::Did;
-
-async fn enable_totp_for_user(did: &str) {
-    let repos = get_test_repos().await;
-    let encrypted = tranquil_pds::auth::encrypt_totp_secret(&[0u8; 20]).unwrap();
-    repos
-        .user
-        .enable_totp_verified(&Did::new(did.to_string()).unwrap(), &encrypted)
-        .await
-        .unwrap();
-}
 
 async fn set_allow_legacy_login(did: &str, allow: bool) {
     let repos = get_test_repos().await;
@@ -83,9 +75,9 @@ async fn get_handle(did: &str) -> String {
 async fn test_legacy_2fa_auth_factor_required() {
     let client = client();
     let base = base_url().await;
-    let (_token, did) = create_account_and_login(&client).await;
+    let (token, did) = create_account_and_login(&client).await;
 
-    enable_totp_for_user(&did).await;
+    enable_totp(&token).await;
     set_allow_legacy_login(&did, true).await;
 
     let handle = get_handle(&did).await;
@@ -117,9 +109,9 @@ async fn test_legacy_2fa_undeliverable_channel_fails_login() {
     let client = client();
     let base = base_url().await;
     let repos = get_test_repos().await;
-    let (_token, did) = create_account_and_login(&client).await;
+    let (token, did) = create_account_and_login(&client).await;
 
-    enable_totp_for_user(&did).await;
+    enable_totp(&token).await;
     set_allow_legacy_login(&did, true).await;
     let parsed_did = Did::new(did.clone()).unwrap();
     repos
@@ -165,9 +157,9 @@ async fn test_legacy_2fa_undeliverable_channel_fails_login() {
 async fn test_legacy_2fa_valid_code_succeeds() {
     let client = client();
     let base = base_url().await;
-    let (_token, did) = create_account_and_login(&client).await;
+    let (token, did) = create_account_and_login(&client).await;
 
-    enable_totp_for_user(&did).await;
+    enable_totp(&token).await;
     set_allow_legacy_login(&did, true).await;
     clear_2fa_challenges_for_user(&did).await;
 
@@ -213,9 +205,9 @@ async fn test_legacy_2fa_valid_code_succeeds() {
 async fn test_legacy_2fa_invalid_code_rejected() {
     let client = client();
     let base = base_url().await;
-    let (_token, did) = create_account_and_login(&client).await;
+    let (token, did) = create_account_and_login(&client).await;
 
-    enable_totp_for_user(&did).await;
+    enable_totp(&token).await;
     set_allow_legacy_login(&did, true).await;
     clear_2fa_challenges_for_user(&did).await;
 
@@ -260,9 +252,9 @@ async fn test_legacy_2fa_invalid_code_rejected() {
 async fn test_legacy_2fa_blocked_when_disabled() {
     let client = client();
     let base = base_url().await;
-    let (_token, did) = create_account_and_login(&client).await;
+    let (token, did) = create_account_and_login(&client).await;
 
-    enable_totp_for_user(&did).await;
+    enable_totp(&token).await;
     set_allow_legacy_login(&did, false).await;
 
     let handle = get_handle(&did).await;
@@ -311,9 +303,9 @@ async fn test_legacy_2fa_no_totp_no_challenge() {
 async fn test_legacy_2fa_code_consumed_after_use() {
     let client = client();
     let base = base_url().await;
-    let (_token, did) = create_account_and_login(&client).await;
+    let (token, did) = create_account_and_login(&client).await;
 
-    enable_totp_for_user(&did).await;
+    enable_totp(&token).await;
     set_allow_legacy_login(&did, true).await;
     clear_2fa_challenges_for_user(&did).await;
 

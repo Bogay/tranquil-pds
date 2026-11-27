@@ -47,7 +47,7 @@ pub async fn create_totp_secret(
         .log_db_err("fetching handle")?
         .ok_or(ApiError::AccountNotFound)?;
 
-    let hostname = &tranquil_config::get().server.hostname;
+    let hostname = tranquil_config::get().server.hostname_without_port();
     let uri = generate_totp_uri(&secret, &handle, hostname);
 
     let qr_code = generate_qr_png_base64(&secret, &handle, hostname).map_err(|e| {

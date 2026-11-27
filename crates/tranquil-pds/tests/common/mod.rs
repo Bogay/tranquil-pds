@@ -1230,6 +1230,70 @@ pub async fn create_admin_account_and_login(client: &Client) -> (String, String)
     create_account_and_login_internal(client, true).await
 }
 
+#[allow(dead_code)]
+pub struct Totp {
+    secret: Vec<u8>,
+    pub backup_codes: Vec<String>,
+}
+
+#[allow(dead_code)]
+impl Totp {
+    pub fn code(&self) -> String {
+        totp_rs::TOTP::new(
+            totp_rs::Algorithm::SHA1,
+            6,
+            1,
+            30,
+            self.secret.clone(),
+            None,
+            String::new(),
+        )
+        .unwrap()
+        .generate_current()
+        .unwrap()
+    }
+}
+
+#[allow(dead_code)]
+pub async fn enable_totp(jwt: &str) -> Totp {
+    let res = client()
+        .post(format!(
+            "{}/xrpc/com.atproto.server.createTotpSecret",
+            base_url().await
+        ))
+        .bearer_auth(jwt)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let created: Value = res.json().await.unwrap();
+    let secret = base32::decode(
+        base32::Alphabet::Rfc4648 { padding: false },
+        created["secret"].as_str().unwrap(),
+    )
+    .unwrap();
+    let pending = Totp {
+        secret,
+        backup_codes: Vec::new(),
+    };
+    let res = client()
+        .post(format!(
+            "{}/xrpc/com.atproto.server.enableTotp",
+            base_url().await
+        ))
+        .bearer_auth(jwt)
+        .json(&json!({ "code": pending.code() }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let enabled: Value = res.json().await.unwrap();
+    Totp {
+        backup_codes: serde_json::from_value(enabled["backupCodes"].clone()).unwrap(),
+        ..pending
+    }
+}
+
 async fn create_account_and_login_internal(client: &Client, make_admin: bool) -> (String, String) {
     let mut last_error = String::new();
     for attempt in 0..3 {

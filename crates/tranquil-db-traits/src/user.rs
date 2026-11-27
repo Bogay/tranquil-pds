@@ -380,8 +380,6 @@ pub trait UserRepository: Send + Sync {
 
     async fn delete_discoverable_challenge(&self, request_key: &str) -> Result<(), DbError>;
 
-    async fn get_totp_record(&self, did: &Did) -> Result<Option<TotpRecord>, DbError>;
-
     async fn get_totp_record_state(&self, did: &Did) -> Result<Option<TotpRecordState>, DbError>;
 
     async fn upsert_totp_secret(
@@ -391,21 +389,13 @@ pub trait UserRepository: Send + Sync {
         encryption_version: i32,
     ) -> Result<(), DbError>;
 
-    async fn set_totp_verified(&self, did: &Did) -> Result<(), DbError>;
-
     async fn update_totp_last_used(&self, did: &Did) -> Result<(), DbError>;
-
-    async fn delete_totp(&self, did: &Did) -> Result<(), DbError>;
 
     async fn get_unused_backup_codes(&self, did: &Did) -> Result<Vec<StoredBackupCode>, DbError>;
 
     async fn mark_backup_code_used(&self, code_id: Uuid) -> Result<bool, DbError>;
 
     async fn count_unused_backup_codes(&self, did: &Did) -> Result<i64, DbError>;
-
-    async fn delete_backup_codes(&self, did: &Did) -> Result<u64, DbError>;
-
-    async fn insert_backup_codes(&self, did: &Did, code_hashes: &[String]) -> Result<(), DbError>;
 
     async fn enable_totp_with_backup_codes(
         &self,
@@ -620,9 +610,6 @@ pub trait UserRepository: Send + Sync {
         &self,
         email: &str,
     ) -> Result<Option<crate::PasswordResetInfo>, DbError>;
-
-    async fn enable_totp_verified(&self, did: &Did, encrypted_secret: &[u8])
-    -> Result<(), DbError>;
 
     async fn set_two_factor_enabled(&self, did: &Did, enabled: bool) -> Result<(), DbError>;
 

@@ -1,8 +1,8 @@
 #![allow(unused_imports)]
 use crate::common::mock_oidc::MockUser;
 use crate::common::{
-    base_url, client, create_account_and_login, get_test_db_pool, get_test_repos, is_store_backend,
-    pds_hostname, setup_mock_oidc,
+    base_url, client, create_account_and_login, enable_totp, get_test_db_pool, get_test_repos,
+    is_store_backend, pds_hostname, setup_mock_oidc,
 };
 use crate::helpers::verify_new_account;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -256,18 +256,6 @@ async fn handle_of(jwt: &str) -> String {
     session["handle"].as_str().unwrap().to_string()
 }
 
-const TOTP_SECRET: [u8; 20] = [0u8; 20];
-
-async fn enable_totp_for_user(did: &str) {
-    let repos = get_test_repos().await;
-    let encrypted = tranquil_pds::auth::encrypt_totp_secret(&TOTP_SECRET).unwrap();
-    repos
-        .user
-        .enable_totp_verified(&Did::new(did.to_string()).unwrap(), &encrypted)
-        .await
-        .unwrap();
-}
-
 async fn create_delegated_account(controller_jwt: &str, prefix: &str) -> (String, String) {
     let suffix = &uuid::Uuid::new_v4().simple().to_string()[..8];
     let res = client()
@@ -326,21 +314,6 @@ async fn par_request_with(
         par_body["request_uri"].as_str().unwrap().to_string(),
         code_verifier,
     )
-}
-
-fn current_totp_code() -> String {
-    totp_rs::TOTP::new(
-        totp_rs::Algorithm::SHA1,
-        6,
-        1,
-        30,
-        TOTP_SECRET.to_vec(),
-        None,
-        String::new(),
-    )
-    .unwrap()
-    .generate_current()
-    .unwrap()
 }
 
 async fn submit_2fa(request_uri: &str, code: &str, trust_device: bool) -> reqwest::Response {
@@ -2138,7 +2111,7 @@ async fn test_password_login_flow() {
         "email 2FA login must issue a token for the account"
     );
 
-    enable_totp_for_user(&did).await;
+    let totp = enable_totp(&jwt).await;
     let (request_uri, verifier) = new_request(&app).await;
     let wrong_password = http
         .post(format!("{}/oauth/authorize", base_url().await))
@@ -2157,7 +2130,7 @@ async fn test_password_login_flow() {
         wrong_password["needs_totp"].is_null() && wrong_password["redirect_uri"].is_null(),
         "a wrong password must not move the login forward: {wrong_password}"
     );
-    assert_first_factor_required(submit_2fa(&request_uri, &current_totp_code(), false).await).await;
+    assert_first_factor_required(submit_2fa(&request_uri, &totp.code(), false).await).await;
     let body = identify(&request_uri, &handle, "Testpass123!").await;
     assert_eq!(
         body["needs_totp"], true,
@@ -2169,8 +2142,7 @@ async fn test_password_login_flow() {
     );
     assert_login_rejected(&request_uri).await;
     assert_wrong_code_rejected(&request_uri).await;
-    let location =
-        redirect_after_code(submit_2fa(&request_uri, &current_totp_code(), false).await).await;
+    let location = redirect_after_code(submit_2fa(&request_uri, &totp.code(), false).await).await;
     assert!(
         location.contains("/oauth/consent"),
         "TOTP login must reach consent, got: {location}"
@@ -2179,6 +2151,39 @@ async fn test_password_login_flow() {
     assert_eq!(
         token["sub"], did,
         "TOTP login must issue a token for the account"
+    );
+}
+
+#[tokio::test]
+async fn test_disabled_totp_login_flow() {
+    let http = client();
+    let (jwt, _) = create_account_and_login(&http).await;
+    let handle = handle_of(&jwt).await;
+    let app = oauth_app("disabled-totp-flow").await;
+    let totp = enable_totp(&jwt).await;
+    let res = http
+        .post(format!(
+            "{}/xrpc/com.atproto.server.disableTotp",
+            base_url().await
+        ))
+        .bearer_auth(&jwt)
+        .json(&json!({ "password": "Testpass123!", "code": totp.backup_codes[0] }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        res.status(),
+        StatusCode::OK,
+        "TOTP must be disabled with the password and a backup code"
+    );
+
+    let (request_uri, _) = new_request(&app).await;
+    let body = identify(&request_uri, &handle, "Testpass123!").await;
+    assert!(
+        body["redirect_uri"]
+            .as_str()
+            .is_some_and(|uri| uri.contains("/oauth/consent")),
+        "a login after disabling TOTP must not ask for a second factor: {body}"
     );
 }
 
@@ -2272,7 +2277,7 @@ async fn test_account_selector_login_flow() {
         "email 2FA selection must issue a token for the account"
     );
 
-    enable_totp_for_user(&did).await;
+    let totp = enable_totp(&jwt).await;
     let (request_uri, verifier) = new_request(&app).await;
     let body: Value = select_account(&request_uri, &did, Some(&device_cookie))
         .await
@@ -2285,8 +2290,7 @@ async fn test_account_selector_login_flow() {
     );
     assert_login_rejected(&request_uri).await;
     assert_wrong_code_rejected(&request_uri).await;
-    let location =
-        redirect_after_code(submit_2fa(&request_uri, &current_totp_code(), false).await).await;
+    let location = redirect_after_code(submit_2fa(&request_uri, &totp.code(), false).await).await;
     assert!(
         location.contains("code="),
         "remembered consent must go straight to a code, got: {location}"
@@ -2302,6 +2306,8 @@ async fn test_account_selector_login_flow() {
 async fn test_passkey_login_flow() {
     let mut alice = create_passkey_user("alice").await;
     let mut bob = create_passkey_user("bob").await;
+    let manage_app = oauth_app("account-manage").await;
+    let alice_jwt = account_manage_token(&manage_app, &mut alice).await;
     let alice_handle = alice.handle.clone();
     let bob_handle = bob.handle.clone();
     let app = oauth_app("passkey-flow").await;
@@ -2364,7 +2370,7 @@ async fn test_passkey_login_flow() {
         "email 2FA passkey login must issue a token for the account"
     );
 
-    enable_totp_for_user(&alice.did).await;
+    let totp = enable_totp(&alice_jwt).await;
     let (request_uri, _) = new_request(&app).await;
     let start = passkey_start(&request_uri, &alice_handle, None).await;
     assert_eq!(
@@ -2372,7 +2378,7 @@ async fn test_passkey_login_flow() {
         StatusCode::OK,
         "starting a passkey login must succeed"
     );
-    assert_first_factor_required(submit_2fa(&request_uri, &current_totp_code(), false).await).await;
+    assert_first_factor_required(submit_2fa(&request_uri, &totp.code(), false).await).await;
     assert_login_rejected(&request_uri).await;
 
     let (request_uri, verifier) = new_request(&app).await;
@@ -2384,8 +2390,7 @@ async fn test_passkey_login_flow() {
     );
     assert_login_rejected(&request_uri).await;
     assert_wrong_code_rejected(&request_uri).await;
-    let location =
-        redirect_after_code(submit_2fa(&request_uri, &current_totp_code(), false).await).await;
+    let location = redirect_after_code(submit_2fa(&request_uri, &totp.code(), false).await).await;
     assert!(
         location.contains("/oauth/consent"),
         "TOTP must lead to consent, got: {location}"
@@ -2398,8 +2403,33 @@ async fn test_passkey_login_flow() {
 }
 
 #[tokio::test]
+async fn test_passkey_account_has_mfa() {
+    let mut lewis = create_passkey_user("lewis").await;
+    let manage_app = oauth_app("account-manage").await;
+    let jwt = account_manage_token(&manage_app, &mut lewis).await;
+    let pref: Value = client()
+        .get(format!(
+            "{}/xrpc/_account.getLegacyLoginPreference",
+            base_url().await
+        ))
+        .bearer_auth(&jwt)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        pref["hasMfa"], true,
+        "a passkey must count as a second factor: {pref}"
+    );
+}
+
+#[tokio::test]
 async fn test_passkey_page_login_flow() {
     let mut alice = create_passkey_user("alice").await;
+    let manage_app = oauth_app("account-manage").await;
+    let alice_jwt = account_manage_token(&manage_app, &mut alice).await;
     let app = oauth_app("passkey-page-flow").await;
 
     let (request_uri, verifier) = new_request(&app).await;
@@ -2455,7 +2485,7 @@ async fn test_passkey_page_login_flow() {
         "email 2FA page login must issue a token for the account"
     );
 
-    enable_totp_for_user(&alice.did).await;
+    let totp = enable_totp(&alice_jwt).await;
     let (request_uri, verifier) = new_request(&app).await;
     identify(&request_uri, &alice.handle, "").await;
     let finish = passkey_page_login(&request_uri, &mut alice).await;
@@ -2465,8 +2495,7 @@ async fn test_passkey_page_login_flow() {
     );
     assert_login_rejected(&request_uri).await;
     assert_wrong_code_rejected(&request_uri).await;
-    let location =
-        redirect_after_code(submit_2fa(&request_uri, &current_totp_code(), false).await).await;
+    let location = redirect_after_code(submit_2fa(&request_uri, &totp.code(), false).await).await;
     assert!(
         location.contains("/oauth/consent"),
         "the correct code must lead to consent for a client not yet approved, got: {location}"
@@ -2481,7 +2510,7 @@ async fn test_passkey_page_login_flow() {
 #[tokio::test]
 async fn test_sso_login_flow() {
     setup_mock_oidc().await;
-    let (_, did) = create_account_and_login(&client()).await;
+    let (jwt, did) = create_account_and_login(&client()).await;
     let subject = format!("sso-flow-{}", uuid::Uuid::new_v4().simple());
     seed_sso_identity(&did, &subject, &format!("{subject}@example.com")).await;
     let app = oauth_app("sso-flow").await;
@@ -2519,7 +2548,7 @@ async fn test_sso_login_flow() {
         "email 2FA SSO login must issue a token for the account"
     );
 
-    enable_totp_for_user(&did).await;
+    let totp = enable_totp(&jwt).await;
     let (request_uri, verifier) = new_request(&app).await;
     let location = sso_callback_location(&request_uri, &subject).await;
     assert!(
@@ -2528,8 +2557,7 @@ async fn test_sso_login_flow() {
     );
     assert_login_rejected(&request_uri).await;
     assert_wrong_code_rejected(&request_uri).await;
-    let location =
-        redirect_after_code(submit_2fa(&request_uri, &current_totp_code(), false).await).await;
+    let location = redirect_after_code(submit_2fa(&request_uri, &totp.code(), false).await).await;
     assert!(
         location.contains("/oauth/consent"),
         "the correct code must lead to consent for a client not yet approved, got: {location}"
@@ -2742,7 +2770,7 @@ async fn test_delegated_login_flow() {
         "the code must be issued for the delegated account"
     );
 
-    enable_totp_for_user(&controller_did).await;
+    let totp = enable_totp(&controller_jwt).await;
     let (request_uri, verifier) = new_request(&app).await;
     let body = delegation_auth(
         &request_uri,
@@ -2769,7 +2797,7 @@ async fn test_delegated_login_flow() {
         wrong["error"], "Invalid TOTP code",
         "the rejection must be for the wrong code"
     );
-    let accepted = delegation_totp(&request_uri, &current_totp_code()).await;
+    let accepted = delegation_totp(&request_uri, &totp.code()).await;
     assert_eq!(
         accepted["success"], true,
         "the controller's TOTP must be accepted: {accepted}"
@@ -2860,7 +2888,7 @@ async fn test_delegated_passkey_login_flow() {
         "email 2FA must issue a token for the delegated account"
     );
 
-    enable_totp_for_user(&bob.did).await;
+    let totp = enable_totp(&bob_jwt).await;
     let (request_uri, _) = new_request(&app).await;
     let start = passkey_start(&request_uri, &bob_handle, Some(&delegated_did)).await;
     assert_eq!(
@@ -2868,7 +2896,7 @@ async fn test_delegated_passkey_login_flow() {
         StatusCode::OK,
         "starting the delegated passkey login must succeed"
     );
-    let early = delegation_totp(&request_uri, &current_totp_code()).await;
+    let early = delegation_totp(&request_uri, &totp.code()).await;
     assert_eq!(
         early["success"], false,
         "the delegation TOTP page must refuse a passkey login that was never finished"
@@ -2896,7 +2924,7 @@ async fn test_delegated_passkey_login_flow() {
         wrong["error"], "Invalid TOTP code",
         "the rejection must be for the wrong code"
     );
-    let accepted = delegation_totp(&request_uri, &current_totp_code()).await;
+    let accepted = delegation_totp(&request_uri, &totp.code()).await;
     assert_eq!(
         accepted["success"], true,
         "the controller's TOTP must be accepted: {accepted}"

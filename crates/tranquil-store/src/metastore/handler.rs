@@ -17,15 +17,14 @@ use tranquil_db_traits::{
     QueuedComms, ReactivatedAccountInfo, RecoverPasskeyAccountInput, RecoverPasskeyAccountResult,
     RefreshSessionResult, RepoIdentity, ReservedSigningKey, ReservedSigningKeyFull,
     ScheduledDeletionAccount, ScopePreference, SequenceNumber, SequencedEvent, SessionId,
-    StoredBackupCode, StoredPasskey, TokenFamilyId, TotpRecord, TotpRecordState, User2faStatus,
-    UserAuthInfo, UserCommsPrefs, UserConfirmSignup, UserDidWebInfo, UserEmailInfo,
-    UserForDeletion, UserForDidDoc, UserForDidDocBuild, UserForPasskeyRecovery,
-    UserForPasskeySetup, UserForRecovery, UserForVerification, UserIdAndHandle,
-    UserIdAndPasswordHash, UserIdHandleEmail, UserInfoForAuth, UserKeyInfo, UserKeyWithId,
-    UserLegacyLoginPref, UserLoginCheck, UserLoginFull, UserLoginInfo, UserPasswordInfo,
-    UserResendVerification, UserResetCodeInfo, UserRow, UserSessionInfo, UserStatus,
-    UserVerificationInfo, UserWithKey, UserWithoutBlocks, ValidatedInviteCode,
-    WebauthnChallengeType,
+    StoredBackupCode, StoredPasskey, TokenFamilyId, TotpRecordState, User2faStatus, UserAuthInfo,
+    UserCommsPrefs, UserConfirmSignup, UserDidWebInfo, UserEmailInfo, UserForDeletion,
+    UserForDidDoc, UserForDidDocBuild, UserForPasskeyRecovery, UserForPasskeySetup,
+    UserForRecovery, UserForVerification, UserIdAndHandle, UserIdAndPasswordHash,
+    UserIdHandleEmail, UserInfoForAuth, UserKeyInfo, UserKeyWithId, UserLegacyLoginPref,
+    UserLoginCheck, UserLoginFull, UserLoginInfo, UserPasswordInfo, UserResendVerification,
+    UserResetCodeInfo, UserRow, UserSessionInfo, UserStatus, UserVerificationInfo, UserWithKey,
+    UserWithoutBlocks, ValidatedInviteCode, WebauthnChallengeType,
 };
 use tranquil_oauth::{
     AuthStage, AuthorizedClientData, DeviceData, RequestData, TokenData, VerifiedClientAuth,
@@ -1327,10 +1326,6 @@ pub enum UserRequest {
         request_key: String,
         tx: Tx<()>,
     },
-    GetTotpRecord {
-        did: Did,
-        tx: Tx<Option<TotpRecord>>,
-    },
     GetTotpRecordState {
         did: Did,
         tx: Tx<Option<TotpRecordState>>,
@@ -1341,15 +1336,7 @@ pub enum UserRequest {
         encryption_version: i32,
         tx: Tx<()>,
     },
-    SetTotpVerified {
-        did: Did,
-        tx: Tx<()>,
-    },
     UpdateTotpLastUsed {
-        did: Did,
-        tx: Tx<()>,
-    },
-    DeleteTotp {
         did: Did,
         tx: Tx<()>,
     },
@@ -1364,15 +1351,6 @@ pub enum UserRequest {
     CountUnusedBackupCodes {
         did: Did,
         tx: Tx<i64>,
-    },
-    DeleteBackupCodes {
-        did: Did,
-        tx: Tx<u64>,
-    },
-    InsertBackupCodes {
-        did: Did,
-        code_hashes: Vec<String>,
-        tx: Tx<()>,
     },
     EnableTotpWithBackupCodes {
         did: Did,
@@ -1609,11 +1587,6 @@ pub enum UserRequest {
         email: String,
         tx: Tx<Option<tranquil_db_traits::PasswordResetInfo>>,
     },
-    EnableTotpVerified {
-        did: Did,
-        encrypted_secret: Vec<u8>,
-        tx: Tx<()>,
-    },
     SetTwoFactorEnabled {
         did: Did,
         enabled: bool,
@@ -1664,16 +1637,11 @@ impl UserRequest {
             | Self::SaveWebauthnChallenge { did, .. }
             | Self::LoadWebauthnChallenge { did, .. }
             | Self::DeleteWebauthnChallenge { did, .. }
-            | Self::GetTotpRecord { did, .. }
             | Self::GetTotpRecordState { did, .. }
             | Self::UpsertTotpSecret { did, .. }
-            | Self::SetTotpVerified { did, .. }
             | Self::UpdateTotpLastUsed { did, .. }
-            | Self::DeleteTotp { did, .. }
             | Self::GetUnusedBackupCodes { did, .. }
             | Self::CountUnusedBackupCodes { did, .. }
-            | Self::DeleteBackupCodes { did, .. }
-            | Self::InsertBackupCodes { did, .. }
             | Self::EnableTotpWithBackupCodes { did, .. }
             | Self::DeleteTotpAndBackupCodes { did, .. }
             | Self::ReplaceBackupCodes { did, .. }
@@ -1729,7 +1697,6 @@ impl UserRequest {
                 ..
             }
             | Self::SetRecoveryToken { did, .. }
-            | Self::EnableTotpVerified { did, .. }
             | Self::SetTwoFactorEnabled { did, .. } => did_to_routing(did),
 
             Self::GetCommsPrefs { user_id, .. }
@@ -5439,9 +5406,6 @@ fn dispatch_user<S: StorageIO + 'static>(state: &HandlerState<S>, req: UserReque
                     .map_err(metastore_to_db),
             );
         }
-        UserRequest::GetTotpRecord { did, tx } => {
-            let _ = tx.send(user.get_totp_record(&did).map_err(metastore_to_db));
-        }
         UserRequest::GetTotpRecordState { did, tx } => {
             let _ = tx.send(user.get_totp_record_state(&did).map_err(metastore_to_db));
         }
@@ -5456,14 +5420,8 @@ fn dispatch_user<S: StorageIO + 'static>(state: &HandlerState<S>, req: UserReque
                     .map_err(metastore_to_db),
             );
         }
-        UserRequest::SetTotpVerified { did, tx } => {
-            let _ = tx.send(user.set_totp_verified(&did).map_err(metastore_to_db));
-        }
         UserRequest::UpdateTotpLastUsed { did, tx } => {
             let _ = tx.send(user.update_totp_last_used(&did).map_err(metastore_to_db));
-        }
-        UserRequest::DeleteTotp { did, tx } => {
-            let _ = tx.send(user.delete_totp(&did).map_err(metastore_to_db));
         }
         UserRequest::GetUnusedBackupCodes { did, tx } => {
             let _ = tx.send(user.get_unused_backup_codes(&did).map_err(metastore_to_db));
@@ -5474,19 +5432,6 @@ fn dispatch_user<S: StorageIO + 'static>(state: &HandlerState<S>, req: UserReque
         UserRequest::CountUnusedBackupCodes { did, tx } => {
             let _ = tx.send(
                 user.count_unused_backup_codes(&did)
-                    .map_err(metastore_to_db),
-            );
-        }
-        UserRequest::DeleteBackupCodes { did, tx } => {
-            let _ = tx.send(user.delete_backup_codes(&did).map_err(metastore_to_db));
-        }
-        UserRequest::InsertBackupCodes {
-            did,
-            code_hashes,
-            tx,
-        } => {
-            let _ = tx.send(
-                user.insert_backup_codes(&did, &code_hashes)
                     .map_err(metastore_to_db),
             );
         }
@@ -5885,16 +5830,6 @@ fn dispatch_user<S: StorageIO + 'static>(state: &HandlerState<S>, req: UserReque
         UserRequest::GetPasswordResetInfo { email, tx } => {
             let _ = tx.send(
                 user.get_password_reset_info(&email)
-                    .map_err(metastore_to_db),
-            );
-        }
-        UserRequest::EnableTotpVerified {
-            did,
-            encrypted_secret,
-            tx,
-        } => {
-            let _ = tx.send(
-                user.enable_totp_verified(&did, &encrypted_secret)
                     .map_err(metastore_to_db),
             );
         }

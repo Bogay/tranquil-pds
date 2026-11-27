@@ -17,14 +17,14 @@ use tranquil_db_traits::{
     RecoverPasskeyAccountInput, RecoverPasskeyAccountResult, RepoAccountInfo, RepoIdentity,
     RepoInfo, RepoListItem, RepoWithoutRev, ReservedSigningKey, ReservedSigningKeyFull,
     ScheduledDeletionAccount, ScopePreference, SequenceNumber, SequencedEvent, StoredBackupCode,
-    StoredPasskey, TokenFamilyId, TotpRecord, TotpRecordState, User2faStatus, UserAuthInfo,
-    UserCommsPrefs, UserConfirmSignup, UserDidWebInfo, UserEmailInfo, UserForDeletion,
-    UserForDidDoc, UserForDidDocBuild, UserForPasskeyRecovery, UserForPasskeySetup,
-    UserForRecovery, UserForVerification, UserIdAndHandle, UserIdAndPasswordHash,
-    UserIdHandleEmail, UserInfoForAuth, UserKeyInfo, UserKeyWithId, UserLegacyLoginPref,
-    UserLoginCheck, UserLoginFull, UserLoginInfo, UserPasswordInfo, UserResendVerification,
-    UserResetCodeInfo, UserRow, UserSessionInfo, UserStatus, UserVerificationInfo, UserWithKey,
-    UserWithoutBlocks, ValidatedInviteCode, WebauthnChallengeType,
+    StoredPasskey, TokenFamilyId, TotpRecordState, User2faStatus, UserAuthInfo, UserCommsPrefs,
+    UserConfirmSignup, UserDidWebInfo, UserEmailInfo, UserForDeletion, UserForDidDoc,
+    UserForDidDocBuild, UserForPasskeyRecovery, UserForPasskeySetup, UserForRecovery,
+    UserForVerification, UserIdAndHandle, UserIdAndPasswordHash, UserIdHandleEmail,
+    UserInfoForAuth, UserKeyInfo, UserKeyWithId, UserLegacyLoginPref, UserLoginCheck,
+    UserLoginFull, UserLoginInfo, UserPasswordInfo, UserResendVerification, UserResetCodeInfo,
+    UserRow, UserSessionInfo, UserStatus, UserVerificationInfo, UserWithKey, UserWithoutBlocks,
+    ValidatedInviteCode, WebauthnChallengeType,
 };
 use tranquil_oauth::{
     AuthStage, AuthorizedClientData, DeviceData, RequestData, TokenData, VerifiedClientAuth,
@@ -4220,16 +4220,6 @@ impl<S: StorageIO + 'static> tranquil_db_traits::UserRepository for MetastoreCli
         recv(rx).await
     }
 
-    async fn get_totp_record(&self, did: &Did) -> Result<Option<TotpRecord>, DbError> {
-        let (tx, rx) = oneshot::channel();
-        self.pool
-            .send(MetastoreRequest::User(UserRequest::GetTotpRecord {
-                did: did.clone(),
-                tx,
-            }))?;
-        recv(rx).await
-    }
-
     async fn get_totp_record_state(&self, did: &Did) -> Result<Option<TotpRecordState>, DbError> {
         let (tx, rx) = oneshot::channel();
         self.pool
@@ -4257,30 +4247,10 @@ impl<S: StorageIO + 'static> tranquil_db_traits::UserRepository for MetastoreCli
         recv(rx).await
     }
 
-    async fn set_totp_verified(&self, did: &Did) -> Result<(), DbError> {
-        let (tx, rx) = oneshot::channel();
-        self.pool
-            .send(MetastoreRequest::User(UserRequest::SetTotpVerified {
-                did: did.clone(),
-                tx,
-            }))?;
-        recv(rx).await
-    }
-
     async fn update_totp_last_used(&self, did: &Did) -> Result<(), DbError> {
         let (tx, rx) = oneshot::channel();
         self.pool
             .send(MetastoreRequest::User(UserRequest::UpdateTotpLastUsed {
-                did: did.clone(),
-                tx,
-            }))?;
-        recv(rx).await
-    }
-
-    async fn delete_totp(&self, did: &Did) -> Result<(), DbError> {
-        let (tx, rx) = oneshot::channel();
-        self.pool
-            .send(MetastoreRequest::User(UserRequest::DeleteTotp {
                 did: did.clone(),
                 tx,
             }))?;
@@ -4315,27 +4285,6 @@ impl<S: StorageIO + 'static> tranquil_db_traits::UserRepository for MetastoreCli
                 tx,
             },
         ))?;
-        recv(rx).await
-    }
-
-    async fn delete_backup_codes(&self, did: &Did) -> Result<u64, DbError> {
-        let (tx, rx) = oneshot::channel();
-        self.pool
-            .send(MetastoreRequest::User(UserRequest::DeleteBackupCodes {
-                did: did.clone(),
-                tx,
-            }))?;
-        recv(rx).await
-    }
-
-    async fn insert_backup_codes(&self, did: &Did, code_hashes: &[String]) -> Result<(), DbError> {
-        let (tx, rx) = oneshot::channel();
-        self.pool
-            .send(MetastoreRequest::User(UserRequest::InsertBackupCodes {
-                did: did.clone(),
-                code_hashes: code_hashes.to_vec(),
-                tx,
-            }))?;
         recv(rx).await
     }
 
@@ -5011,21 +4960,6 @@ impl<S: StorageIO + 'static> tranquil_db_traits::UserRepository for MetastoreCli
         self.pool
             .send(MetastoreRequest::User(UserRequest::GetPasswordResetInfo {
                 email: email.to_owned(),
-                tx,
-            }))?;
-        recv(rx).await
-    }
-
-    async fn enable_totp_verified(
-        &self,
-        did: &Did,
-        encrypted_secret: &[u8],
-    ) -> Result<(), DbError> {
-        let (tx, rx) = oneshot::channel();
-        self.pool
-            .send(MetastoreRequest::User(UserRequest::EnableTotpVerified {
-                did: did.clone(),
-                encrypted_secret: encrypted_secret.to_vec(),
                 tx,
             }))?;
         recv(rx).await

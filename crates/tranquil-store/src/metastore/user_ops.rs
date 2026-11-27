@@ -1248,9 +1248,7 @@ impl UserOps {
     }
 
     pub fn has_totp_enabled(&self, did: &Did) -> Result<bool, MetastoreError> {
-        Ok(self
-            .load_user_by_did(did.as_str())?
-            .is_some_and(|v| v.totp_enabled))
+        Ok(self.get_totp_record(did)?.is_some_and(|r| r.verified))
     }
 
     pub fn has_passkeys(&self, did: &Did) -> Result<bool, MetastoreError> {
@@ -1607,41 +1605,6 @@ impl UserOps {
             .map_err(MetastoreError::Fjall)
     }
 
-    pub fn set_totp_verified(&self, did: &Did) -> Result<(), MetastoreError> {
-        let user_hash = self.resolve_hash(did.as_str());
-        let key = totp_key(user_hash);
-
-        let mut val = match point_lookup(
-            &self.users,
-            key.as_slice(),
-            TotpValue::deserialize,
-            "corrupt totp value",
-        )? {
-            Some(v) => v,
-            None => return Ok(()),
-        };
-
-        val.verified = true;
-
-        let mut batch = self.db.batch();
-        batch.insert(&self.users, key.as_slice(), val.serialize());
-
-        let mut user = match self.load_user(user_hash)? {
-            Some(u) => u,
-            None => {
-                batch.commit().map_err(MetastoreError::Fjall)?;
-                return Ok(());
-            }
-        };
-        user.totp_enabled = true;
-        batch.insert(
-            &self.users,
-            user_primary_key(user_hash).as_slice(),
-            user.serialize(),
-        );
-        batch.commit().map_err(MetastoreError::Fjall)
-    }
-
     pub fn update_totp_last_used(&self, did: &Did) -> Result<(), MetastoreError> {
         let user_hash = self.resolve_hash(did.as_str());
         let key = totp_key(user_hash);
@@ -1659,25 +1622,6 @@ impl UserOps {
         self.users
             .insert(key.as_slice(), val.serialize())
             .map_err(MetastoreError::Fjall)
-    }
-
-    pub fn delete_totp(&self, did: &Did) -> Result<(), MetastoreError> {
-        let user_hash = self.resolve_hash(did.as_str());
-        let key = totp_key(user_hash);
-
-        let mut batch = self.db.batch();
-        batch.remove(&self.users, key.as_slice());
-
-        if let Some(mut user) = self.load_user(user_hash)? {
-            user.totp_enabled = false;
-            batch.insert(
-                &self.users,
-                user_primary_key(user_hash).as_slice(),
-                user.serialize(),
-            );
-        }
-
-        batch.commit().map_err(MetastoreError::Fjall)
     }
 
     pub fn get_unused_backup_codes(
@@ -1763,33 +1707,6 @@ impl UserOps {
             })
     }
 
-    pub fn delete_backup_codes(&self, did: &Did) -> Result<u64, MetastoreError> {
-        let user_hash = self.resolve_hash(did.as_str());
-        let prefix = backup_code_prefix(user_hash);
-
-        let keys: Vec<Vec<u8>> = self
-            .users
-            .prefix(prefix.as_slice())
-            .filter_map(|guard| {
-                let (key_bytes, _) = guard.into_inner().ok()?;
-                Some(key_bytes.to_vec())
-            })
-            .collect();
-
-        let count = u64::try_from(keys.len()).unwrap_or(u64::MAX);
-        match count {
-            0 => Ok(0),
-            _ => {
-                let mut batch = self.db.batch();
-                keys.iter().for_each(|key| {
-                    batch.remove(&self.users, key);
-                });
-                batch.commit().map_err(MetastoreError::Fjall)?;
-                Ok(count)
-            }
-        }
-    }
-
     fn insert_backup_codes_batch(
         &self,
         batch: &mut fjall::OwnedWriteBatch,
@@ -1811,28 +1728,28 @@ impl UserOps {
         });
     }
 
-    pub fn insert_backup_codes(
-        &self,
-        did: &Did,
-        code_hashes: &[String],
-    ) -> Result<(), MetastoreError> {
-        let user_hash = self.resolve_hash(did.as_str());
-        let mut batch = self.db.batch();
-        self.insert_backup_codes_batch(&mut batch, user_hash, code_hashes);
-        batch.commit().map_err(MetastoreError::Fjall)
-    }
-
     pub fn enable_totp_with_backup_codes(
         &self,
         did: &Did,
         code_hashes: &[String],
     ) -> Result<(), MetastoreError> {
         let user_hash = self.resolve_hash(did.as_str());
+        let key = totp_key(user_hash);
         let mut batch = self.db.batch();
+
+        if let Some(mut val) = point_lookup(
+            &self.users,
+            key.as_slice(),
+            TotpValue::deserialize,
+            "corrupt totp value",
+        )? {
+            val.verified = true;
+            val.last_used_at_ms = Some(Utc::now().timestamp_millis());
+            batch.insert(&self.users, key.as_slice(), val.serialize());
+        }
 
         if let Some(mut user) = self.load_user(user_hash)? {
             user.totp_enabled = true;
-            user.two_factor_enabled = true;
             batch.insert(
                 &self.users,
                 user_primary_key(user_hash).as_slice(),
@@ -1840,6 +1757,11 @@ impl UserOps {
             );
         }
 
+        delete_all_by_prefix(
+            &self.users,
+            &mut batch,
+            backup_code_prefix(user_hash).as_slice(),
+        )?;
         self.insert_backup_codes_batch(&mut batch, user_hash, code_hashes);
         batch.commit().map_err(MetastoreError::Fjall)
     }
@@ -1857,6 +1779,7 @@ impl UserOps {
 
         if let Some(mut user) = self.load_user(user_hash)? {
             user.totp_enabled = false;
+            user.two_factor_enabled = false;
             batch.insert(
                 &self.users,
                 user_primary_key(user_hash).as_slice(),
@@ -1903,7 +1826,7 @@ impl UserOps {
                     channel_verification: Self::channel_verification(&v),
                     migrated_to_pds: v.migrated_to_pds.clone(),
                     migrated_at: v.migrated_at_ms.and_then(DateTime::from_timestamp_millis),
-                    totp_enabled: v.totp_enabled,
+                    totp_enabled: self.has_totp_enabled(did)?,
                     email_2fa_enabled: v.email_2fa_enabled,
                 })
             })
@@ -1914,12 +1837,14 @@ impl UserOps {
         &self,
         did: &Did,
     ) -> Result<Option<UserLegacyLoginPref>, MetastoreError> {
-        Ok(self
-            .load_user_by_did(did.as_str())?
-            .map(|v| UserLegacyLoginPref {
-                allow_legacy_login: v.allow_legacy_login,
-                has_mfa: v.two_factor_enabled || v.totp_enabled,
-            }))
+        self.load_user_by_did(did.as_str())?
+            .map(|v| {
+                Ok(UserLegacyLoginPref {
+                    allow_legacy_login: v.allow_legacy_login,
+                    has_mfa: self.has_totp_enabled(did)? || self.has_passkeys(did)?,
+                })
+            })
+            .transpose()
     }
 
     pub fn update_legacy_login(&self, did: &Did, allow: bool) -> Result<bool, MetastoreError> {
@@ -1953,10 +1878,12 @@ impl UserOps {
     ) -> Result<Option<UserLoginFull>, MetastoreError> {
         self.load_by_identifier(identifier)?
             .map(|v| {
+                let did = Did::new(v.did.clone())
+                    .map_err(|_| MetastoreError::CorruptData("invalid user did"))?;
+                let totp_enabled = self.has_totp_enabled(&did)?;
                 Ok(UserLoginFull {
                     id: v.id,
-                    did: Did::new(v.did.clone())
-                        .map_err(|_| MetastoreError::CorruptData("invalid user did"))?,
+                    did,
                     handle: Handle::new(v.handle.clone())
                         .map_err(|_| MetastoreError::CorruptData("invalid user handle"))?,
                     password_hash: v.password_hash.clone().map(PasswordHash::new),
@@ -1971,7 +1898,7 @@ impl UserOps {
                     preferred_comms_channel: Self::comms_channel(&v),
                     key_bytes: v.key_bytes.clone(),
                     encryption_version: Some(v.encryption_version),
-                    totp_enabled: v.totp_enabled,
+                    totp_enabled,
                     email_2fa_enabled: v.email_2fa_enabled,
                 })
             })
@@ -3250,36 +3177,6 @@ impl UserOps {
             code: reset_code.as_ref().map(|rc| rc.code.clone()),
             expires_at: reset_code.and_then(|rc| DateTime::from_timestamp_millis(rc.expires_at_ms)),
         }))
-    }
-
-    pub fn enable_totp_verified(
-        &self,
-        did: &Did,
-        encrypted_secret: &[u8],
-    ) -> Result<(), MetastoreError> {
-        let user_hash = self.resolve_hash(did.as_str());
-        let key = totp_key(user_hash);
-
-        let value = TotpValue {
-            secret_encrypted: encrypted_secret.to_vec(),
-            encryption_version: 1,
-            verified: true,
-            last_used_at_ms: None,
-        };
-
-        let mut batch = self.db.batch();
-        batch.insert(&self.users, key.as_slice(), value.serialize());
-
-        if let Some(mut user) = self.load_user(user_hash)? {
-            user.totp_enabled = true;
-            batch.insert(
-                &self.users,
-                user_primary_key(user_hash).as_slice(),
-                user.serialize(),
-            );
-        }
-
-        batch.commit().map_err(MetastoreError::Fjall)
     }
 
     pub fn set_two_factor_enabled(&self, did: &Did, enabled: bool) -> Result<(), MetastoreError> {
