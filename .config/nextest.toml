@@ -61,6 +61,10 @@ filter = "package(tranquil-signal) and test(/^tests::/)"
 test-group = "serial-env-tests"
 
 [[profile.default.overrides]]
+filter = "binary(it) and test(/^block_gc::/)"
+test-group = "serial-env-tests"
+
+[[profile.default.overrides]]
 filter = "binary(it) and test(/^whole_story::/)"
 test-group = "heavy-load-tests"
 
@@ -110,6 +114,10 @@ test-group = "serial-env-tests"
 
 [[profile.ci.overrides]]
 filter = "package(tranquil-signal) and test(/^tests::/)"
+test-group = "serial-env-tests"
+
+[[profile.ci.overrides]]
+filter = "binary(it) and test(/^block_gc::/)"
 test-group = "serial-env-tests"
 
 [[profile.ci.overrides]]

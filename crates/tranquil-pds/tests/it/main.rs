@@ -18,6 +18,7 @@ mod admin_stats;
 mod apple_sso_unit;
 mod auth_extractor;
 mod banned_words;
+mod block_gc;
 mod cache_policy;
 mod car_export_detects_corruption;
 mod change_password;

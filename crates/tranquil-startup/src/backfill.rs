@@ -87,7 +87,7 @@ pub async fn backfill_repo_rev(repo_repo: Arc<dyn RepoRepository>, block_store: 
     info!(success, failed, "Completed repo_rev backfill");
 }
 
-async fn write_repo_user_blocks(
+pub async fn write_repo_user_blocks(
     repo_repo: &dyn RepoRepository,
     block_store: &AnyBlockStore,
     user_id: uuid::Uuid,
