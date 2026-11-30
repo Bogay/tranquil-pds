@@ -118,6 +118,7 @@ We currently don't have a shared space to chat and organize Tranquil things, but
 - [Cove Town](https://pds.cove.town)
 - [ebil pds](https://pds.ebil.club)
 - [File Orbit](https://pds.fileorbit.cloud)
+- [ollie.earth](https://pds.ollie.earth)
 - Your instance here!! Don't be a stranger.
 
 ### Special thanks
