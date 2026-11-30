@@ -4,7 +4,7 @@ use std::fmt;
 use std::ops::Deref;
 use std::str::FromStr;
 
-use crate::Did;
+use crate::{Did, Nsid, Rkey};
 
 pub const SPACE_URI_PREFIX: &str = "at:space/";
 
@@ -35,6 +35,15 @@ pub struct SpaceRef {
     skey: Skey,
 }
 
+/// `at:space/{spaceDid}/{spaceType}/{skey}/{authorDid}/{collection}/{rkey}`
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct SpaceRecordUri {
+    space: SpaceRef,
+    author: Did,
+    collection: Nsid,
+    rkey: Rkey,
+}
+
 impl SpaceRef {
     pub fn new(space_did: Did, space_type: SpaceType, skey: Skey) -> Self {
         Self {
@@ -63,6 +72,56 @@ impl SpaceRef {
 
     pub fn skey(&self) -> &Skey {
         &self.skey
+    }
+
+    pub fn record_uri(&self, author: Did, collection: Nsid, rkey: Rkey) -> SpaceRecordUri {
+        SpaceRecordUri::new(self.clone(), author, collection, rkey)
+    }
+}
+
+impl SpaceRecordUri {
+    pub fn new(space: SpaceRef, author: Did, collection: Nsid, rkey: Rkey) -> Self {
+        Self {
+            space,
+            author,
+            collection,
+            rkey,
+        }
+    }
+
+    pub fn parse(s: &str) -> Result<Self, SpaceUriError> {
+        let parsed = match path_segments(s)?.as_slice() {
+            [space_did, space_type, skey, author, collection, rkey] => {
+                parse_space(space_did, space_type, skey).and_then(|space| {
+                    Ok(Self {
+                        space,
+                        author: Did::new(*author).map_err(|_| SpaceUriErrorKind::AuthorDid)?,
+                        collection: Nsid::new(*collection)
+                            .map_err(|_| SpaceUriErrorKind::Collection)?,
+                        rkey: Rkey::new(*rkey).map_err(|_| SpaceUriErrorKind::Rkey)?,
+                    })
+                })
+            }
+            _ => Err(SpaceUriErrorKind::SegmentCount),
+        };
+
+        parsed.map_err(|kind| SpaceUriError::new(s, kind))
+    }
+
+    pub fn space(&self) -> &SpaceRef {
+        &self.space
+    }
+
+    pub fn author(&self) -> &Did {
+        &self.author
+    }
+
+    pub fn collection(&self) -> &Nsid {
+        &self.collection
+    }
+
+    pub fn rkey(&self) -> &Rkey {
+        &self.rkey
     }
 }
 
@@ -107,7 +166,25 @@ impl fmt::Display for SpaceRef {
     }
 }
 
+impl fmt::Display for SpaceRecordUri {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{}/{}/{}/{}",
+            self.space, self.author, self.collection, self.rkey
+        )
+    }
+}
+
 impl FromStr for SpaceRef {
+    type Err = SpaceUriError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::parse(s)
+    }
+}
+
+impl FromStr for SpaceRecordUri {
     type Err = SpaceUriError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
@@ -124,6 +201,9 @@ pub enum SpaceUriErrorKind {
     SpaceDid,
     SpaceType,
     Skey,
+    AuthorDid,
+    Collection,
+    Rkey,
 }
 
 impl fmt::Display for SpaceUriErrorKind {
@@ -136,6 +216,9 @@ impl fmt::Display for SpaceUriErrorKind {
             Self::SpaceDid => "space must be a DID",
             Self::SpaceType => "space type must be an NSID",
             Self::Skey => "invalid space key",
+            Self::AuthorDid => "author must be a DID",
+            Self::Collection => "collection must be an NSID",
+            Self::Rkey => "invalid record key",
         })
     }
 }
@@ -169,11 +252,19 @@ mod tests {
     use super::*;
 
     const SPACE: &str = "at:space/did:plc:asdf123/com.example.group/default";
+    const RECORD: &str = "at:space/did:plc:asdf123/com.example.group/default/did:plc:user1/com.atproto.feed.post/abc123";
 
     fn kind_as_ref(uri: &str) -> SpaceUriErrorKind {
         SpaceRef::parse(uri)
             .err()
             .unwrap_or_else(|| panic!("{uri} parsed as a space ref"))
+            .kind()
+    }
+
+    fn kind_as_record(uri: &str) -> SpaceUriErrorKind {
+        SpaceRecordUri::parse(uri)
+            .err()
+            .unwrap_or_else(|| panic!("{uri} parsed as a space record URI"))
             .kind()
     }
 
@@ -184,6 +275,50 @@ mod tests {
         assert_eq!(space.space_did(), "did:plc:asdf123");
         assert_eq!(space.space_type(), "com.example.group");
         assert_eq!(space.skey(), "default");
+    }
+
+    #[test]
+    fn reads_the_parts_of_a_record_uri() {
+        let record = SpaceRecordUri::parse(RECORD).unwrap();
+
+        assert_eq!(record.space().space_did(), "did:plc:asdf123");
+        assert_eq!(record.space().space_type(), "com.example.group");
+        assert_eq!(record.space().skey(), "default");
+        assert_eq!(record.author(), "did:plc:user1");
+        assert_eq!(record.collection(), "com.atproto.feed.post");
+        assert_eq!(record.rkey(), "abc123");
+    }
+
+    #[test]
+    fn round_trips_through_display() {
+        assert_eq!(SpaceRef::parse(SPACE).unwrap().to_string(), SPACE);
+        assert_eq!(SpaceRecordUri::parse(RECORD).unwrap().to_string(), RECORD);
+    }
+
+    #[test]
+    fn finds_the_space_a_record_belongs_to() {
+        let record = SpaceRecordUri::parse(RECORD).unwrap();
+
+        assert_eq!(record.space(), &SpaceRef::parse(SPACE).unwrap());
+        assert_eq!(record.space().to_string(), SPACE);
+    }
+
+    #[test]
+    fn builds_the_uri_of_a_record_in_the_space() {
+        let record = SpaceRef::parse(SPACE).unwrap().record_uri(
+            Did::new("did:plc:user1").unwrap(),
+            Nsid::new("com.atproto.feed.post").unwrap(),
+            Rkey::new("abc123").unwrap(),
+        );
+
+        assert_eq!(record.to_string(), RECORD);
+        assert_eq!(record, SpaceRecordUri::parse(RECORD).unwrap());
+    }
+
+    #[test]
+    fn a_space_ref_is_not_a_record_uri_and_back() {
+        assert_eq!(kind_as_ref(RECORD), SpaceUriErrorKind::SegmentCount);
+        assert_eq!(kind_as_record(SPACE), SpaceUriErrorKind::SegmentCount);
     }
 
     #[test]
