@@ -209,6 +209,9 @@ macro_rules! validated_string_newtype {
     };
 }
 
+mod space;
+pub use space::{Skey, SkeyError, SpaceType, SpaceTypeError};
+
 validated_string_newtype! {
     pub struct Did;
     error = DidError;
