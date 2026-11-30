@@ -192,6 +192,34 @@ impl FromStr for SpaceRecordUri {
     }
 }
 
+impl Serialize for SpaceRef {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for SpaceRef {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(deserializer)?;
+
+        Self::parse(&s).map_err(serde::de::Error::custom)
+    }
+}
+
+impl Serialize for SpaceRecordUri {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for SpaceRecordUri {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(deserializer)?;
+
+        Self::parse(&s).map_err(serde::de::Error::custom)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SpaceUriErrorKind {
     TooLong,
@@ -357,5 +385,24 @@ mod tests {
         for invalid in ["", ".", "..", "%%%", "a/b"] {
             assert!(Skey::new(invalid).is_err(), "{invalid:?}");
         }
+    }
+
+    #[test]
+    fn serde_goes_through_the_string_form() {
+        let space = SpaceRef::parse(SPACE).unwrap();
+        let json = serde_json::to_string(&space).unwrap();
+        assert_eq!(json, format!("\"{SPACE}\""));
+        assert_eq!(serde_json::from_str::<SpaceRef>(&json).unwrap(), space);
+
+        let record = SpaceRecordUri::parse(RECORD).unwrap();
+        let json = serde_json::to_string(&record).unwrap();
+        assert_eq!(json, format!("\"{RECORD}\""));
+        assert_eq!(
+            serde_json::from_str::<SpaceRecordUri>(&json).unwrap(),
+            record
+        );
+
+        assert!(serde_json::from_str::<SpaceRef>(&format!("\"{RECORD}\"")).is_err());
+        assert!(serde_json::from_str::<SpaceRecordUri>(&format!("\"{SPACE}#/frag\"")).is_err());
     }
 }
