@@ -210,7 +210,10 @@ macro_rules! validated_string_newtype {
 }
 
 mod space;
-pub use space::{Skey, SkeyError, SpaceType, SpaceTypeError};
+pub use space::{
+    SPACE_URI_PREFIX, Skey, SkeyError, SpaceRef, SpaceType, SpaceTypeError, SpaceUriError,
+    SpaceUriErrorKind,
+};
 
 validated_string_newtype! {
     pub struct Did;
