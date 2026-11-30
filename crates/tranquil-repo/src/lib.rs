@@ -10,6 +10,42 @@ use sqlx::types::chrono::{DateTime, Utc};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
+// When importing a large repo, including all blocks in a single statement
+// exceeds the Postgres message size limit (1 GiB), resulting in an error.
+// Therefore, the arrays are split into chunks of an appropriate size.
+const PUT_MANY_CHUNK_BLOCKS: usize = 10_000;
+const PUT_MANY_CHUNK_BYTES: usize = 64 * 1024 * 1024;
+
+// Each chunk takes as many blocks as possible while their total size stays
+// within PUT_MANY_CHUNK_BYTES, up to PUT_MANY_CHUNK_BLOCKS blocks.
+// A block larger than PUT_MANY_CHUNK_BYTES gets a chunk of its own.
+fn chunks_by_size<T>(
+    items: &[T],
+    size: impl Fn(&T) -> usize,
+    max_items: usize,
+    max_bytes: usize,
+) -> impl Iterator<Item = &[T]> {
+    let mut rest = items;
+    std::iter::from_fn(move || {
+        if rest.is_empty() {
+            return None;
+        }
+        let mut bytes = 0;
+        let len = rest
+            .iter()
+            .take(max_items)
+            .take_while(|item| {
+                bytes += size(item);
+                bytes <= max_bytes
+            })
+            .count()
+            .max(1);
+        let (chunk, tail) = rest.split_at(len);
+        rest = tail;
+        Some(chunk)
+    })
+}
+
 #[derive(Clone)]
 pub struct PostgresBlockStore {
     pool: PgPool,
@@ -126,21 +162,28 @@ impl BlockStore for PostgresBlockStore {
         if blocks.is_empty() {
             return Ok(());
         }
-        let cids: Vec<Vec<u8>> = blocks.iter().map(|(cid, _)| cid.to_bytes()).collect();
-        let data: Vec<&[u8]> = blocks.iter().map(|(_, d)| d.as_ref()).collect();
-        sqlx::query!(
-            r#"
+        for chunk in chunks_by_size(
+            &blocks,
+            |(_, d)| d.len(),
+            PUT_MANY_CHUNK_BLOCKS,
+            PUT_MANY_CHUNK_BYTES,
+        ) {
+            let cids: Vec<Vec<u8>> = chunk.iter().map(|(cid, _)| cid.to_bytes()).collect();
+            let data: Vec<&[u8]> = chunk.iter().map(|(_, d)| d.as_ref()).collect();
+            sqlx::query!(
+                r#"
             INSERT INTO blocks (cid, data)
             SELECT DISTINCT ON (cid) cid, data
             FROM UNNEST($1::bytea[], $2::bytea[]) AS t(cid, data)
             ON CONFLICT (cid) DO UPDATE SET created_at = NOW()
             "#,
-            &cids,
-            &data as &[&[u8]]
-        )
-        .execute(&self.pool)
-        .await
-        .map_err(RepoError::storage)?;
+                &cids,
+                &data as &[&[u8]]
+            )
+            .execute(&self.pool)
+            .await
+            .map_err(RepoError::storage)?;
+        }
         Ok(())
     }
 
@@ -286,5 +329,36 @@ impl<S: BlockStore + Sync> BlockStore for TrackingBlockStore<S> {
     async fn apply_commit(&self, commit: CommitData) -> Result<(), RepoError> {
         self.put_many(commit.blocks).await?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::chunks_by_size;
+
+    fn lens(sizes: &[usize], max_items: usize, max_bytes: usize) -> Vec<usize> {
+        chunks_by_size(sizes, |s| *s, max_items, max_bytes)
+            .map(<[usize]>::len)
+            .collect()
+    }
+
+    #[test]
+    fn splits_on_item_count() {
+        assert_eq!(lens(&[1; 7], 3, 100), vec![3, 3, 1]);
+    }
+
+    #[test]
+    fn splits_on_byte_size() {
+        assert_eq!(lens(&[40, 40, 40, 40], 10, 100), vec![2, 2]);
+    }
+
+    #[test]
+    fn oversized_item_gets_its_own_chunk() {
+        assert_eq!(lens(&[10, 500, 10], 10, 100), vec![1, 1, 1]);
+    }
+
+    #[test]
+    fn empty_input_yields_nothing() {
+        assert_eq!(lens(&[], 10, 100), Vec::<usize>::new());
     }
 }
