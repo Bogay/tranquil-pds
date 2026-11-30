@@ -278,6 +278,12 @@ impl SpaceUriError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::AtUri;
+
+    // Test cases ported from bluesky-social/atproto packages/syntax
+    // (tests/aturi-string.test.ts and tests/aturi.test.ts) on permissioned-data-stacked.
+    // We're strict only, and we refuse fragments, so upstream's loose cases and
+    // `#/frag` case are expected to fail here.
 
     const SPACE: &str = "at:space/did:plc:asdf123/com.example.group/default";
     const RECORD: &str = "at:space/did:plc:asdf123/com.example.group/default/did:plc:user1/com.atproto.feed.post/abc123";
@@ -294,6 +300,11 @@ mod tests {
             .err()
             .unwrap_or_else(|| panic!("{uri} parsed as a space record URI"))
             .kind()
+    }
+
+    fn assert_rejected_everywhere(uri: &str) {
+        kind_as_ref(uri);
+        kind_as_record(uri);
     }
 
     #[test]
@@ -350,6 +361,97 @@ mod tests {
     }
 
     #[test]
+    fn rejects_a_public_at_uri() {
+        let public = "at://did:plc:asdf123/com.atproto.feed.post/abc";
+
+        assert_eq!(kind_as_ref(public), SpaceUriErrorKind::NotASpaceUri);
+        assert_eq!(kind_as_record(public), SpaceUriErrorKind::NotASpaceUri);
+    }
+
+    #[test]
+    fn a_space_uri_is_not_an_at_uri() {
+        assert!(AtUri::new(SPACE).is_err());
+        assert!(AtUri::new(RECORD).is_err());
+    }
+
+    #[test]
+    fn the_space_path_segment_does_not_make_a_space_uri() {
+        let uri = "at://did:plc:asdf123/space/com.example.group/default";
+
+        assert_eq!(kind_as_ref(uri), SpaceUriErrorKind::NotASpaceUri);
+        assert_eq!(kind_as_record(uri), SpaceUriErrorKind::NotASpaceUri);
+    }
+
+    #[test]
+    fn rejects_uris_that_address_neither_a_space_nor_a_record() {
+        for uri in [
+            "at:space",
+            "at:space/did:plc:asdf123",
+            "at:space/did:plc:asdf123/com.example.group",
+            &format!("{SPACE}/did:plc:user1"),
+            &format!("{SPACE}/did:plc:user1/com.atproto.feed.post"),
+            &format!("{RECORD}/extra"),
+        ] {
+            assert_rejected_everywhere(uri);
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_space_parts() {
+        for (uri, expected) in [
+            (
+                "at:space/did:plc:asdf123/short/default".to_owned(),
+                SpaceUriErrorKind::SpaceType,
+            ),
+            (
+                "at:space/did:plc:asdf123/com.example.group/..".to_owned(),
+                SpaceUriErrorKind::Skey,
+            ),
+            (
+                "at:space//did:plc:asdf123/com.example.group/default".to_owned(),
+                SpaceUriErrorKind::SegmentCount,
+            ),
+        ] {
+            assert_eq!(kind_as_ref(&uri), expected, "{uri}");
+        }
+
+        for (uri, expected) in [
+            (
+                format!("{SPACE}/did:plc:user1/short/abc123"),
+                SpaceUriErrorKind::Collection,
+            ),
+            (
+                format!("{SPACE}/did:plc:user1/com.atproto.feed.post/.."),
+                SpaceUriErrorKind::Rkey,
+            ),
+            (
+                format!("{SPACE}/did:plc:user1/com.atproto.feed.post/%%%"),
+                SpaceUriErrorKind::Rkey,
+            ),
+        ] {
+            assert_eq!(kind_as_record(&uri), expected, "{uri}");
+        }
+    }
+
+    #[test]
+    fn requires_the_space_and_the_author_to_be_dids() {
+        assert_eq!(
+            kind_as_ref("at:space/user.bsky.social/com.example.group/default"),
+            SpaceUriErrorKind::SpaceDid
+        );
+        assert_eq!(
+            kind_as_ref("at:space/did:plc/com.example.group/default"),
+            SpaceUriErrorKind::SpaceDid
+        );
+        assert_eq!(
+            kind_as_record(&format!(
+                "{SPACE}/user.bsky.social/com.atproto.feed.post/abc123"
+            )),
+            SpaceUriErrorKind::AuthorDid
+        );
+    }
+
+    #[test]
     fn accepts_any_valid_did_as_the_space_did() {
         for space_did in [
             "did:web:example.com",
@@ -361,6 +463,34 @@ mod tests {
             assert_eq!(space.space_did(), space_did);
             assert_eq!(space.to_string(), uri);
         }
+    }
+
+    #[test]
+    fn rejects_queries_and_fragments() {
+        for uri in [
+            format!("{SPACE}#/frag"),
+            format!("{SPACE}#"),
+            format!("{SPACE}?foo=bar"),
+            format!("{RECORD}#/frag"),
+            format!("{RECORD}?foo=bar"),
+        ] {
+            assert_eq!(
+                kind_as_ref(&uri),
+                SpaceUriErrorKind::QueryOrFragment,
+                "{uri}"
+            );
+            assert_eq!(
+                kind_as_record(&uri),
+                SpaceUriErrorKind::QueryOrFragment,
+                "{uri}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_a_trailing_slash() {
+        assert_rejected_everywhere(&format!("{SPACE}/"));
+        assert_rejected_everywhere(&format!("{RECORD}/"));
     }
 
     #[test]
