@@ -8,9 +8,6 @@ use crate::{Did, Nsid, Rkey};
 
 pub const SPACE_URI_PREFIX: &str = "at:space/";
 
-// Same cap as an AT URI.
-const SPACE_URI_MAX_LEN: usize = 8192;
-
 validated_string_newtype! {
     pub struct SpaceType;
     error = SpaceTypeError;
@@ -18,8 +15,7 @@ validated_string_newtype! {
     validator = |s| jacquard_common::types::string::Nsid::new(s).map(|v| v.as_str().to_owned()).map_err(|_| ());
 }
 
-// An skey has the same syntax as a record key, but it names a space and not a record,
-// so it gets its own type to keep the two from being swapped.
+// Separate from Rkey despite sharing its syntax, so space keys and record keys can't be mixed up.
 validated_string_newtype! {
     pub struct Skey;
     error = SkeyError;
@@ -125,6 +121,9 @@ impl SpaceRecordUri {
     }
 }
 
+// Bail out before splitting on oversized inputs; 8 KiB matches the AT-URI limit.
+const SPACE_URI_MAX_LEN: usize = 8192;
+
 fn path_segments(s: &str) -> Result<Vec<&str>, SpaceUriError> {
     let fail = |kind| Err(SpaceUriError::new(s, kind));
 
@@ -136,7 +135,7 @@ fn path_segments(s: &str) -> Result<Vec<&str>, SpaceUriError> {
         return fail(SpaceUriErrorKind::NotASpaceUri);
     };
 
-    // The reference PDS lets a `#` fragment through here, the spec doesn't.
+    // Standard AT URIs allow `#fragment`, but space URIs forbid both queries and fragments.
     if path.contains(['?', '#']) {
         return fail(SpaceUriErrorKind::QueryOrFragment);
     }
@@ -237,15 +236,15 @@ pub enum SpaceUriErrorKind {
 impl fmt::Display for SpaceUriErrorKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::TooLong => "longer than 8192 bytes",
-            Self::NotASpaceUri => "does not start with \"at:space/\"",
-            Self::QueryOrFragment => "has a query or a fragment",
+            Self::TooLong => "exceeds 8192 bytes",
+            Self::NotASpaceUri => "missing 'at:space/' prefix",
+            Self::QueryOrFragment => "queries and fragments are not allowed",
             Self::SegmentCount => "wrong number of path segments",
-            Self::SpaceDid => "space must be a DID",
-            Self::SpaceType => "space type must be an NSID",
+            Self::SpaceDid => "invalid space DID",
+            Self::SpaceType => "invalid space type",
             Self::Skey => "invalid space key",
-            Self::AuthorDid => "author must be a DID",
-            Self::Collection => "collection must be an NSID",
+            Self::AuthorDid => "invalid author DID",
+            Self::Collection => "invalid collection NSID",
             Self::Rkey => "invalid record key",
         })
     }
@@ -280,26 +279,15 @@ mod tests {
     use super::*;
     use crate::AtUri;
 
-    // Test cases ported from bluesky-social/atproto packages/syntax
-    // (tests/aturi-string.test.ts and tests/aturi.test.ts) on permissioned-data-stacked.
-    // We're strict only, and we refuse fragments, so upstream's loose cases and
-    // `#/frag` case are expected to fail here.
-
     const SPACE: &str = "at:space/did:plc:asdf123/com.example.group/default";
     const RECORD: &str = "at:space/did:plc:asdf123/com.example.group/default/did:plc:user1/com.atproto.feed.post/abc123";
 
     fn kind_as_ref(uri: &str) -> SpaceUriErrorKind {
-        SpaceRef::parse(uri)
-            .err()
-            .unwrap_or_else(|| panic!("{uri} parsed as a space ref"))
-            .kind()
+        SpaceRef::parse(uri).unwrap_err().kind()
     }
 
     fn kind_as_record(uri: &str) -> SpaceUriErrorKind {
-        SpaceRecordUri::parse(uri)
-            .err()
-            .unwrap_or_else(|| panic!("{uri} parsed as a space record URI"))
-            .kind()
+        SpaceRecordUri::parse(uri).unwrap_err().kind()
     }
 
     fn assert_rejected_everywhere(uri: &str) {
@@ -308,7 +296,7 @@ mod tests {
     }
 
     #[test]
-    fn reads_the_parts_of_a_space_ref() {
+    fn parse_space_ref() {
         let space = SpaceRef::parse(SPACE).unwrap();
 
         assert_eq!(space.space_did(), "did:plc:asdf123");
@@ -317,7 +305,7 @@ mod tests {
     }
 
     #[test]
-    fn reads_the_parts_of_a_record_uri() {
+    fn parse_record_uri() {
         let record = SpaceRecordUri::parse(RECORD).unwrap();
 
         assert_eq!(record.space().space_did(), "did:plc:asdf123");
@@ -329,13 +317,13 @@ mod tests {
     }
 
     #[test]
-    fn round_trips_through_display() {
+    fn display_roundtrip() {
         assert_eq!(SpaceRef::parse(SPACE).unwrap().to_string(), SPACE);
         assert_eq!(SpaceRecordUri::parse(RECORD).unwrap().to_string(), RECORD);
     }
 
     #[test]
-    fn finds_the_space_a_record_belongs_to() {
+    fn record_space_accessor() {
         let record = SpaceRecordUri::parse(RECORD).unwrap();
 
         assert_eq!(record.space(), &SpaceRef::parse(SPACE).unwrap());
@@ -343,7 +331,7 @@ mod tests {
     }
 
     #[test]
-    fn builds_the_uri_of_a_record_in_the_space() {
+    fn build_record_uri() {
         let record = SpaceRef::parse(SPACE).unwrap().record_uri(
             Did::new("did:plc:user1").unwrap(),
             Nsid::new("com.atproto.feed.post").unwrap(),
@@ -355,13 +343,13 @@ mod tests {
     }
 
     #[test]
-    fn a_space_ref_is_not_a_record_uri_and_back() {
+    fn rejects_cross_parsing() {
         assert_eq!(kind_as_ref(RECORD), SpaceUriErrorKind::SegmentCount);
         assert_eq!(kind_as_record(SPACE), SpaceUriErrorKind::SegmentCount);
     }
 
     #[test]
-    fn rejects_a_public_at_uri() {
+    fn rejects_standard_at_uri() {
         let public = "at://did:plc:asdf123/com.atproto.feed.post/abc";
 
         assert_eq!(kind_as_ref(public), SpaceUriErrorKind::NotASpaceUri);
@@ -369,13 +357,13 @@ mod tests {
     }
 
     #[test]
-    fn a_space_uri_is_not_an_at_uri() {
+    fn space_uri_is_not_at_uri() {
         assert!(AtUri::new(SPACE).is_err());
         assert!(AtUri::new(RECORD).is_err());
     }
 
     #[test]
-    fn the_space_path_segment_does_not_make_a_space_uri() {
+    fn rejects_at_uri_with_space_segment() {
         let uri = "at://did:plc:asdf123/space/com.example.group/default";
 
         assert_eq!(kind_as_ref(uri), SpaceUriErrorKind::NotASpaceUri);
@@ -383,7 +371,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_uris_that_address_neither_a_space_nor_a_record() {
+    fn rejects_wrong_segment_count() {
         for uri in [
             "at:space",
             "at:space/did:plc:asdf123",
@@ -397,7 +385,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_invalid_space_parts() {
+    fn rejects_invalid_segments() {
         for (uri, expected) in [
             (
                 "at:space/did:plc:asdf123/short/default".to_owned(),
@@ -434,7 +422,7 @@ mod tests {
     }
 
     #[test]
-    fn requires_the_space_and_the_author_to_be_dids() {
+    fn requires_dids_for_space_and_author() {
         assert_eq!(
             kind_as_ref("at:space/user.bsky.social/com.example.group/default"),
             SpaceUriErrorKind::SpaceDid
@@ -452,7 +440,7 @@ mod tests {
     }
 
     #[test]
-    fn accepts_any_valid_did_as_the_space_did() {
+    fn accepts_did_web_as_space() {
         for space_did in [
             "did:web:example.com",
             "did:web:foo_bar.example.com",
@@ -466,7 +454,8 @@ mod tests {
     }
 
     #[test]
-    fn rejects_queries_and_fragments() {
+    fn rejects_query_and_fragment() {
+        // Upstream's AtUri tests allow `#/frag`, which does not apply to space URIs.
         for uri in [
             format!("{SPACE}#/frag"),
             format!("{SPACE}#"),
@@ -488,19 +477,19 @@ mod tests {
     }
 
     #[test]
-    fn rejects_a_trailing_slash() {
+    fn rejects_trailing_slash() {
         assert_rejected_everywhere(&format!("{SPACE}/"));
         assert_rejected_everywhere(&format!("{RECORD}/"));
     }
 
     #[test]
-    fn rejects_an_overlong_uri() {
+    fn rejects_overlong_uri() {
         let uri = format!("{SPACE}{}", "a".repeat(SPACE_URI_MAX_LEN));
         assert_eq!(kind_as_ref(&uri), SpaceUriErrorKind::TooLong);
     }
 
     #[test]
-    fn the_prefix_is_case_sensitive() {
+    fn case_sensitive_prefix() {
         assert_eq!(
             kind_as_ref("AT:SPACE/did:plc:asdf123/com.example.group/default"),
             SpaceUriErrorKind::NotASpaceUri
@@ -508,7 +497,7 @@ mod tests {
     }
 
     #[test]
-    fn space_type_and_skey_are_validated() {
+    fn space_type_and_skey_validation() {
         assert!(SpaceType::new("com.example.group").is_ok());
         assert!(SpaceType::new("short").is_err());
         assert!(Skey::new("default").is_ok());
@@ -518,7 +507,7 @@ mod tests {
     }
 
     #[test]
-    fn serde_goes_through_the_string_form() {
+    fn serde_roundtrip() {
         let space = SpaceRef::parse(SPACE).unwrap();
         let json = serde_json::to_string(&space).unwrap();
         assert_eq!(json, format!("\"{SPACE}\""));
