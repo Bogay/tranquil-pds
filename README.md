@@ -120,6 +120,7 @@ We currently don't have a shared space to chat and organize Tranquil things, but
 - [File Orbit](https://pds.fileorbit.cloud)
 - [ollie.earth](https://pds.ollie.earth)
 - [madoka.systems](https://tranquil.madoka.systems)
+- [Jockstrap](https://jockstrap.cloud)
 - Your instance here!! Don't be a stranger.
 
 ### Special thanks
