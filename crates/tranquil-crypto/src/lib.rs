@@ -1,9 +1,11 @@
 mod encryption;
 mod jwk;
+mod kem;
 mod signing;
 
 pub use encryption::{decrypt_with_key, derive_key, encrypt_with_key};
 pub use jwk::{Jwk, JwkSet, create_jwk_set};
+pub use kem::{Kem, P256Kem};
 pub use signing::{DeviceCookieSigner, SigningKeyPair};
 
 #[derive(Debug, Clone, thiserror::Error)]

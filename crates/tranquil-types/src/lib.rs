@@ -1,3 +1,4 @@
+use p256::elliptic_curve::sec1::ToEncodedPoint;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::fmt;
@@ -401,6 +402,7 @@ impl DidKey {
     }
 }
 pub const SECP256K1_MULTICODEC_PREFIX: [u8; 2] = [0xe7, 0x01];
+pub const P256_MULTICODEC_PREFIX: [u8; 2] = [0x80, 0x24];
 
 pub struct LegacyRotationKey {
     signing_key: k256::ecdsa::SigningKey,
@@ -461,6 +463,16 @@ pub fn signing_key_to_did_key(signing_key: &k256::ecdsa::SigningKey) -> DidKey {
         .expect("compressed secp256k1 point w/ 'multicodec-prefix' is valid did:key")
 }
 
+pub fn kem_to_did_key(public_key: p256::PublicKey) -> DidKey {
+    let point = public_key.to_encoded_point(true);
+    let compressed_bytes = point.as_bytes();
+    let mut prefixed = Vec::from(P256_MULTICODEC_PREFIX);
+    prefixed.extend_from_slice(compressed_bytes);
+    let encoded = multibase::encode(multibase::Base::Base58Btc, &prefixed);
+    DidKey::new(format!("did:key:{}", encoded))
+        .expect("compressed P256 point w/ 'multicodec-prefix' is valid did:key")
+}
+
 #[cfg(test)]
 mod legacy_rotation_key_tests {
     use super::LegacyRotationKey;
@@ -481,6 +493,7 @@ mod legacy_rotation_key_tests {
 #[cfg(test)]
 mod did_key_tests {
     use super::DidKey;
+    use crate::kem_to_did_key;
 
     fn did_key(prefix: [u8; 2], key_bytes: &[u8]) -> String {
         let mut prefixed = prefix.to_vec();
@@ -517,6 +530,19 @@ mod did_key_tests {
         prefixed.extend_from_slice(key.verifying_key().to_encoded_point(true).as_bytes());
         let hex = multibase::encode(multibase::Base::Base16Lower, &prefixed);
         assert!(DidKey::new(format!("did:key:{hex}")).is_err());
+    }
+
+    #[test]
+    fn kem_to_did_key_known_key() {
+        let key = "z9p4VRzdmhsnq869vQjVCTrRry7u4TtfRxhvBFJTGU2Cp";
+        let (_base, bytes) = multibase::decode(key).unwrap();
+        let secret_key = p256::SecretKey::from_slice(&bytes).unwrap();
+        let public_key = secret_key.public_key();
+        let result = kem_to_did_key(public_key);
+        assert_eq!(
+            result.as_str(),
+            "did:key:zDnaeTiq1PdzvZXUaMdezchcMJQpBdH2VN4pgrrEhMCCbmwSb"
+        );
     }
 }
 
