@@ -1064,6 +1064,16 @@ pub enum UserRequest {
         user_id: Uuid,
         tx: Tx<Option<UserKeyInfo>>,
     },
+    GetUserKemKeyById {
+        user_id: Uuid,
+        tx: Tx<Option<UserKeyInfo>>,
+    },
+    InsertUserKemKey {
+        user_id: Uuid,
+        key_bytes: Vec<u8>,
+        encryption_version: i32,
+        tx: Tx<()>,
+    },
     GetIdAndHandleByDid {
         did: Did,
         tx: Tx<Option<UserIdAndHandle>>,
@@ -1676,6 +1686,8 @@ impl UserRequest {
 
             Self::GetCommsPrefs { user_id, .. }
             | Self::GetUserKeyById { user_id, .. }
+            | Self::GetUserKemKeyById { user_id, .. }
+            | Self::InsertUserKemKey { user_id, .. }
             | Self::GetDidWebOverrides { user_id, .. }
             | Self::UpdateHandle { user_id, .. }
             | Self::UpdateEmail { user_id, .. }
@@ -5012,6 +5024,23 @@ fn dispatch_user<S: StorageIO + 'static>(state: &HandlerState<S>, req: UserReque
         }
         UserRequest::GetUserKeyById { user_id, tx } => {
             let _ = tx.send(user.get_user_key_by_id(user_id).map_err(metastore_to_db));
+        }
+        UserRequest::GetUserKemKeyById { user_id, tx } => {
+            let _ = tx.send(
+                user.get_user_kem_key_by_id(user_id)
+                    .map_err(metastore_to_db),
+            );
+        }
+        UserRequest::InsertUserKemKey {
+            user_id,
+            key_bytes,
+            encryption_version,
+            tx,
+        } => {
+            let _ = tx.send(
+                user.insert_user_kem_key(user_id, &key_bytes, encryption_version)
+                    .map_err(metastore_to_db),
+            );
         }
         UserRequest::GetIdAndHandleByDid { did, tx } => {
             let _ = tx.send(user.get_id_and_handle_by_did(&did).map_err(metastore_to_db));

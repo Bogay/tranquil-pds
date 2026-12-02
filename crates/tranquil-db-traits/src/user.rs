@@ -165,6 +165,15 @@ pub trait UserRepository: Send + Sync {
 
     async fn get_user_key_by_id(&self, user_id: Uuid) -> Result<Option<UserKeyInfo>, DbError>;
 
+    async fn insert_user_kem_key(
+        &self,
+        user_id: Uuid,
+        key_bytes: &[u8],
+        encryption_version: i32,
+    ) -> Result<(), DbError>;
+
+    async fn get_user_kem_key_by_id(&self, user_id: Uuid) -> Result<Option<UserKeyInfo>, DbError>;
+
     async fn get_id_and_handle_by_did(&self, did: &Did)
     -> Result<Option<UserIdAndHandle>, DbError>;
 

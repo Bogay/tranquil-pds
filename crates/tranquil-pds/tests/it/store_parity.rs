@@ -1653,6 +1653,69 @@ async fn parity_account_deletion_clears_records_on_reregister() {
 }
 
 #[tokio::test]
+async fn user_kem_key_tests() {
+    let f = ParityFixture::new().await;
+    let did = test_did("cuttle");
+    let handle = test_handle("cuttle");
+
+    let (pg_uid, store_uid) = seed_repos(&f, &did, &handle).await;
+
+    let key_bytes = vec![1u8, 2, 3, 4, 5, 6, 7, 8];
+    let encryption_version: i32 = 1;
+
+    let new_pg_user_kem_key = f.pg.user.get_user_kem_key_by_id(pg_uid).await.unwrap();
+    let new_store_user_kem_key = f
+        .store
+        .user
+        .get_user_kem_key_by_id(store_uid)
+        .await
+        .unwrap();
+
+    assert!(new_pg_user_kem_key.is_none());
+    assert!(new_store_user_kem_key.is_none());
+
+    f.pg.user
+        .insert_user_kem_key(pg_uid, &key_bytes, encryption_version)
+        .await
+        .unwrap();
+    f.store
+        .user
+        .insert_user_kem_key(store_uid, &key_bytes, encryption_version)
+        .await
+        .unwrap();
+
+    let pg_user_kem_key =
+        f.pg.user
+            .get_user_kem_key_by_id(pg_uid)
+            .await
+            .unwrap()
+            .unwrap();
+    let store_user_kem_key = f
+        .store
+        .user
+        .get_user_kem_key_by_id(store_uid)
+        .await
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(pg_user_kem_key.key_bytes, key_bytes);
+    assert_eq!(store_user_kem_key.key_bytes, key_bytes);
+
+    let pg_result =
+        f.pg.user
+            .insert_user_kem_key(pg_uid, &key_bytes, encryption_version)
+            .await;
+    let store_result = f
+        .store
+        .user
+        .insert_user_kem_key(store_uid, &key_bytes, encryption_version)
+        .await;
+
+    assert!(pg_result.is_err());
+    assert!(store_result.is_err());
+}
+
+#[tokio::test]
 async fn parity_plc_tokens() {
     let f = ParityFixture::new().await;
     let did = test_did("plctok");

@@ -416,6 +416,20 @@ impl UserRepository for PostgresUserRepository {
         }))
     }
 
+    async fn get_user_kem_key_by_id(&self, user_id: Uuid) -> Result<Option<UserKeyInfo>, DbError> {
+        let row = sqlx::query!(
+            "SELECT key_bytes, encryption_version FROM user_kem_keys WHERE user_id = $1",
+            user_id
+        )
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(row.map(|r| UserKeyInfo {
+            key_bytes: r.key_bytes,
+            encryption_version: Some(r.encryption_version),
+        }))
+    }
+
     async fn get_id_and_handle_by_did(
         &self,
         did: &Did,
@@ -1194,6 +1208,26 @@ impl UserRepository for PostgresUserRepository {
                    last_used = NULL"#,
             did.as_str(),
             secret_encrypted,
+            encryption_version
+        )
+        .execute(&self.pool)
+        .await
+        .map_err(map_sqlx_error)?;
+
+        Ok(())
+    }
+
+    async fn insert_user_kem_key(
+        &self,
+        user_id: Uuid,
+        key_bytes: &[u8],
+        encryption_version: i32,
+    ) -> Result<(), DbError> {
+        sqlx::query!(
+            r#"INSERT INTO user_kem_keys (user_id, key_bytes, encryption_version)
+               VALUES ($1, $2, $3)"#,
+            user_id,
+            key_bytes,
             encryption_version
         )
         .execute(&self.pool)

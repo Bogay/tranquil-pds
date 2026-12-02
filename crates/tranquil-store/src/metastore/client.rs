@@ -3501,6 +3501,33 @@ impl<S: StorageIO + 'static> tranquil_db_traits::UserRepository for MetastoreCli
         recv(rx).await
     }
 
+    async fn get_user_kem_key_by_id(&self, user_id: Uuid) -> Result<Option<UserKeyInfo>, DbError> {
+        let (tx, rx) = oneshot::channel();
+        self.pool
+            .send(MetastoreRequest::User(UserRequest::GetUserKemKeyById {
+                user_id,
+                tx,
+            }))?;
+        recv(rx).await
+    }
+
+    async fn insert_user_kem_key(
+        &self,
+        user_id: Uuid,
+        key_bytes: &[u8],
+        encryption_version: i32,
+    ) -> Result<(), DbError> {
+        let (tx, rx) = oneshot::channel();
+        self.pool
+            .send(MetastoreRequest::User(UserRequest::InsertUserKemKey {
+                user_id,
+                key_bytes: key_bytes.to_vec(),
+                encryption_version,
+                tx,
+            }))?;
+        recv(rx).await
+    }
+
     async fn get_id_and_handle_by_did(
         &self,
         did: &Did,

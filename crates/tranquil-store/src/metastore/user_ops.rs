@@ -14,7 +14,7 @@ use super::sessions::{SessionIndexValue, session_by_access_key};
 use super::user_hash::UserHashMap;
 use super::users::{
     BackupCodeValue, DidWebOverridesValue, HandleReservationValue, PasskeyIndexValue, PasskeyValue,
-    RecoveryTokenValue, ResetCodeValue, TotpValue, UserValue, WebauthnChallengeValue,
+    RecoveryTokenValue, ResetCodeValue, TotpValue, UserKem, UserValue, WebauthnChallengeValue,
     account_type_to_u8, backup_code_key, backup_code_prefix, challenge_type_to_u8,
     did_web_overrides_key, discord_lookup_key, handle_reservation_key, handle_reservation_prefix,
     passkey_by_cred_key, passkey_key, passkey_prefix, recovery_token_key, reset_code_key,
@@ -552,6 +552,45 @@ impl UserOps {
             key_bytes: v.key_bytes.clone(),
             encryption_version: Some(v.encryption_version),
         }))
+    }
+
+    pub fn get_user_kem_key_by_id(
+        &self,
+        user_id: Uuid,
+    ) -> Result<Option<UserKeyInfo>, MetastoreError> {
+        let user_hash = self.resolve_hash_from_uuid(user_id)?;
+        Ok(self
+            .load_user(user_hash)?
+            .and_then(|v| v.kem_key)
+            .map(|kem_key| UserKeyInfo {
+                key_bytes: kem_key.key_bytes.clone(),
+                encryption_version: Some(kem_key.encryption_version),
+            }))
+    }
+
+    pub fn insert_user_kem_key(
+        &self,
+        user_id: Uuid,
+        key_bytes: &[u8],
+        encryption_version: i32,
+    ) -> Result<(), MetastoreError> {
+        let user_hash = self.resolve_hash_from_uuid(user_id)?;
+        match self.load_user(user_hash)? {
+            Some(mut val) => {
+                if val.kem_key.is_some() {
+                    Err(MetastoreError::UniqueViolation("key already exists"))
+                } else {
+                    let key_bytes = Vec::from(key_bytes);
+                    val.kem_key = Some(UserKem {
+                        key_bytes: key_bytes,
+                        encryption_version,
+                    });
+                    self.save_user(user_hash, &val)?;
+                    Ok(())
+                }
+            }
+            None => Err(MetastoreError::InvalidInput("unknown user_id")),
+        }
     }
 
     pub fn get_id_and_handle_by_did(
@@ -2602,6 +2641,7 @@ impl UserOps {
             signal_verified: false,
             delete_after_ms: None,
             inbound_migration,
+            kem_key: None,
         }
     }
 
