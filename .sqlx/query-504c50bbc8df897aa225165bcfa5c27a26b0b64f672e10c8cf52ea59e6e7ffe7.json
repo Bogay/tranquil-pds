@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO reserved_kem_keys (did, public_key_did_key, private_key_bytes, expires_at, encryption_version)\n               VALUES ($1, $2, $3, $4, $5)\n               RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Bytea",
+        "Timestamptz",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "504c50bbc8df897aa225165bcfa5c27a26b0b64f672e10c8cf52ea59e6e7ffe7"
+}

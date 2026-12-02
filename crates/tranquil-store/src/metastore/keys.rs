@@ -115,6 +115,7 @@ impl KeyTag {
     pub const INFRA_PLC_TOKEN: Self = Self(0x7C);
     pub const INFRA_COMMS_HISTORY: Self = Self(0x7D);
     pub const INFRA_INVITE_CODE_USED_BY: Self = Self(0x7E);
+    pub const KEM_KEY: Self = Self(0x7F);
 
     pub const DELEG_GRANT: Self = Self(0x80);
     pub const DELEG_BY_CONTROLLER: Self = Self(0x81);
@@ -257,6 +258,7 @@ mod tests {
             KeyTag::SSO_BY_ID,
             KeyTag::OAUTH_TOKEN_BY_FAMILY,
             KeyTag::FORMAT_VERSION,
+            KeyTag::KEM_KEY,
         ];
         let mut raw: Vec<u8> = tags.iter().map(|t| t.raw()).collect();
         let original_len = raw.len();

@@ -1554,6 +1554,54 @@ async fn parity_signing_key_reservation() {
 }
 
 #[tokio::test]
+async fn parity_kem_key_reservation() {
+    let f = ParityFixture::new().await;
+    let did = test_did("sigkey");
+    let expires = chrono::Utc::now() + chrono::Duration::hours(1);
+    let pub_key = Did::new(format!("did:key:z6Mk{}", Uuid::new_v4().simple())).expect("valid DID");
+    let priv_bytes = vec![1u8, 2, 3, 4, 5, 6, 7, 8];
+    let encryption_version: i32 = 1;
+
+    f.pg.infra
+        .reserve_kem_key(
+            Some(&did),
+            &pub_key,
+            &priv_bytes,
+            expires,
+            encryption_version,
+        )
+        .await
+        .unwrap();
+    f.store
+        .infra
+        .reserve_kem_key(
+            Some(&did),
+            &pub_key,
+            &priv_bytes,
+            expires,
+            encryption_version,
+        )
+        .await
+        .unwrap();
+
+    let pg_key =
+        f.pg.infra
+            .get_reserved_kem_key(&pub_key)
+            .await
+            .unwrap()
+            .unwrap();
+    let store_key = f
+        .store
+        .infra
+        .get_reserved_kem_key(&pub_key)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(pg_key.private_key_bytes, store_key.private_key_bytes);
+    assert_eq!(pg_key.encryption_version, store_key.encryption_version);
+}
+
+#[tokio::test]
 async fn parity_repo_root_operations() {
     let f = ParityFixture::new().await;
     let did = test_did("root");

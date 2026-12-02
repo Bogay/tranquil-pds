@@ -7,14 +7,14 @@ use uuid::Uuid;
 
 use super::MetastoreError;
 use super::infra_schema::{
-    DeletionRequestValue, InviteCodeUseValue, InviteCodeValue, NotificationHistoryValue,
-    QueuedCommsValue, ReportValue, SigningKeyValue, account_pref_key, account_pref_prefix,
-    channel_to_u8, comms_history_key, comms_history_prefix, comms_queue_key, comms_queue_prefix,
-    comms_type_to_u8, deletion_by_did_key, deletion_request_key, invite_by_user_key,
-    invite_code_key, invite_code_prefix, invite_code_used_by_key, invite_use_key,
-    invite_use_prefix, plc_token_key, plc_token_prefix, report_key, server_config_key,
-    signing_key_by_id_key, signing_key_key, status_to_u8, u8_to_channel, u8_to_comms_type,
-    u8_to_status,
+    DeletionRequestValue, InviteCodeUseValue, InviteCodeValue, KemKeyValue,
+    NotificationHistoryValue, QueuedCommsValue, ReportValue, SigningKeyValue, account_pref_key,
+    account_pref_prefix, channel_to_u8, comms_history_key, comms_history_prefix, comms_queue_key,
+    comms_queue_prefix, comms_type_to_u8, deletion_by_did_key, deletion_request_key,
+    invite_by_user_key, invite_code_key, invite_code_prefix, invite_code_used_by_key,
+    invite_use_key, invite_use_prefix, kem_key_key, plc_token_key, plc_token_prefix, report_key,
+    server_config_key, signing_key_by_id_key, signing_key_key, status_to_u8, u8_to_channel,
+    u8_to_comms_type, u8_to_status,
 };
 use super::keys::UserHash;
 use super::scan::{delete_all_by_prefix, point_lookup};
@@ -25,7 +25,7 @@ use tranquil_db_traits::{
     AdminAccountInfo, CommsMessageType, CommsStatus, DeletionRequest, DeletionRequestWithToken,
     InviteCodeError, InviteCodeInfo, InviteCodeRow, InviteCodeSortOrder, InviteCodeState,
     InviteCodeUse, NotificationHistoryRow, OutboundMessage, PlcTokenInfo, QueuedComms,
-    ReservedSigningKey, ReservedSigningKeyFull, ValidatedInviteCode,
+    ReservedKemKey, ReservedSigningKey, ReservedSigningKeyFull, ValidatedInviteCode,
 };
 use tranquil_types::{Did, Handle, InviteCode};
 
@@ -826,6 +826,59 @@ impl InfraOps {
             .map(|v| ReservedSigningKey {
                 id: v.id,
                 private_key_bytes: v.private_key_bytes,
+            }))
+    }
+
+    pub fn reserve_kem_key(
+        &self,
+        did: Option<&Did>,
+        public_key_did_key: &str,
+        private_key_bytes: &[u8],
+        expires_at: DateTime<Utc>,
+        encryption_version: i32,
+    ) -> Result<Uuid, MetastoreError> {
+        let id = Uuid::new_v4();
+        let now_ms = Utc::now().timestamp_millis();
+
+        let value = KemKeyValue {
+            id,
+            did: did.map(|d| d.to_string()),
+            public_key_did_key: public_key_did_key.to_owned(),
+            private_key_bytes: private_key_bytes.to_vec(),
+            used: false,
+            created_at_ms: now_ms,
+            expires_at_ms: expires_at.timestamp_millis(),
+            used_at_ms: None,
+            encryption_version,
+        };
+
+        let primary_key = kem_key_key(public_key_did_key);
+
+        let mut batch = self.db.batch();
+        batch.insert(&self.infra, primary_key.as_slice(), value.serialize());
+        batch.commit().map_err(MetastoreError::Fjall)?;
+
+        Ok(id)
+    }
+
+    pub fn get_reserved_kem_key(
+        &self,
+        public_key_did_key: &str,
+    ) -> Result<Option<ReservedKemKey>, MetastoreError> {
+        let key = kem_key_key(public_key_did_key);
+        let val: Option<KemKeyValue> = point_lookup(
+            &self.infra,
+            key.as_slice(),
+            KemKeyValue::deserialize,
+            "corrupt kem key",
+        )?;
+        let now_ms = Utc::now().timestamp_millis();
+        Ok(val
+            .filter(|v| !v.used && v.expires_at_ms > now_ms)
+            .map(|v| ReservedKemKey {
+                id: v.id,
+                private_key_bytes: v.private_key_bytes,
+                encryption_version: v.encryption_version,
             }))
     }
 

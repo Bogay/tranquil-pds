@@ -130,6 +130,13 @@ pub struct ReservedSigningKey {
 }
 
 #[derive(Debug, Clone)]
+pub struct ReservedKemKey {
+    pub id: Uuid,
+    pub private_key_bytes: Vec<u8>,
+    pub encryption_version: i32,
+}
+
+#[derive(Debug, Clone)]
 pub struct ReservedSigningKeyFull {
     pub id: Uuid,
     pub did: Option<Did>,
@@ -266,6 +273,20 @@ pub trait InfraRepository: Send + Sync {
         &self,
         public_key_did_key: &Did,
     ) -> Result<Option<ReservedSigningKey>, DbError>;
+
+    async fn reserve_kem_key(
+        &self,
+        did: Option<&Did>,
+        public_key_did_key: &Did,
+        private_key_bytes: &[u8],
+        expires_at: DateTime<Utc>,
+        encryption_version: i32,
+    ) -> Result<Uuid, DbError>;
+
+    async fn get_reserved_kem_key(
+        &self,
+        public_key_did_key: &Did,
+    ) -> Result<Option<ReservedKemKey>, DbError>;
 
     async fn mark_signing_key_used(&self, key_id: Uuid) -> Result<(), DbError>;
 

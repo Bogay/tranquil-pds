@@ -28,7 +28,8 @@ pub use infra::{
     AdminAccountInfo, CommsChannel, CommsMessageType, CommsStatus, DeletionRequest,
     DeletionRequestWithToken, InfraRepository, InviteCodeInfo, InviteCodeRow, InviteCodeSortOrder,
     InviteCodeState, InviteCodeUse, NotificationHistoryRow, OutboundMessage, PasswordResetInfo,
-    PlcTokenInfo, QueuedComms, Recipient, ReservedSigningKey, ReservedSigningKeyFull,
+    PlcTokenInfo, QueuedComms, Recipient, ReservedKemKey, ReservedSigningKey,
+    ReservedSigningKeyFull,
 };
 pub use invite_code::{InviteCodeError, ValidatedInviteCode};
 pub use oauth::{

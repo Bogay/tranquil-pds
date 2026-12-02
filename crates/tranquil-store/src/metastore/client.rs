@@ -15,16 +15,16 @@ use tranquil_db_traits::{
     NotificationHistoryRow, NotificationPrefs, OAuthTokenWithUser, OutboundMessage,
     PasswordResetResult, PlcTokenInfo, PruneCount, QueuedComms, ReactivatedAccountInfo,
     RecoverPasskeyAccountInput, RecoverPasskeyAccountResult, RepoAccountInfo, RepoIdentity,
-    RepoInfo, RepoListItem, RepoWithoutRev, ReservedSigningKey, ReservedSigningKeyFull,
-    ScheduledDeletionAccount, ScopePreference, SequenceNumber, SequencedEvent, StoredBackupCode,
-    StoredPasskey, TokenFamilyId, TotpRecordState, User2faStatus, UserAuthInfo, UserCommsPrefs,
-    UserConfirmSignup, UserDidWebInfo, UserEmailInfo, UserForDeletion, UserForDidDoc,
-    UserForDidDocBuild, UserForPasskeyRecovery, UserForPasskeySetup, UserForRecovery,
-    UserForVerification, UserIdAndHandle, UserIdAndPasswordHash, UserIdHandleEmail,
-    UserInfoForAuth, UserKeyInfo, UserKeyWithId, UserLegacyLoginPref, UserLoginCheck,
-    UserLoginFull, UserLoginInfo, UserPasswordInfo, UserResendVerification, UserResetCodeInfo,
-    UserRow, UserSessionInfo, UserStatus, UserWithKey, UserWithoutBlocks, ValidatedInviteCode,
-    WebauthnChallengeType,
+    RepoInfo, RepoListItem, RepoWithoutRev, ReservedKemKey, ReservedSigningKey,
+    ReservedSigningKeyFull, ScheduledDeletionAccount, ScopePreference, SequenceNumber,
+    SequencedEvent, StoredBackupCode, StoredPasskey, TokenFamilyId, TotpRecordState, User2faStatus,
+    UserAuthInfo, UserCommsPrefs, UserConfirmSignup, UserDidWebInfo, UserEmailInfo,
+    UserForDeletion, UserForDidDoc, UserForDidDocBuild, UserForPasskeyRecovery,
+    UserForPasskeySetup, UserForRecovery, UserForVerification, UserIdAndHandle,
+    UserIdAndPasswordHash, UserIdHandleEmail, UserInfoForAuth, UserKeyInfo, UserKeyWithId,
+    UserLegacyLoginPref, UserLoginCheck, UserLoginFull, UserLoginInfo, UserPasswordInfo,
+    UserResendVerification, UserResetCodeInfo, UserRow, UserSessionInfo, UserStatus, UserWithKey,
+    UserWithoutBlocks, ValidatedInviteCode, WebauthnChallengeType,
 };
 use tranquil_oauth::{
     AuthStage, AuthorizedClientData, DeviceData, RequestData, TokenData, VerifiedClientAuth,
@@ -2088,6 +2088,40 @@ impl<S: StorageIO + 'static> tranquil_db_traits::InfraRepository for MetastoreCl
                 tx,
             },
         ))?;
+        recv(rx).await
+    }
+
+    async fn reserve_kem_key(
+        &self,
+        did: Option<&Did>,
+        public_key_did_key: &Did,
+        private_key_bytes: &[u8],
+        expires_at: DateTime<Utc>,
+        encryption_version: i32,
+    ) -> Result<Uuid, DbError> {
+        let (tx, rx) = oneshot::channel();
+        self.pool
+            .send(MetastoreRequest::Infra(InfraRequest::ReserveKemKey {
+                did: did.cloned(),
+                public_key_did_key: public_key_did_key.to_string(),
+                private_key_bytes: private_key_bytes.to_vec(),
+                expires_at,
+                encryption_version,
+                tx,
+            }))?;
+        recv(rx).await
+    }
+
+    async fn get_reserved_kem_key(
+        &self,
+        public_key_did_key: &Did,
+    ) -> Result<Option<ReservedKemKey>, DbError> {
+        let (tx, rx) = oneshot::channel();
+        self.pool
+            .send(MetastoreRequest::Infra(InfraRequest::GetReservedKemKey {
+                public_key_did_key: public_key_did_key.to_string(),
+                tx,
+            }))?;
         recv(rx).await
     }
 

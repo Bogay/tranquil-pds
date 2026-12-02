@@ -15,7 +15,7 @@ use tranquil_db_traits::{
     MigrationReactivationError, MigrationReactivationInput, NotificationHistoryRow,
     NotificationPrefs, OAuthTokenWithUser, OutboundMessage, PasswordResetResult, PlcTokenInfo,
     QueuedComms, ReactivatedAccountInfo, RecoverPasskeyAccountInput, RecoverPasskeyAccountResult,
-    RefreshSessionResult, RepoIdentity, ReservedSigningKey, ReservedSigningKeyFull,
+    RefreshSessionResult, RepoIdentity, ReservedKemKey, ReservedSigningKey, ReservedSigningKeyFull,
     ScheduledDeletionAccount, ScopePreference, SequenceNumber, SequencedEvent, SessionId,
     StoredBackupCode, StoredPasskey, TokenFamilyId, TotpRecordState, User2faStatus, UserAuthInfo,
     UserCommsPrefs, UserConfirmSignup, UserDidWebInfo, UserEmailInfo, UserForDeletion,
@@ -1863,6 +1863,18 @@ pub enum InfraRequest {
     GetReservedSigningKey {
         public_key_did_key: String,
         tx: Tx<Option<ReservedSigningKey>>,
+    },
+    ReserveKemKey {
+        did: Option<Did>,
+        public_key_did_key: String,
+        private_key_bytes: Vec<u8>,
+        expires_at: DateTime<Utc>,
+        encryption_version: i32,
+        tx: Tx<Uuid>,
+    },
+    GetReservedKemKey {
+        public_key_did_key: String,
+        tx: Tx<Option<ReservedKemKey>>,
     },
     MarkSigningKeyUsed {
         key_id: Uuid,
@@ -4008,6 +4020,38 @@ fn dispatch_infra<S: StorageIO>(state: &HandlerState<S>, req: InfraRequest) {
                 .metastore
                 .infra_ops()
                 .get_reserved_signing_key(&public_key_did_key)
+                .map_err(metastore_to_db);
+            let _ = tx.send(result);
+        }
+        InfraRequest::ReserveKemKey {
+            did,
+            public_key_did_key,
+            private_key_bytes,
+            expires_at,
+            encryption_version,
+            tx,
+        } => {
+            let result = state
+                .metastore
+                .infra_ops()
+                .reserve_kem_key(
+                    did.as_ref(),
+                    &public_key_did_key,
+                    &private_key_bytes,
+                    expires_at,
+                    encryption_version,
+                )
+                .map_err(metastore_to_db);
+            let _ = tx.send(result);
+        }
+        InfraRequest::GetReservedKemKey {
+            public_key_did_key,
+            tx,
+        } => {
+            let result = state
+                .metastore
+                .infra_ops()
+                .get_reserved_kem_key(&public_key_did_key)
                 .map_err(metastore_to_db);
             let _ = tx.send(result);
         }

@@ -13,6 +13,7 @@ const SIGNING_KEY_SCHEMA_V2: u8 = 2;
 const DELETION_REQUEST_SCHEMA_VERSION: u8 = 1;
 const REPORT_SCHEMA_VERSION: u8 = 1;
 const NOTIFICATION_HISTORY_SCHEMA_VERSION: u8 = 1;
+const KEM_KEY_SCHEMA_VERSION: u8 = 1;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QueuedCommsValue {
@@ -203,6 +204,38 @@ impl SigningKeyValue {
                 })
             }
             SIGNING_KEY_SCHEMA_V2 => postcard::from_bytes(payload).ok(),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KemKeyValue {
+    pub id: uuid::Uuid,
+    pub did: Option<String>,
+    pub public_key_did_key: String,
+    pub private_key_bytes: Vec<u8>,
+    pub used: bool,
+    pub created_at_ms: i64,
+    pub expires_at_ms: i64,
+    pub used_at_ms: Option<i64>,
+    pub encryption_version: i32,
+}
+
+impl KemKeyValue {
+    pub fn serialize(&self) -> Vec<u8> {
+        let payload =
+            postcard::to_allocvec(self).expect("DeletionRequestValue serialization cannot fail");
+        let mut buf = Vec::with_capacity(1 + payload.len());
+        buf.push(KEM_KEY_SCHEMA_VERSION);
+        buf.extend_from_slice(&payload);
+        buf
+    }
+
+    pub fn deserialize(bytes: &[u8]) -> Option<Self> {
+        let (&version, payload) = bytes.split_first()?;
+        match version {
+            KEM_KEY_SCHEMA_VERSION => postcard::from_bytes(payload).ok(),
             _ => None,
         }
     }
@@ -438,6 +471,13 @@ pub fn signing_key_by_id_key(key_id: uuid::Uuid) -> SmallVec<[u8; 128]> {
         .build()
 }
 
+pub fn kem_key_key(public_key_did_key: &str) -> SmallVec<[u8; 128]> {
+    KeyBuilder::new()
+        .tag(KeyTag::KEM_KEY)
+        .string(public_key_did_key)
+        .build()
+}
+
 pub fn deletion_request_key(token: &str) -> SmallVec<[u8; 128]> {
     KeyBuilder::new()
         .tag(KeyTag::INFRA_DELETION_REQUEST)
@@ -662,6 +702,24 @@ mod tests {
         };
         let bytes = val.serialize();
         let decoded = DeletionRequestValue::deserialize(&bytes).unwrap();
+        assert_eq!(val, decoded);
+    }
+
+    #[test]
+    fn kem_key_value_roundtrip() {
+        let val = KemKeyValue {
+            id: uuid::Uuid::new_v4(),
+            did: Some("did:plc:test".to_owned()),
+            public_key_did_key: "did:key:z123".to_owned(),
+            private_key_bytes: vec![1, 2, 3, 4],
+            used: false,
+            created_at_ms: 1700000000000,
+            expires_at_ms: 1700000600000,
+            used_at_ms: None,
+            encryption_version: 1,
+        };
+        let bytes = val.serialize();
+        let decoded = KemKeyValue::deserialize(&bytes).unwrap();
         assert_eq!(val, decoded);
     }
 

@@ -5,7 +5,8 @@ use tranquil_db_traits::{
     AdminAccountInfo, CommsChannel, CommsMessageType, CommsStatus, DbError, DeletionRequest,
     DeletionRequestWithToken, InfraRepository, InviteCodeError, InviteCodeInfo, InviteCodeRow,
     InviteCodeSortOrder, InviteCodeState, InviteCodeUse, NotificationHistoryRow, OutboundMessage,
-    PlcTokenInfo, QueuedComms, ReservedSigningKey, ReservedSigningKeyFull, ValidatedInviteCode,
+    PlcTokenInfo, QueuedComms, ReservedKemKey, ReservedSigningKey, ReservedSigningKeyFull,
+    ValidatedInviteCode,
 };
 use tranquil_types::{Did, InviteCode};
 use uuid::Uuid;
@@ -645,6 +646,56 @@ impl InfraRepository for PostgresInfraRepository {
         Ok(result.map(|r| ReservedSigningKey {
             id: r.id,
             private_key_bytes: r.private_key_bytes,
+        }))
+    }
+
+    async fn reserve_kem_key(
+        &self,
+        did: Option<&Did>,
+        public_key_did_key: &Did,
+        private_key_bytes: &[u8],
+        expires_at: DateTime<Utc>,
+        encryption_version: i32,
+    ) -> Result<Uuid, DbError> {
+        let did_str = did.map(|d| d.as_str());
+        let id = sqlx::query_scalar!(
+            r#"INSERT INTO reserved_kem_keys (did, public_key_did_key, private_key_bytes, expires_at, encryption_version)
+               VALUES ($1, $2, $3, $4, $5)
+               RETURNING id"#,
+            did_str,
+            public_key_did_key.as_str(),
+            private_key_bytes,
+            expires_at,
+            encryption_version,
+        )
+        .fetch_one(&self.pool)
+        .await
+        .map_err(map_sqlx_error)?;
+
+        Ok(id)
+    }
+
+    async fn get_reserved_kem_key(
+        &self,
+        public_key_did_key: &Did,
+    ) -> Result<Option<ReservedKemKey>, DbError> {
+        let result = sqlx::query!(
+            r#"SELECT id, private_key_bytes, encryption_version
+               FROM reserved_kem_keys
+               WHERE public_key_did_key = $1
+                 AND used_at IS NULL
+                 AND expires_at > NOW()
+               FOR UPDATE"#,
+            public_key_did_key.as_str()
+        )
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(map_sqlx_error)?;
+
+        Ok(result.map(|r| ReservedKemKey {
+            id: r.id,
+            private_key_bytes: r.private_key_bytes,
+            encryption_version: r.encryption_version,
         }))
     }
 
