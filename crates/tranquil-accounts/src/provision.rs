@@ -20,7 +20,11 @@ pub struct PlcDidResult {
     pub signing_key: SigningKey,
 }
 
-pub async fn create_plc_did(state: &AppState, handle: &Handle) -> Result<PlcDidResult, ApiError> {
+pub async fn create_plc_did(
+    state: &AppState,
+    handle: &Handle,
+    kem_key: DidKey,
+) -> Result<PlcDidResult, ApiError> {
     use k256::SecretKey;
     use rand::rngs::OsRng;
 
@@ -31,7 +35,7 @@ pub async fn create_plc_did(state: &AppState, handle: &Handle) -> Result<PlcDidR
         ApiError::InternalError(None)
     })?;
 
-    let did = submit_plc_genesis(state, &signing_key, handle).await?;
+    let did = submit_plc_genesis(state, &signing_key, handle, kem_key).await?;
 
     Ok(PlcDidResult {
         did,
@@ -44,6 +48,7 @@ pub async fn submit_plc_genesis(
     state: &AppState,
     signing_key: &SigningKey,
     handle: &Handle,
+    kem_key: DidKey,
 ) -> Result<Did, ApiError> {
     let hostname = &tranquil_config::get().server.hostname;
     let pds_endpoint = format!("https://{}", hostname);
@@ -53,6 +58,7 @@ pub async fn submit_plc_genesis(
         tranquil_config::get().secrets.plc_rotation_key.as_ref(),
         handle,
         &pds_endpoint,
+        kem_key,
     )
     .map_err(|e| {
         tracing::error!("Error creating PLC genesis operation: {:?}", e);

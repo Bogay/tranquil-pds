@@ -386,6 +386,7 @@ pub async fn create_account(
                         &state,
                         &signing_key,
                         &handle,
+                        kem_key.did_key,
                     )
                     .await
                     {
@@ -398,6 +399,7 @@ pub async fn create_account(
                     &state,
                     &signing_key,
                     &handle,
+                    kem_key.did_key,
                 )
                 .await
                 {

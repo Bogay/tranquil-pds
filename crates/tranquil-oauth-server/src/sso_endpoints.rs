@@ -1060,6 +1060,7 @@ pub async fn complete_registration(
                 tranquil_config::get().secrets.plc_rotation_key.as_ref(),
                 &handle,
                 &pds_endpoint,
+                kem_key.did_key,
             ) {
                 Ok(r) => r,
                 Err(e) => {

@@ -447,11 +447,13 @@ pub fn create_genesis_operation(
     configured_rotation_key: Option<&DidKey>,
     handle: &Handle,
     pds_endpoint: &str,
+    kem_key: DidKey,
 ) -> Result<GenesisResult, PlcError> {
     let signing_did_key = signing_key_to_did_key(signing_key);
     let rotation_keys = rotation_keys_for(configured_rotation_key, signing_key);
     let mut verification_methods = HashMap::new();
     verification_methods.insert("atproto".to_string(), signing_did_key.into());
+    verification_methods.insert("atproto_kem".to_string(), kem_key.into());
     let mut services = HashMap::new();
     services.insert(
         "atproto_pds".to_string(),
@@ -573,6 +575,8 @@ fn verify_signature_with_did_key(
 
 #[cfg(test)]
 mod tests {
+    use tranquil_types::kem_to_did_key;
+
     use super::*;
 
     #[test]
@@ -618,11 +622,14 @@ mod tests {
         let key = SigningKey::random(&mut rand::thread_rng());
         let signing_did_key = signing_key_to_did_key(&key);
         let operator_key = signing_key_to_did_key(&SigningKey::random(&mut rand::thread_rng()));
+        let public_key = p256::SecretKey::random(&mut rand::thread_rng()).public_key();
+        let kem_key = kem_to_did_key(public_key);
         let result = create_genesis_operation(
             &key,
             Some(&operator_key),
             &crate::types::Handle::new("whelk.nel.pet").expect("valid handle"),
             "https://nel.pet",
+            kem_key,
         )
         .unwrap();
         let rotation_keys = result.signed_operation["rotationKeys"]

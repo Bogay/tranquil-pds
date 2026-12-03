@@ -401,10 +401,12 @@ pub async fn create_delegated_account(
         encryption_version: tranquil_pds::config::ENCRYPTION_VERSION,
     };
 
-    let plc = create_plc_did(&state, &handle).await.map_err(|e| {
-        tracing::error!("PLC DID creation failed: {:?}", e);
-        e
-    })?;
+    let plc = create_plc_did(&state, &handle, kem_key.did_key)
+        .await
+        .map_err(|e| {
+            tracing::error!("PLC DID creation failed: {:?}", e);
+            e
+        })?;
     let did = plc.did;
     info!(did = %did, handle = %handle, controller = %can_control.did(), "Created DID for delegated account");
 
