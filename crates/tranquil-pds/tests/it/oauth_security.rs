@@ -2426,6 +2426,29 @@ async fn test_passkey_account_has_mfa() {
 }
 
 #[tokio::test]
+async fn test_passkey_account_has_kem_key() {
+    let mut lewis = create_passkey_user("lewis").await;
+    let manage_app = oauth_app("account-manage").await;
+    let jwt = account_manage_token(&manage_app, &mut lewis).await;
+    let pref: Value = client()
+        .get(format!(
+            "{}/xrpc/_account.getLegacyLoginPreference",
+            base_url().await
+        ))
+        .bearer_auth(&jwt)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        pref["hasMfa"], true,
+        "a passkey must count as a second factor: {pref}"
+    );
+}
+
+#[tokio::test]
 async fn test_passkey_page_login_flow() {
     let mut alice = create_passkey_user("alice").await;
     let manage_app = oauth_app("account-manage").await;

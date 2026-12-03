@@ -2826,7 +2826,7 @@ impl UserOps {
             false,
             false,
             false,
-            None,
+            Some(&input.kem_key),
         );
 
         let result = self.write_new_account(&user_value, &input.commit_cid, &input.repo_rev)?;
@@ -2859,7 +2859,7 @@ impl UserOps {
             false,
             is_admin,
             false,
-            None,
+            Some(&input.kem_key),
         );
 
         let result = self.write_new_account(&user_value, &input.commit_cid, &input.repo_rev)?;

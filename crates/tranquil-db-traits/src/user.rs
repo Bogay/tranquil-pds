@@ -1057,6 +1057,7 @@ pub struct CreateDelegatedAccountInput {
     pub commit_cid: CidLink,
     pub repo_rev: Tid,
     pub genesis_block_cids: Vec<Vec<u8>>,
+    pub kem_key: EncryptedKemKey,
 }
 
 #[derive(Debug, Clone)]
@@ -1079,6 +1080,7 @@ pub struct CreatePasskeyAccountInput {
     pub genesis_block_cids: Vec<Vec<u8>>,
     pub invite_code: Option<InviteCode>,
     pub birthdate_pref: Option<serde_json::Value>,
+    pub kem_key: EncryptedKemKey,
 }
 
 #[derive(Debug, Clone)]

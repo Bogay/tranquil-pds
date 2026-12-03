@@ -2640,6 +2640,19 @@ impl UserRepository for PostgresUserRepository {
         .map_err(|e: sqlx::Error| tranquil_db_traits::CreateAccountError::Database(e.to_string()))?;
 
         sqlx::query!(
+            r#"INSERT INTO user_kem_keys (user_id, key_bytes, encryption_version)
+                      VALUES ($1, $2, $3)"#,
+            user_id,
+            &input.kem_key.key_bytes,
+            encryption_version
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(|e: sqlx::Error| {
+            tranquil_db_traits::CreateAccountError::Database(e.to_string())
+        })?;
+
+        sqlx::query!(
             r#"INSERT INTO account_delegations (delegated_did, controller_did, granted_scopes, granted_by)
                VALUES ($1, $2, $3, $4)"#,
             input.did.as_str(),
@@ -2754,6 +2767,20 @@ impl UserRepository for PostgresUserRepository {
         .execute(&mut *tx)
         .await
         .map_err(|e: sqlx::Error| tranquil_db_traits::CreateAccountError::Database(e.to_string()))?;
+
+        let kem_key = input.kem_key.clone();
+        sqlx::query!(
+            r#"INSERT INTO user_kem_keys (user_id, key_bytes, encryption_version)
+                   VALUES ($1, $2, $3)"#,
+            user_id,
+            kem_key.key_bytes,
+            kem_key.encryption_version
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(|e: sqlx::Error| {
+            tranquil_db_traits::CreateAccountError::Database(e.to_string())
+        })?;
 
         if let Some(key_id) = input.reserved_key_id {
             sqlx::query!(

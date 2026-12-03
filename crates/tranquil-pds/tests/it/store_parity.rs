@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use tranquil_db::Repositories;
+use tranquil_db::{EncryptedKemKey, Repositories};
 use tranquil_db_traits::{
     Backlink, BacklinkPath, BlobStorageFuture, CommsChannel, CommsMessageType, OutboundMessage,
     RECORD_BLOB_REFS_COMPLETE_KEY,
@@ -167,6 +167,44 @@ async fn seed_user(repos: &Repositories, did: &Did, handle: &Handle) -> Uuid {
     repos
         .user
         .create_password_account(&input)
+        .await
+        .unwrap()
+        .user_id
+}
+
+async fn seed_passkey_user(repos: &Repositories, did: &Did, handle: &Handle) -> Uuid {
+    let commit_cid = CidLink::from_cid(&crate::helpers::make_cid(did.as_str().as_bytes()));
+    let key_bytes = vec![1u8, 2, 3, 4, 5, 6, 7, 8];
+    let encryption_version: i32 = 1;
+    let kem_key = EncryptedKemKey {
+        key_bytes,
+        encryption_version,
+    };
+    let setup_expires_at = chrono::Utc::now() + chrono::Duration::hours(24);
+    let input = tranquil_db_traits::CreatePasskeyAccountInput {
+        handle: handle.clone(),
+        email: "email@example.com".to_owned(),
+        did: did.clone(),
+        preferred_comms_channel: CommsChannel::Email,
+        discord_username: None,
+        telegram_username: None,
+        signal_username: None,
+        deactivated_at: None,
+        encrypted_key_bytes: vec![0u8; 32],
+        encryption_version: 0,
+        reserved_key_id: None,
+        commit_cid,
+        repo_rev: Tid::new("3k2aaaaaaaaaa").expect("valid TID"),
+        genesis_block_cids: vec![],
+        invite_code: None,
+        birthdate_pref: None,
+        kem_key,
+        setup_token_hash: tranquil_types::PasswordHash::new("parity-test-hash"),
+        setup_expires_at,
+    };
+    repos
+        .user
+        .create_passkey_account(&input)
         .await
         .unwrap()
         .user_id
@@ -1762,6 +1800,27 @@ async fn user_kem_key_tests() {
 
     assert!(pg_result.is_err());
     assert!(store_result.is_err());
+}
+
+#[tokio::test]
+async fn user_with_passkey_kem_key_tests() {
+    let f = ParityFixture::new().await;
+    let did = test_did("cuttle");
+    let handle = test_handle("cuttle");
+
+    let pg_uid = seed_passkey_user(&f.pg, &did, &handle).await;
+    let store_uid = seed_passkey_user(&f.store, &did, &handle).await;
+
+    let pg_user_kem_key = f.pg.user.get_user_kem_key_by_id(pg_uid).await.unwrap();
+    let store_user_kem_key = f
+        .store
+        .user
+        .get_user_kem_key_by_id(store_uid)
+        .await
+        .unwrap();
+
+    assert!(pg_user_kem_key.is_some());
+    assert!(store_user_kem_key.is_some());
 }
 
 #[tokio::test]
