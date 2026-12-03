@@ -13,8 +13,8 @@ use tokio_util::sync::CancellationToken;
 use tracing::warn;
 use tranquil_db_traits::BlobStorageFuture;
 use tranquil_db_traits::{
-    AppPasswordCreate, AppPasswordPrivilege, CommsChannel, CreatePasswordAccountInput, ImportBlock,
-    ImportRecord, SequenceNumber,
+    AppPasswordCreate, AppPasswordPrivilege, CommsChannel, CreatePasswordAccountInput,
+    EncryptedKemKey, ImportBlock, ImportRecord, SequenceNumber,
 };
 use tranquil_types::{CidLink, Did, InviteCode};
 
@@ -301,10 +301,22 @@ async fn import_account(
         record_blobs,
         prefs,
         signing_key,
+        kem_key,
         ..
     } = store;
     let encrypted_key_bytes = crate::config::encrypt_key(&signing_key.to_bytes())
         .map_err(|e| sink("key encryption", e))?;
+    let encrypted_kem_key_bytes = kem_key
+        .map(|key| {
+            let kem_key_bytes = key.to_bytes();
+            crate::config::encrypt_key(&kem_key_bytes).map_err(|e| sink("key encryption", e))
+        })
+        .transpose()?;
+    let kem_key = encrypted_kem_key_bytes.map(|bytes| EncryptedKemKey {
+        key_bytes: bytes,
+        encryption_version: crate::config::ENCRYPTION_VERSION,
+    });
+
     let input = CreatePasswordAccountInput {
         handle: row.handle.clone(),
         email: credentials.and_then(|cred| cred.email.as_ref().map(|a| a.as_str().to_owned())),
@@ -324,7 +336,7 @@ async fn import_account(
         genesis_block_cids: Vec::new(),
         invite_code,
         birthdate_pref: None,
-        kem_key: None,
+        kem_key,
     };
     let user = &state.repos.user;
     let user_id = try_sink!(

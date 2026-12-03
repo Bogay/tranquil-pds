@@ -493,6 +493,7 @@ pub struct ActorStore {
     pub space_rows: i64,
     pub signing_key: SigningKey,
     pub pending_did_op: bool,
+    pub kem_key: Option<p256::SecretKey>,
 }
 
 pub async fn read_actor_store(ref_dir: &Path, did: &Did) -> SqlResult<ActorStore> {
@@ -608,6 +609,23 @@ pub async fn read_actor_store(ref_dir: &Path, did: &Did) -> SqlResult<ActorStore
         )
     })?;
 
+    let kem_key_path = dir.join("kem_key");
+    let kem_key = if kem_key_path.is_file() {
+        let raw_kem_key = std::fs::read(&kem_key_path).map_err(|source| ReaderError::File {
+            path: kem_key_path,
+            source,
+        })?;
+        let kem_key = p256::SecretKey::from_slice(&raw_kem_key).map_err(|_| {
+            invalid(
+                "kem key file of raw secp256k1",
+                format!("{} bytes", raw_key.len()),
+            )
+        })?;
+        Some(kem_key)
+    } else {
+        None
+    };
+
     Ok(ActorStore {
         repo_root_cid: Cid::from_str(&root_cid).map_err(|_| invalid("repo_root.cid", root_cid))?,
         repo_rev: Tid::new(rev).map_err(|e| invalid("repo_root.rev", e))?,
@@ -619,6 +637,7 @@ pub async fn read_actor_store(ref_dir: &Path, did: &Did) -> SqlResult<ActorStore
         space_rows,
         signing_key,
         pending_did_op: dir.join("did-op").is_file(),
+        kem_key,
     })
 }
 
