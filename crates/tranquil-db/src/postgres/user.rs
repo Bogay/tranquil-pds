@@ -2644,7 +2644,7 @@ impl UserRepository for PostgresUserRepository {
                       VALUES ($1, $2, $3)"#,
             user_id,
             &input.kem_key.key_bytes,
-            encryption_version
+            input.encryption_version
         )
         .execute(&mut *tx)
         .await
@@ -2928,6 +2928,19 @@ impl UserRepository for PostgresUserRepository {
         .execute(&mut *tx)
         .await
         .map_err(|e: sqlx::Error| tranquil_db_traits::CreateAccountError::Database(e.to_string()))?;
+
+        sqlx::query!(
+            r#"INSERT INTO user_kem_keys (user_id, key_bytes, encryption_version)
+                      VALUES ($1, $2, $3)"#,
+            user_id,
+            &input.kem_key.key_bytes,
+            input.encryption_version
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(|e: sqlx::Error| {
+            tranquil_db_traits::CreateAccountError::Database(e.to_string())
+        })?;
 
         sqlx::query!(
             "INSERT INTO repos (user_id, repo_root_cid, repo_rev) VALUES ($1, $2, $3)",

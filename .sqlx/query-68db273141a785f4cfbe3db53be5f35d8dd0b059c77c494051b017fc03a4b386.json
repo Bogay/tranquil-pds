@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO user_kem_keys (user_id, key_bytes, encryption_version)\n                      VALUES ($1, $2, $3)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bytea",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "68db273141a785f4cfbe3db53be5f35d8dd0b059c77c494051b017fc03a4b386"
+}

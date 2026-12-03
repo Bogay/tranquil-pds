@@ -1105,6 +1105,7 @@ pub struct CreateSsoAccountInput {
     pub sso_provider_email: Option<String>,
     pub sso_provider_email_verified: bool,
     pub pending_registration_token: String,
+    pub kem_key: EncryptedKemKey,
 }
 
 #[derive(Debug, Clone)]
