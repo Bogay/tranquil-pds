@@ -995,6 +995,12 @@ pub struct UserForRecovery {
 }
 
 #[derive(Debug, Clone)]
+pub struct EncryptedKemKey {
+    pub key_bytes: Vec<u8>,
+    pub encryption_version: i32,
+}
+
+#[derive(Debug, Clone)]
 pub struct CreatePasswordAccountInput {
     pub handle: Handle,
     pub email: Option<String>,
@@ -1009,6 +1015,7 @@ pub struct CreatePasswordAccountInput {
     pub encrypted_key_bytes: Vec<u8>,
     pub encryption_version: i32,
     pub reserved_key_id: Option<Uuid>,
+    pub kem_key: Option<EncryptedKemKey>,
     pub commit_cid: CidLink,
     pub repo_rev: Tid,
     pub genesis_block_cids: Vec<Vec<u8>>,

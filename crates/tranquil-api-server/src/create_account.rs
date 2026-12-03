@@ -7,7 +7,8 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tracing::{debug, error, info};
-use tranquil_accounts::did::verify_did_web;
+use tranquil_accounts::{did::verify_did_web, provision::generate_kem_key};
+use tranquil_db_traits::EncryptedKemKey;
 use tranquil_pds::api::error::ApiError;
 use tranquil_pds::api::invite::check_registration_invite;
 use tranquil_pds::auth::{ServiceTokenVerifier, extract_auth_token_from_header, is_service_token};
@@ -304,6 +305,14 @@ pub async fn create_account(
     let secret_key_bytes = key_result.secret_key_bytes;
     let signing_key = key_result.signing_key;
     let reserved_key_id = key_result.reserved_key_id;
+    let kem_key = match generate_kem_key() {
+        Ok(k) => k,
+        Err(e) => return e.into_response(),
+    };
+    let encrypted_kem_key = EncryptedKemKey {
+        key_bytes: kem_key.encrypted_key_bytes,
+        encryption_version: tranquil_pds::config::ENCRYPTION_VERSION,
+    };
     let did_type = input.did_type.as_deref().unwrap_or("plc");
     let did: Did = match did_type {
         "web" => {
@@ -501,6 +510,7 @@ pub async fn create_account(
         genesis_block_cids: repo.genesis_block_cids,
         invite_code: invite_registration.into_invite_code(),
         birthdate_pref,
+        kem_key: Some(encrypted_kem_key),
     };
 
     let create_result = match state

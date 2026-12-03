@@ -312,3 +312,14 @@ async fn test_update_email_via_notification_prefs() {
     let body: Value = resp.json().await.unwrap();
     assert_eq!(body["email"], unique_email);
 }
+
+#[tokio::test]
+async fn account_has_kem_key() {
+    let client = client();
+    let repos = get_test_repos().await;
+    let (_token, did) = create_account_and_login(&client).await;
+
+    let user_id = user_id_of(repos, &Did::new(did).unwrap()).await;
+    let kem_key = repos.user.get_user_kem_key_by_id(user_id).await.unwrap();
+    assert!(kem_key.is_some());
+}

@@ -2507,6 +2507,21 @@ impl UserRepository for PostgresUserRepository {
         .await
         .map_err(|e: sqlx::Error| tranquil_db_traits::CreateAccountError::Database(e.to_string()))?;
 
+        if let Some(kem_key) = input.kem_key.clone() {
+            sqlx::query!(
+                r#"INSERT INTO user_kem_keys (user_id, key_bytes, encryption_version)
+                   VALUES ($1, $2, $3)"#,
+                user_id,
+                kem_key.key_bytes,
+                kem_key.encryption_version
+            )
+            .execute(&mut *tx)
+            .await
+            .map_err(|e: sqlx::Error| {
+                tranquil_db_traits::CreateAccountError::Database(e.to_string())
+            })?;
+        };
+
         if let Some(key_id) = input.reserved_key_id {
             sqlx::query!(
                 "UPDATE reserved_signing_keys SET used_at = NOW() WHERE id = $1",

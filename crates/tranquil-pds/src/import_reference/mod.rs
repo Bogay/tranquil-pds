@@ -324,6 +324,7 @@ async fn import_account(
         genesis_block_cids: Vec::new(),
         invite_code,
         birthdate_pref: None,
+        kem_key: None,
     };
     let user = &state.repos.user;
     let user_id = try_sink!(

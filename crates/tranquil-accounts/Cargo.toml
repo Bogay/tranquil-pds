@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 tranquil-pds = { workspace = true }
 tranquil-types = { workspace = true }
+tranquil-crypto = { workspace = true }
 tranquil-config = { workspace = true }
 tranquil-db-traits = { workspace = true }
 

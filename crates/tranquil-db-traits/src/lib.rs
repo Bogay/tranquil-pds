@@ -60,7 +60,7 @@ pub use sso::{
 pub use user::{
     AccountSearchResult, AccountType, CompletePasskeySetupInput, CreateAccountError,
     CreateDelegatedAccountInput, CreatePasskeyAccountInput, CreatePasswordAccountInput,
-    CreatePasswordAccountResult, CreateSsoAccountInput, DidWebOverrides,
+    CreatePasswordAccountResult, CreateSsoAccountInput, DidWebOverrides, EncryptedKemKey,
     MigrationReactivationError, MigrationReactivationInput, NotificationPrefs, OAuthTokenWithUser,
     PasswordResetResult, ReactivatedAccountInfo, RecoverPasskeyAccountInput,
     RecoverPasskeyAccountResult, ScheduledDeletionAccount, StoredBackupCode, StoredPasskey,

@@ -162,6 +162,7 @@ async fn seed_user(repos: &Repositories, did: &Did, handle: &Handle) -> Uuid {
         genesis_block_cids: vec![],
         invite_code: None,
         birthdate_pref: None,
+        kem_key: None,
     };
     repos
         .user

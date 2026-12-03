@@ -26,16 +26,17 @@ use tranquil_db_traits::{
     AccountSearchResult, AccountType, ChannelVerificationStatus, CommsChannel,
     CompletePasskeySetupInput, CreateAccountError, CreateDelegatedAccountInput,
     CreatePasskeyAccountInput, CreatePasswordAccountInput, CreatePasswordAccountResult,
-    CreateSsoAccountInput, DidWebOverrides, MigrationReactivationError, MigrationReactivationInput,
-    NotificationPrefs, OAuthTokenWithUser, PasswordResetResult, ReactivatedAccountInfo,
-    RecoverPasskeyAccountInput, RecoverPasskeyAccountResult, ScheduledDeletionAccount,
-    StoredBackupCode, StoredPasskey, TotpRecord, TotpRecordState, User2faStatus, UserAuthInfo,
-    UserCommsPrefs, UserConfirmSignup, UserDidWebInfo, UserEmailInfo, UserForDeletion,
-    UserForDidDoc, UserForDidDocBuild, UserForPasskeyRecovery, UserForPasskeySetup,
-    UserForRecovery, UserForVerification, UserIdAndHandle, UserIdAndPasswordHash,
-    UserIdHandleEmail, UserInfoForAuth, UserKeyInfo, UserKeyWithId, UserLegacyLoginPref,
-    UserLoginCheck, UserLoginFull, UserLoginInfo, UserPasswordInfo, UserResendVerification,
-    UserResetCodeInfo, UserRow, UserSessionInfo, UserStatus, UserWithKey, WebauthnChallengeType,
+    CreateSsoAccountInput, DidWebOverrides, EncryptedKemKey, MigrationReactivationError,
+    MigrationReactivationInput, NotificationPrefs, OAuthTokenWithUser, PasswordResetResult,
+    ReactivatedAccountInfo, RecoverPasskeyAccountInput, RecoverPasskeyAccountResult,
+    ScheduledDeletionAccount, StoredBackupCode, StoredPasskey, TotpRecord, TotpRecordState,
+    User2faStatus, UserAuthInfo, UserCommsPrefs, UserConfirmSignup, UserDidWebInfo, UserEmailInfo,
+    UserForDeletion, UserForDidDoc, UserForDidDocBuild, UserForPasskeyRecovery,
+    UserForPasskeySetup, UserForRecovery, UserForVerification, UserIdAndHandle,
+    UserIdAndPasswordHash, UserIdHandleEmail, UserInfoForAuth, UserKeyInfo, UserKeyWithId,
+    UserLegacyLoginPref, UserLoginCheck, UserLoginFull, UserLoginInfo, UserPasswordInfo,
+    UserResendVerification, UserResetCodeInfo, UserRow, UserSessionInfo, UserStatus, UserWithKey,
+    WebauthnChallengeType,
 };
 use tranquil_types::{CidLink, Did, Handle, Jti, PasswordHash};
 
@@ -2605,8 +2606,13 @@ impl UserOps {
         password_required: bool,
         is_admin: bool,
         inbound_migration: bool,
+        encrypted_kem_key: Option<&EncryptedKemKey>,
     ) -> UserValue {
         let now_ms = Utc::now().timestamp_millis();
+        let kem_key = encrypted_kem_key.map(|e| UserKem {
+            key_bytes: e.key_bytes.clone(),
+            encryption_version: e.encryption_version,
+        });
         UserValue {
             id: Uuid::new_v4(),
             did: did.to_string(),
@@ -2641,7 +2647,7 @@ impl UserOps {
             signal_verified: false,
             delete_after_ms: None,
             inbound_migration,
-            kem_key: None,
+            kem_key,
         }
     }
 
@@ -2792,6 +2798,7 @@ impl UserOps {
             input.password_hash.is_some(),
             is_admin,
             input.inbound_migration,
+            input.kem_key.as_ref(),
         );
 
         self.write_new_account(&user_value, &input.commit_cid, &input.repo_rev)
@@ -2819,6 +2826,7 @@ impl UserOps {
             false,
             false,
             false,
+            None,
         );
 
         let result = self.write_new_account(&user_value, &input.commit_cid, &input.repo_rev)?;
@@ -2851,6 +2859,7 @@ impl UserOps {
             false,
             is_admin,
             false,
+            None,
         );
 
         let result = self.write_new_account(&user_value, &input.commit_cid, &input.repo_rev)?;
@@ -2896,6 +2905,7 @@ impl UserOps {
             false,
             is_admin,
             false,
+            None,
         );
 
         self.write_new_account(&user_value, &input.commit_cid, &input.repo_rev)

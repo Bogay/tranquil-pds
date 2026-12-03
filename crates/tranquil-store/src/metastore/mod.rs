@@ -603,6 +603,7 @@ mod tests {
             genesis_block_cids: vec![],
             invite_code: None,
             birthdate_pref: None,
+            kem_key: None,
         };
         ms.user_ops().create_password_account(&input).unwrap();
     }

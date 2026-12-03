@@ -2,6 +2,8 @@ use jacquard_common::types::{integer::LimitedU32, string::Tid as JacquardTid};
 use jacquard_repo::{mst::Mst, storage::BlockStore};
 use k256::ecdsa::SigningKey;
 use std::sync::Arc;
+use tranquil_crypto::Kem;
+use tranquil_crypto::P256Kem;
 use tranquil_db_traits::CommsChannel;
 use tranquil_pds::api::error::ApiError;
 use tranquil_pds::oauth::scopes::ScopeSet;
@@ -9,6 +11,8 @@ use tranquil_pds::oauth::{REGISTRATION_FLOW_EXTENDED_EXPIRY_SECS, RequestId};
 use tranquil_pds::repo_ops::create_signed_commit;
 use tranquil_pds::state::AppState;
 use tranquil_pds::types::{CidLink, Did, Handle, Tid};
+use tranquil_types::DidKey;
+use tranquil_types::kem_to_did_key;
 
 pub struct PlcDidResult {
     pub did: Did,
@@ -122,6 +126,11 @@ pub struct SigningKeyResult {
     pub reserved_key_id: Option<uuid::Uuid>,
 }
 
+pub struct KemKeyResult {
+    pub encrypted_key_bytes: Vec<u8>,
+    pub did_key: DidKey,
+}
+
 pub async fn resolve_signing_key(
     state: &AppState,
     signing_key_did: Option<&Did>,
@@ -164,6 +173,22 @@ pub async fn resolve_signing_key(
             })
         }
     }
+}
+
+pub fn generate_kem_key() -> Result<KemKeyResult, ApiError> {
+    let key = P256Kem::generate();
+    let key_bytes = key.to_bytes();
+    let encrypted_key_bytes = tranquil_pds::config::encrypt_key(&key_bytes).map_err(|e| {
+        tracing::error!("Error encrypting kem key: {:?}", e);
+        ApiError::InternalError(None)
+    })?;
+
+    let public_key = key.public_key();
+    let did_key = kem_to_did_key(public_key);
+    Ok(KemKeyResult {
+        encrypted_key_bytes,
+        did_key,
+    })
 }
 
 #[cfg_attr(
