@@ -23,6 +23,13 @@ validated_string_newtype! {
     validator = |s| jacquard_common::types::string::Rkey::new(s).map(|v| v.as_str().to_owned()).map_err(|_| ());
 }
 
+// SpaceType validates through the same jacquard Nsid parser as Nsid.
+impl From<Nsid> for SpaceType {
+    fn from(nsid: Nsid) -> Self {
+        Self(nsid.into_inner())
+    }
+}
+
 /// `at:space/{spaceDid}/{spaceType}/{skey}`
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct SpaceRef {
@@ -504,6 +511,17 @@ mod tests {
         for invalid in ["", ".", "..", "%%%", "a/b"] {
             assert!(Skey::new(invalid).is_err(), "{invalid:?}");
         }
+    }
+
+    #[test]
+    fn space_type_from_nsid() {
+        let nsid = Nsid::new("com.example.group").unwrap();
+        let space = SpaceRef::new(
+            Did::new("did:plc:asdf123").unwrap(),
+            nsid.into(),
+            Skey::new("default").unwrap(),
+        );
+        assert_eq!(space, SpaceRef::parse(SPACE).unwrap());
     }
 
     #[test]
