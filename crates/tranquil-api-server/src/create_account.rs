@@ -7,7 +7,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tracing::{debug, error, info};
-use tranquil_accounts::{did::verify_did_web, provision::generate_kem_key};
+use tranquil_accounts::{did::verify_did_web, provision::resolve_kem_key};
 use tranquil_db_traits::EncryptedKemKey;
 use tranquil_pds::api::error::ApiError;
 use tranquil_pds::api::invite::check_registration_invite;
@@ -26,6 +26,7 @@ pub struct CreateAccountInput {
     pub did: Option<String>,
     pub did_type: Option<String>,
     pub signing_key: Option<Did>,
+    pub kem_key: Option<Did>,
     pub verification_channel: Option<tranquil_db_traits::CommsChannel>,
     pub discord_username: Option<String>,
     pub telegram_username: Option<String>,
@@ -305,13 +306,13 @@ pub async fn create_account(
     let secret_key_bytes = key_result.secret_key_bytes;
     let signing_key = key_result.signing_key;
     let reserved_key_id = key_result.reserved_key_id;
-    let kem_key = match generate_kem_key() {
+    let kem_key = match resolve_kem_key(&state, input.kem_key.as_ref()).await {
         Ok(k) => k,
         Err(e) => return e.into_response(),
     };
     let encrypted_kem_key = EncryptedKemKey {
         key_bytes: kem_key.encrypted_key_bytes,
-        encryption_version: tranquil_pds::config::ENCRYPTION_VERSION,
+        encryption_version: kem_key.encryption_version,
     };
     let did_type = input.did_type.as_deref().unwrap_or("plc");
     let did: Did = match did_type {
@@ -507,6 +508,7 @@ pub async fn create_account(
         encrypted_key_bytes: repo.encrypted_key_bytes,
         encryption_version: tranquil_pds::config::ENCRYPTION_VERSION,
         reserved_key_id,
+        reserved_kem_key: kem_key.reserved_key,
         commit_cid: commit_cid.clone(),
         repo_rev: repo_rev.clone(),
         genesis_block_cids: repo.genesis_block_cids,

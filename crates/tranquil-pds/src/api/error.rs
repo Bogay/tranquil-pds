@@ -81,6 +81,7 @@ pub enum ApiError {
     AuthorizationError(String),
     InvalidDid(String),
     InvalidSigningKey,
+    IncorrectKemKey,
     SetupExpired,
     InvalidAccount,
     InvalidRecoveryLink,
@@ -227,6 +228,7 @@ impl ApiError {
             | Self::RepoNotReady
             | Self::InvalidDid(_)
             | Self::InvalidSigningKey
+            | Self::IncorrectKemKey
             | Self::SetupExpired
             | Self::InvalidAccount
             | Self::RecoveryLinkExpired
@@ -331,6 +333,7 @@ impl ApiError {
             Self::AuthorizationError(_) => Cow::Borrowed("AuthorizationError"),
             Self::InvalidDid(_) => Cow::Borrowed("InvalidDid"),
             Self::InvalidSigningKey => Cow::Borrowed("InvalidSigningKey"),
+            Self::IncorrectKemKey => Cow::Borrowed("IncorrectKemKey"),
             Self::SetupExpired => Cow::Borrowed("SetupExpired"),
             Self::InvalidAccount => Cow::Borrowed("InvalidAccount"),
             Self::InvalidRecoveryLink => Cow::Borrowed("InvalidRecoveryLink"),
@@ -473,6 +476,9 @@ impl ApiError {
             Self::NoEmail => "Recipient has no email address".into(),
             Self::InvalidSigningKey => {
                 "Signing key not found, already used, or expired".into()
+            }
+            Self::IncorrectKemKey => {
+                "KEM key not found, already used, or expired".into()
             }
             Self::SetupExpired => "Setup has already been completed or expired".into(),
             Self::InvalidAccount => "This account is not a passkey-only account".into(),

@@ -583,7 +583,7 @@ impl UserOps {
                 } else {
                     let key_bytes = Vec::from(key_bytes);
                     val.kem_key = Some(UserKem {
-                        key_bytes: key_bytes,
+                        key_bytes,
                         encryption_version,
                     });
                     self.save_user(user_hash, &val)?;

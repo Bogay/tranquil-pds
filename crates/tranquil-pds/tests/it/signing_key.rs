@@ -97,6 +97,35 @@ async fn test_reserve_signing_key_stores_private_key() {
 }
 
 #[tokio::test]
+async fn test_reserve_kem_key_stores_private_key() {
+    let client = crate::common::client();
+    let base_url = crate::common::base_url().await;
+    let repos = crate::common::get_test_repos().await;
+    let res = client
+        .post(format!(
+            "{}/xrpc/com.atproto.server.reserveKemKey",
+            base_url
+        ))
+        .json(&json!({}))
+        .send()
+        .await
+        .expect("Failed to send request");
+    assert_eq!(res.status(), StatusCode::OK);
+    let body: Value = res.json().await.expect("Response was not valid JSON");
+    let kem_key = body["kemKey"].as_str().unwrap();
+    let row = repos
+        .infra
+        .get_reserved_kem_key(&tranquil_types::Did::new(kem_key.to_string()).expect("valid DID"))
+        .await
+        .expect("db error")
+        .expect("Reserved key not found in database");
+    assert_eq!(
+        row.encryption_version,
+        tranquil_pds::config::ENCRYPTION_VERSION
+    );
+}
+
+#[tokio::test]
 async fn test_reserve_signing_key_unique_keys() {
     let client = crate::common::client();
     let base_url = crate::common::base_url().await;
@@ -200,6 +229,58 @@ async fn test_create_account_with_reserved_signing_key() {
 }
 
 #[tokio::test]
+async fn test_create_account_with_reserved_kem_key() {
+    let client = crate::common::client();
+    let base_url = crate::common::base_url().await;
+    let repos = crate::common::get_test_repos().await;
+    let res = client
+        .post(format!(
+            "{}/xrpc/com.atproto.server.reserveKemKey",
+            base_url
+        ))
+        .json(&json!({}))
+        .send()
+        .await
+        .expect("Failed to reserve kem key");
+    assert_eq!(res.status(), StatusCode::OK);
+    let body: Value = res.json().await.unwrap();
+    let kem_key = body["kemKey"].as_str().unwrap();
+    repos
+        .infra
+        .get_reserved_kem_key(&tranquil_types::Did::new(kem_key.to_string()).expect("valid DID"))
+        .await
+        .expect("db error")
+        .expect("Reserved key not found");
+    let handle = format!("rk{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
+    let res = client
+        .post(format!(
+            "{}/xrpc/com.atproto.server.createAccount",
+            base_url
+        ))
+        .json(&json!({
+            "handle": handle,
+            "email": format!("{}@example.com", handle),
+            "password": "Testpass123!",
+            "kemKey": kem_key
+        }))
+        .send()
+        .await
+        .expect("Failed to create account");
+    assert_eq!(res.status(), StatusCode::OK);
+    let body: Value = res.json().await.unwrap();
+    assert!(body["did"].is_string());
+    let did = body["did"].as_str().unwrap();
+    let access_jwt = verify_new_account(&client, did).await;
+    assert!(!access_jwt.is_empty());
+    let reserved = repos
+        .infra
+        .get_reserved_kem_key(&tranquil_types::Did::new(kem_key.to_string()).expect("valid DID"))
+        .await
+        .expect("db error");
+    assert!(reserved.is_none(), "Reserved key should be marked as used");
+}
+
+#[tokio::test]
 async fn test_create_account_with_invalid_signing_key() {
     let client = crate::common::client();
     let base_url = crate::common::base_url().await;
@@ -221,6 +302,30 @@ async fn test_create_account_with_invalid_signing_key() {
     assert_eq!(res.status(), StatusCode::BAD_REQUEST);
     let body: Value = res.json().await.unwrap();
     assert_eq!(body["error"], "InvalidSigningKey");
+}
+
+#[tokio::test]
+async fn test_create_account_with_incorrect_kem_key() {
+    let client = crate::common::client();
+    let base_url = crate::common::base_url().await;
+    let handle = format!("bk{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
+    let res = client
+        .post(format!(
+            "{}/xrpc/com.atproto.server.createAccount",
+            base_url
+        ))
+        .json(&json!({
+            "handle": handle,
+            "email": format!("{}@example.com", handle),
+            "password": "Testpass123!",
+            "kemKey": "did:key:zNonExistentKey12345"
+        }))
+        .send()
+        .await
+        .expect("Failed to send request");
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body["error"], "IncorrectKemKey");
 }
 
 #[tokio::test]

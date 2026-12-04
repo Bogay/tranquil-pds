@@ -2534,6 +2534,18 @@ impl UserRepository for PostgresUserRepository {
             })?;
         }
 
+        if let Some(kem_key) = &input.reserved_kem_key {
+            sqlx::query!(
+                "UPDATE reserved_kem_keys SET used_at = NOW() WHERE public_key_did_key = $1",
+                kem_key.as_str()
+            )
+            .execute(&mut *tx)
+            .await
+            .map_err(|e: sqlx::Error| {
+                tranquil_db_traits::CreateAccountError::Database(e.to_string())
+            })?;
+        }
+
         sqlx::query!(
             "INSERT INTO repos (user_id, repo_root_cid, repo_rev) VALUES ($1, $2, $3)",
             user_id,
@@ -2786,6 +2798,18 @@ impl UserRepository for PostgresUserRepository {
             sqlx::query!(
                 "UPDATE reserved_signing_keys SET used_at = NOW() WHERE id = $1",
                 key_id
+            )
+            .execute(&mut *tx)
+            .await
+            .map_err(|e: sqlx::Error| {
+                tranquil_db_traits::CreateAccountError::Database(e.to_string())
+            })?;
+        }
+
+        if let Some(kem_key) = &input.reserved_kem_key {
+            sqlx::query!(
+                "UPDATE reserved_kem_keys SET used_at = NOW() WHERE public_key_did_key = $1",
+                kem_key.as_str()
             )
             .execute(&mut *tx)
             .await

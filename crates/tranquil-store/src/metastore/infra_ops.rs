@@ -882,6 +882,25 @@ impl InfraOps {
             }))
     }
 
+    pub fn mark_kem_key_used(&self, public_key_did_key: &str) -> Result<(), MetastoreError> {
+        let key = kem_key_key(public_key_did_key);
+        let Some(mut val) = point_lookup(
+            &self.infra,
+            key.as_slice(),
+            KemKeyValue::deserialize,
+            "corrupt kem key",
+        )?
+        else {
+            return Ok(());
+        };
+
+        val.used = true;
+        val.used_at_ms = Some(Utc::now().timestamp_millis());
+        self.infra
+            .insert(key.as_slice(), val.serialize())
+            .map_err(MetastoreError::Fjall)
+    }
+
     pub fn mark_signing_key_used(&self, key_id: Uuid) -> Result<(), MetastoreError> {
         let id_key = signing_key_by_id_key(key_id);
         let pub_key_str = match self

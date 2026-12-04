@@ -135,6 +135,8 @@ pub struct SigningKeyResult {
 pub struct KemKeyResult {
     pub encrypted_key_bytes: Vec<u8>,
     pub did_key: DidKey,
+    pub encryption_version: i32,
+    pub reserved_key: Option<Did>,
 }
 
 pub async fn resolve_signing_key(
@@ -181,6 +183,42 @@ pub async fn resolve_signing_key(
     }
 }
 
+pub async fn resolve_kem_key(
+    state: &AppState,
+    kem_key_did: Option<&Did>,
+) -> Result<KemKeyResult, ApiError> {
+    match kem_key_did {
+        Some(key_did) => {
+            let key = state
+                .repos
+                .infra
+                .get_reserved_kem_key(key_did)
+                .await
+                .map_err(|e| {
+                    tracing::error!("Error looking up reserved kem key: {:?}", e);
+                    ApiError::InternalError(None)
+                })?
+                .ok_or(ApiError::IncorrectKemKey)?;
+            let did_key = DidKey::new(key_did.as_str()).expect("DIDs are valid");
+            Ok(KemKeyResult {
+                encrypted_key_bytes: key.private_key_bytes,
+                did_key,
+                encryption_version: key.encryption_version,
+                reserved_key: Some(key_did.clone()),
+            })
+        }
+        None => {
+            let kem_key = generate_kem_key()?;
+            Ok(KemKeyResult {
+                encrypted_key_bytes: kem_key.encrypted_key_bytes,
+                did_key: kem_key.did_key,
+                encryption_version: kem_key.encryption_version,
+                reserved_key: None,
+            })
+        }
+    }
+}
+
 pub fn generate_kem_key() -> Result<KemKeyResult, ApiError> {
     let key = P256Kem::generate();
     let key_bytes = key.to_bytes();
@@ -194,6 +232,8 @@ pub fn generate_kem_key() -> Result<KemKeyResult, ApiError> {
     Ok(KemKeyResult {
         encrypted_key_bytes,
         did_key,
+        encryption_version: tranquil_pds::config::ENCRYPTION_VERSION,
+        reserved_key: None,
     })
 }
 

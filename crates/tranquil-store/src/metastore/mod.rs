@@ -598,6 +598,7 @@ mod tests {
             encrypted_key_bytes: vec![7u8; 32],
             encryption_version: 0,
             reserved_key_id: None,
+            reserved_kem_key: None,
             commit_cid: test_cid_link(0),
             repo_rev: test_rev(0),
             genesis_block_cids: vec![],

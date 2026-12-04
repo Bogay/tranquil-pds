@@ -3,6 +3,7 @@ pub mod app_password;
 pub mod create_account;
 pub mod email;
 pub mod invite;
+pub mod kem_key;
 pub mod meta;
 pub mod passkeys;
 pub mod password;
@@ -94,6 +95,10 @@ pub fn xrpc_routes() -> axum::Router<tranquil_pds::state::AppState> {
         .route(
             "/com.atproto.server.reserveSigningKey",
             post(signing_key::reserve_signing_key),
+        )
+        .route(
+            "/com.atproto.server.reserveKemKey",
+            post(kem_key::reserve_kem_key),
         )
         .route(
             "/com.atproto.server.listAppPasswords",

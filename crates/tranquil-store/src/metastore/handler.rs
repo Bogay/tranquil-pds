@@ -5725,6 +5725,11 @@ fn dispatch_user<S: StorageIO + 'static>(state: &HandlerState<S>, req: UserReque
                                 .mark_signing_key_used(key_id)
                                 .map_err(|e| CreateAccountError::Database(e.to_string()))?;
                         }
+                        if let Some(kem_key) = &input.reserved_kem_key {
+                            infra
+                                .mark_kem_key_used(kem_key.as_str())
+                                .map_err(|e| CreateAccountError::Database(e.to_string()))?;
+                        }
                         Ok(result.user_id)
                     },
                 )
@@ -5763,6 +5768,11 @@ fn dispatch_user<S: StorageIO + 'static>(state: &HandlerState<S>, req: UserReque
                         if let Some(key_id) = input.reserved_key_id {
                             infra
                                 .mark_signing_key_used(key_id)
+                                .map_err(|e| CreateAccountError::Database(e.to_string()))?;
+                        }
+                        if let Some(kem_key) = &input.reserved_kem_key {
+                            infra
+                                .mark_kem_key_used(kem_key.as_str())
                                 .map_err(|e| CreateAccountError::Database(e.to_string()))?;
                         }
                         Ok(result.user_id)

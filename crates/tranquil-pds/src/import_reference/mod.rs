@@ -331,6 +331,7 @@ async fn import_account(
         encrypted_key_bytes,
         encryption_version: crate::config::ENCRYPTION_VERSION,
         reserved_key_id: None,
+        reserved_kem_key: None,
         commit_cid: CidLink::from(&repo_root_cid),
         repo_rev: repo_rev.clone(),
         genesis_block_cids: Vec::new(),

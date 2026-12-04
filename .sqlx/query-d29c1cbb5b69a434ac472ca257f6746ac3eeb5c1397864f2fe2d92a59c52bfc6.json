@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE reserved_kem_keys SET used_at = NOW() WHERE public_key_did_key = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d29c1cbb5b69a434ac472ca257f6746ac3eeb5c1397864f2fe2d92a59c52bfc6"
+}
