@@ -6,7 +6,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tracing::{error, info, warn};
 use tranquil_accounts::provision::{create_plc_did, generate_kem_key, init_genesis_repo};
-use tranquil_db_traits::EncryptedKemKey;
 use tranquil_pds::api::error::ApiError;
 use tranquil_pds::api::{
     AccountsOutput, AuditLogOutput, ControllersOutput, PresetsOutput, SuccessResponse,
@@ -396,12 +395,8 @@ pub async fn create_delegated_account(
     }
 
     let kem_key = generate_kem_key()?;
-    let encrypted_kem_key = EncryptedKemKey {
-        key_bytes: kem_key.encrypted_key_bytes,
-        encryption_version: tranquil_pds::config::ENCRYPTION_VERSION,
-    };
 
-    let plc = create_plc_did(&state, &handle, kem_key.did_key)
+    let plc = create_plc_did(&state, &handle, kem_key.public_key)
         .await
         .map_err(|e| {
             tracing::error!("PLC DID creation failed: {:?}", e);
@@ -424,7 +419,7 @@ pub async fn create_delegated_account(
         commit_cid: CidLink::from(&repo.commit_cid),
         repo_rev: repo.repo_rev.clone(),
         genesis_block_cids: repo.genesis_block_cids,
-        kem_key: encrypted_kem_key,
+        kem_key: kem_key.key,
     };
 
     match state

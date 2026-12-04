@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tracing::{debug, error, info, warn};
 use tranquil_accounts::provision::resolve_kem_key;
-use tranquil_db_traits::{EncryptedKemKey, WebauthnChallengeType};
+use tranquil_db_traits::WebauthnChallengeType;
 use tranquil_pds::api::error::ApiError;
 use tranquil_pds::api::invite::check_registration_invite;
 use tranquil_pds::api::{OptionsResponse, SuccessResponse};
@@ -153,10 +153,6 @@ pub async fn create_passkey_account(
     let reserved_key_id = key_result.reserved_key_id;
 
     let kem_key = resolve_kem_key(&state, input.kem_key.as_ref()).await?;
-    let encrypted_kem_key = EncryptedKemKey {
-        key_bytes: kem_key.encrypted_key_bytes,
-        encryption_version: kem_key.encryption_version,
-    };
 
     let did: Did = match did_type {
         "web" => {
@@ -219,7 +215,7 @@ pub async fn create_passkey_account(
                 tranquil_config::get().secrets.plc_rotation_key.as_ref(),
                 &handle,
                 &pds_endpoint,
-                kem_key.did_key,
+                kem_key.public_key,
             ) {
                 Ok(r) => r,
                 Err(e) => {
@@ -299,13 +295,13 @@ pub async fn create_passkey_account(
         encrypted_key_bytes: repo.encrypted_key_bytes,
         encryption_version: tranquil_pds::config::ENCRYPTION_VERSION,
         reserved_key_id,
-        reserved_kem_key: kem_key.reserved_key,
+        reserved_kem_key: kem_key.reservation,
         commit_cid: tranquil_types::CidLink::from(&repo.commit_cid),
         repo_rev: repo.repo_rev.clone(),
         genesis_block_cids: repo.genesis_block_cids,
         invite_code: invite_registration.into_invite_code(),
         birthdate_pref,
-        kem_key: encrypted_kem_key,
+        kem_key: kem_key.key,
     };
 
     let create_result = match state.repos.user.create_passkey_account(&create_input).await {

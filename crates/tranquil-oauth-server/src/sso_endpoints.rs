@@ -7,7 +7,7 @@ use axum::{
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
 use tranquil_accounts::provision::generate_kem_key;
-use tranquil_db_traits::{EncryptedKemKey, SsoAction, SsoProviderType};
+use tranquil_db_traits::{SsoAction, SsoProviderType};
 use tranquil_types::RequestId;
 
 use tranquil_pds::api::error::ApiError;
@@ -1015,10 +1015,6 @@ pub async fn complete_registration(
     };
 
     let kem_key = generate_kem_key()?;
-    let encrypted_kem_key = EncryptedKemKey {
-        key_bytes: kem_key.encrypted_key_bytes,
-        encryption_version: tranquil_pds::config::ENCRYPTION_VERSION,
-    };
 
     let pds_endpoint = format!("https://{}", hostname);
     let did_type = input.did_type.as_deref().unwrap_or("plc");
@@ -1060,7 +1056,7 @@ pub async fn complete_registration(
                 tranquil_config::get().secrets.plc_rotation_key.as_ref(),
                 &handle,
                 &pds_endpoint,
-                kem_key.did_key,
+                kem_key.public_key,
             ) {
                 Ok(r) => r,
                 Err(e) => {
@@ -1178,7 +1174,7 @@ pub async fn complete_registration(
             .map(|e| e.into_inner()),
         sso_provider_email_verified: pending_preview.provider_email_verified,
         pending_registration_token: input.token.clone(),
-        kem_key: encrypted_kem_key,
+        kem_key: kem_key.key,
     };
 
     let create_result = match state.repos.user.create_sso_account(&create_input).await {

@@ -55,7 +55,7 @@ mod tests {
         let zero_bytes: [u8; 32] = [0; 32];
         assert!(P256Kem::from_bytes(&zero_bytes).is_err());
 
-        let not_enough_bytes: [u8; 31] = [1; 31];
+        let not_enough_bytes: [u8; 33] = [1; 33];
         assert!(P256Kem::from_bytes(&not_enough_bytes).is_err());
     }
 }

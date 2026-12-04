@@ -29,8 +29,7 @@ pub async fn reserve_kem_key(
 ) -> Response {
     match generate_kem_key() {
         Ok(kem_key_result) => {
-            let did_key = kem_key_result.did_key;
-            let did = Did::new(did_key.as_str())
+            let did = Did::new(kem_key_result.public_key.as_str())
                 .expect("did:key with a multibase-encoded p256 key is a valid DID");
 
             let expires_at = Utc::now() + Duration::hours(24);
@@ -40,9 +39,9 @@ pub async fn reserve_kem_key(
                 .reserve_kem_key(
                     input.did.as_ref(),
                     &did,
-                    &kem_key_result.encrypted_key_bytes,
+                    &kem_key_result.key.key_bytes,
                     expires_at,
-                    tranquil_pds::config::ENCRYPTION_VERSION,
+                    kem_key_result.key.encryption_version,
                 )
                 .await
             {

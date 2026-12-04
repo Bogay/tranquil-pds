@@ -4,7 +4,7 @@ use k256::ecdsa::SigningKey;
 use std::sync::Arc;
 use tranquil_crypto::Kem;
 use tranquil_crypto::P256Kem;
-use tranquil_db_traits::CommsChannel;
+use tranquil_db_traits::{CommsChannel, EncryptedKemKey};
 use tranquil_pds::api::error::ApiError;
 use tranquil_pds::oauth::scopes::ScopeSet;
 use tranquil_pds::oauth::{REGISTRATION_FLOW_EXTENDED_EXPIRY_SECS, RequestId};
@@ -133,10 +133,9 @@ pub struct SigningKeyResult {
 }
 
 pub struct KemKeyResult {
-    pub encrypted_key_bytes: Vec<u8>,
-    pub did_key: DidKey,
-    pub encryption_version: i32,
-    pub reserved_key: Option<Did>,
+    pub key: EncryptedKemKey,
+    pub public_key: DidKey,
+    pub reservation: Option<Did>,
 }
 
 pub async fn resolve_signing_key(
@@ -199,23 +198,18 @@ pub async fn resolve_kem_key(
                     ApiError::InternalError(None)
                 })?
                 .ok_or(ApiError::IncorrectKemKey)?;
-            let did_key = DidKey::new(key_did.as_str()).expect("DIDs are valid");
+            let public_key = DidKey::new(key_did.as_str())
+                .expect("the PDS stores every reserved KEM key under a valid did:key");
             Ok(KemKeyResult {
-                encrypted_key_bytes: key.private_key_bytes,
-                did_key,
-                encryption_version: key.encryption_version,
-                reserved_key: Some(key_did.clone()),
+                key: EncryptedKemKey {
+                    key_bytes: key.private_key_bytes,
+                    encryption_version: key.encryption_version,
+                },
+                public_key,
+                reservation: Some(key_did.clone()),
             })
         }
-        None => {
-            let kem_key = generate_kem_key()?;
-            Ok(KemKeyResult {
-                encrypted_key_bytes: kem_key.encrypted_key_bytes,
-                did_key: kem_key.did_key,
-                encryption_version: kem_key.encryption_version,
-                reserved_key: None,
-            })
-        }
+        None => generate_kem_key(),
     }
 }
 
@@ -227,13 +221,13 @@ pub fn generate_kem_key() -> Result<KemKeyResult, ApiError> {
         ApiError::InternalError(None)
     })?;
 
-    let public_key = key.public_key();
-    let did_key = kem_to_did_key(public_key);
     Ok(KemKeyResult {
-        encrypted_key_bytes,
-        did_key,
-        encryption_version: tranquil_pds::config::ENCRYPTION_VERSION,
-        reserved_key: None,
+        key: EncryptedKemKey {
+            key_bytes: encrypted_key_bytes,
+            encryption_version: tranquil_pds::config::ENCRYPTION_VERSION,
+        },
+        public_key: kem_to_did_key(key.public_key()),
+        reservation: None,
     })
 }
 
