@@ -3,6 +3,7 @@ use k256::ecdsa::SigningKey;
 use serde::Deserialize;
 use serde_json::Value;
 use tracing::{error, info, warn};
+use tranquil_accounts::provision::get_kem_public_key;
 use tranquil_pds::api::error::DbResultExt;
 use tranquil_pds::api::{ApiError, EmptyResponse};
 use tranquil_pds::auth::{Auth, Permissive};
@@ -129,6 +130,23 @@ pub async fn submit_plc_operation(
                     "Incorrect signing key in verificationMethods".into(),
                 ));
             }
+        }
+        let kem_key = get_kem_public_key(&state, user.id).await?;
+        let kem = methods
+            .get("atproto_kem")
+            .map(|kem| {
+                expect_shape(
+                    kem,
+                    "verificationMethods.atproto_kem",
+                    "a string",
+                    Value::as_str,
+                )
+            })
+            .transpose()?;
+        if kem != kem_key.as_ref().map(|key| key.as_str()) {
+            return Err(ApiError::InvalidRequest(
+                "Incorrect kem key in verificationMethods".into(),
+            ));
         }
     }
     if !user.handle.is_empty()

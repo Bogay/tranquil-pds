@@ -516,6 +516,63 @@ async fn test_submit_plc_operation_wrong_signing_key_rejected() {
 }
 
 #[tokio::test]
+async fn test_submit_plc_operation_wrong_kem_key_rejected() {
+    let client = client();
+    let (token, did) = create_account_and_login(&client).await;
+    let key_bytes = get_user_signing_key(&did)
+        .await
+        .expect("Failed to get user signing key");
+    let signing_key = SigningKey::from_slice(&key_bytes).expect("Failed to create signing key");
+    let handle = get_user_handle(&did)
+        .await
+        .expect("Failed to get user handle");
+    let hostname = std::env::var("PDS_HOSTNAME").unwrap_or_else(|_| "localhost".to_string());
+    let pds_endpoint = format!("https://{}", hostname);
+    let mock_plc = setup_mock_plc_for_submit(&did, &handle, &signing_key, &pds_endpoint).await;
+    unsafe {
+        std::env::set_var("PLC_DIRECTORY_URL", mock_plc.uri());
+    }
+    let wrong_kem_key = tranquil_types::kem_to_did_key(
+        p256::SecretKey::random(&mut rand::thread_rng()).public_key(),
+    );
+    let correct_did_key = signing_key_to_did_key(&signing_key);
+    let operation = json!({
+        "type": "plc_operation",
+        "rotationKeys": [correct_did_key.clone()],
+        "verificationMethods": {
+            "atproto": correct_did_key,
+            "atproto_kem": wrong_kem_key,
+        },
+        "alsoKnownAs": [format!("at://{}", handle)],
+        "services": {
+            "atproto_pds": {
+                "type": "AtprotoPersonalDataServer",
+                "endpoint": pds_endpoint
+            }
+        },
+        "prev": "bafyreiabc123",
+        "sig": "test_signature_base64"
+    });
+    let submit_res = client
+        .post(format!(
+            "{}/xrpc/com.atproto.identity.submitPlcOperation",
+            base_url().await
+        ))
+        .bearer_auth(&token)
+        .json(&json!({ "operation": operation }))
+        .send()
+        .await
+        .expect("Submit request failed");
+    assert_eq!(
+        submit_res.status(),
+        StatusCode::BAD_REQUEST,
+        "Submit with wrong kem key should fail"
+    );
+    let body: Value = submit_res.json().await.unwrap();
+    assert_eq!(body["error"], "InvalidRequest");
+}
+
+#[tokio::test]
 async fn test_full_sign_and_submit_flow() {
     let client = client();
     let (token, did) = create_account_and_login(&client).await;
