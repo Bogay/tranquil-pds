@@ -231,6 +231,34 @@ pub fn generate_kem_key() -> Result<KemKeyResult, ApiError> {
     })
 }
 
+pub async fn get_kem_public_key(
+    state: &AppState,
+    user_id: uuid::Uuid,
+) -> Result<Option<DidKey>, ApiError> {
+    let Some(key) = state
+        .repos
+        .user
+        .get_user_kem_key_by_id(user_id)
+        .await
+        .map_err(|e| {
+            tracing::error!("Error looking up kem key: {:?}", e);
+            ApiError::InternalError(None)
+        })?
+    else {
+        return Ok(None);
+    };
+    let key_bytes = tranquil_pds::config::decrypt_key(&key.key_bytes, key.encryption_version)
+        .map_err(|e| {
+            tracing::error!("Error decrypting kem key: {:?}", e);
+            ApiError::InternalError(None)
+        })?;
+    let kem = P256Kem::from_bytes(&key_bytes).map_err(|e| {
+        tracing::error!("Error parsing kem key: {:?}", e);
+        ApiError::InternalError(None)
+    })?;
+    Ok(Some(kem_to_did_key(kem.public_key())))
+}
+
 #[cfg_attr(
     not(feature = "bsky"),
     expect(

@@ -65,6 +65,10 @@ async fn test_create_self_hosted_did_web() {
         doc["verificationMethod"][0]["publicKeyMultibase"].is_string(),
         "DID doc should have publicKeyMultibase"
     );
+    assert_eq!(
+        doc["verificationMethod"][1]["id"],
+        format!("{}#atproto_kem", did)
+    );
     let res = client
         .post(format!(
             "{}/xrpc/com.atproto.repo.createRecord",

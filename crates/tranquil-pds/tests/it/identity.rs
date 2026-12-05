@@ -349,6 +349,12 @@ async fn test_get_recommended_did_credentials_success() {
     assert!(!also_known_as.is_empty());
     assert!(also_known_as[0].as_str().unwrap().starts_with("at://"));
     assert!(body["verificationMethods"]["atproto"].is_string());
+    assert!(
+        body["verificationMethods"]["atproto_kem"]
+            .as_str()
+            .unwrap()
+            .starts_with("did:key:")
+    );
     assert_eq!(
         body["services"]["atproto_pds"]["type"],
         "AtprotoPersonalDataServer"

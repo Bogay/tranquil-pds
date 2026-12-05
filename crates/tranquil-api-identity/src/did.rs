@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tracing::{error, warn};
 use tranquil_accounts::did::{get_public_key_multibase, update_plc_handle};
+use tranquil_accounts::provision::get_kem_public_key;
 use tranquil_pds::api::error::DbResultExt;
 use tranquil_pds::api::validation::HandleValidationError;
 use tranquil_pds::api::{ApiError, DidResponse, EmptyResponse};
@@ -263,12 +264,22 @@ async fn build_override_or_key_verification_methods(
         ApiError::InternalError(None)
     })?;
 
-    Ok(vec![json!({
+    let atproto_method = json!({
         "id": format!("{}#atproto", did),
         "type": "Multikey",
         "controller": did,
         "publicKeyMultibase": public_key_multibase
-    })])
+    });
+    let kem_method = get_kem_public_key(state, user_id).await?.map(|kem_key| {
+        json!({
+            "id": format!("{}#atproto_kem", did),
+            "type": "Multikey",
+            "controller": did,
+            "publicKeyMultibase": kem_key.multibase_payload()
+        })
+    });
+
+    Ok(std::iter::once(atproto_method).chain(kem_method).collect())
 }
 
 #[derive(serde::Serialize)]
@@ -284,6 +295,8 @@ pub struct GetRecommendedDidCredentialsOutput {
 #[serde(rename_all = "camelCase")]
 pub struct VerificationMethods {
     pub atproto: String,
+    #[serde(rename = "atproto_kem", skip_serializing_if = "Option::is_none")]
+    pub atproto_kem: Option<String>,
 }
 
 #[derive(serde::Serialize)]
@@ -328,11 +341,20 @@ pub async fn get_recommended_did_credentials(
             &signing_key,
         )
     };
+    let user_id = state
+        .repos
+        .user
+        .get_id_by_did(&auth.did)
+        .await
+        .log_db_err("fetching user id for DID credentials")?
+        .ok_or(ApiError::InternalError(None))?;
+    let kem_key = get_kem_public_key(&state, user_id).await?;
     Ok(Json(GetRecommendedDidCredentialsOutput {
         rotation_keys: rotation_keys.into_iter().map(String::from).collect(),
         also_known_as: vec![format!("at://{}", handle)],
         verification_methods: VerificationMethods {
             atproto: did_key.into(),
+            atproto_kem: kem_key.map(String::from),
         },
         services: Services {
             atproto_pds: AtprotoPds {

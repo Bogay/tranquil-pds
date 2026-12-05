@@ -224,8 +224,7 @@ pub struct KemKeyValue {
 
 impl KemKeyValue {
     pub fn serialize(&self) -> Vec<u8> {
-        let payload =
-            postcard::to_allocvec(self).expect("KemKeyValue serialization cannot fail");
+        let payload = postcard::to_allocvec(self).expect("KemKeyValue serialization cannot fail");
         let mut buf = Vec::with_capacity(1 + payload.len());
         buf.push(KEM_KEY_SCHEMA_VERSION);
         buf.extend_from_slice(&payload);

@@ -225,6 +225,27 @@ async fn build_did_document(state: &AppState, did: &tranquil_pds::types::Did) ->
         vec![format!("at://{}", user.handle)]
     };
 
+    let atproto_method = json!({
+        "id": format!("{}#atproto", did),
+        "type": "Multikey",
+        "controller": did,
+        "publicKeyMultibase": public_key_multibase
+    });
+    let kem_method = tranquil_accounts::provision::get_kem_public_key(state, user.id)
+        .await
+        .ok()
+        .flatten()
+        .map(|kem_key| {
+            json!({
+                "id": format!("{}#atproto_kem", did),
+                "type": "Multikey",
+                "controller": did,
+                "publicKeyMultibase": kem_key.multibase_payload()
+            })
+        });
+    let verification_methods: Vec<serde_json::Value> =
+        std::iter::once(atproto_method).chain(kem_method).collect();
+
     json!({
         "@context": [
             "https://www.w3.org/ns/did/v1",
@@ -233,12 +254,7 @@ async fn build_did_document(state: &AppState, did: &tranquil_pds::types::Did) ->
         ],
         "id": did,
         "alsoKnownAs": also_known_as,
-        "verificationMethod": [{
-            "id": format!("{}#atproto", did),
-            "type": "Multikey",
-            "controller": did,
-            "publicKeyMultibase": public_key_multibase
-        }],
+        "verificationMethod": verification_methods,
         "service": [{
             "id": "#atproto_pds",
             "type": tranquil_pds::plc::ServiceType::Pds.as_str(),
