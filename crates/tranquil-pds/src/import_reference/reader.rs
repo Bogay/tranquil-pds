@@ -617,8 +617,8 @@ pub async fn read_actor_store(ref_dir: &Path, did: &Did) -> SqlResult<ActorStore
         })?;
         let kem_key = p256::SecretKey::from_slice(&raw_kem_key).map_err(|_| {
             invalid(
-                "kem key file of raw secp256k1",
-                format!("{} bytes", raw_key.len()),
+                "kem key file of raw p256 scalar",
+                format!("{} bytes", raw_kem_key.len()),
             )
         })?;
         Some(kem_key)
