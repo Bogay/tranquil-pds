@@ -9,6 +9,7 @@ use k256::ecdsa::SigningKey;
 use serde::{Deserialize, Serialize};
 use tracing::{error, info};
 use tranquil_pds::api::error::ApiError;
+use tranquil_pds::rate_limit::{RateLimited, SigningKeyReservationLimit};
 use tranquil_pds::state::AppState;
 use tranquil_pds::types::Did;
 
@@ -36,6 +37,7 @@ pub struct ReserveSigningKeyOutput {
 
 pub async fn reserve_signing_key(
     State(state): State<AppState>,
+    _rate_limit: RateLimited<SigningKeyReservationLimit>,
     Json(input): Json<ReserveSigningKeyInput>,
 ) -> Response {
     let signing_key = SigningKey::random(&mut rand::thread_rng());

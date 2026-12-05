@@ -125,6 +125,11 @@ impl RateLimitPolicy for ResendVerificationLimit {
     const KIND: RateLimitKind = RateLimitKind::ResendVerification;
 }
 
+pub struct SigningKeyReservationLimit;
+impl RateLimitPolicy for SigningKeyReservationLimit {
+    const KIND: RateLimitKind = RateLimitKind::SigningKeyReservation;
+}
+
 pub trait RateLimitRejection: IntoResponse + Send + 'static {
     fn new() -> Self;
 }
