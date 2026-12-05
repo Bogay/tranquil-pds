@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use tracing::{error, info};
 use tranquil_accounts::provision::generate_kem_key;
 use tranquil_pds::api::error::ApiError;
+use tranquil_pds::rate_limit::{KemKeyReservationLimit, RateLimited};
 use tranquil_pds::state::AppState;
 use tranquil_pds::types::Did;
 
@@ -25,6 +26,7 @@ pub struct ReserveKemKeyOutput {
 
 pub async fn reserve_kem_key(
     State(state): State<AppState>,
+    _rate_limit: RateLimited<KemKeyReservationLimit>,
     Json(input): Json<ReserveKemKeyInput>,
 ) -> Response {
     match generate_kem_key() {

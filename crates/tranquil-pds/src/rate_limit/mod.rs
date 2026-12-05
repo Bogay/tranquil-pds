@@ -42,6 +42,7 @@ pub struct RateLimiters {
     pub subscribe_repos: Arc<KeyedRateLimiter>,
     pub resend_verification: Arc<KeyedRateLimiter>,
     pub signing_key_reservation: Arc<KeyedRateLimiter>,
+    pub kem_key_reservation: Arc<KeyedRateLimiter>,
 }
 
 impl Default for RateLimiters {
@@ -76,6 +77,7 @@ impl RateLimiters {
             subscribe_repos: keyed_limiter(RateLimitKind::SubscribeRepos),
             resend_verification: keyed_limiter(RateLimitKind::ResendVerification),
             signing_key_reservation: keyed_limiter(RateLimitKind::SigningKeyReservation),
+            kem_key_reservation: keyed_limiter(RateLimitKind::KemKeyReservation),
         }
     }
 

@@ -100,6 +100,7 @@ pub enum RateLimitKind {
     SubscribeRepos,
     ResendVerification,
     SigningKeyReservation,
+    KemKeyReservation,
 }
 
 impl RateLimitKind {
@@ -128,6 +129,7 @@ impl RateLimitKind {
             Self::SubscribeRepos => "subscribe_repos",
             Self::ResendVerification => "resend_verification",
             Self::SigningKeyReservation => "signing_key_reservation",
+            Self::KemKeyReservation => "kem_key_reservation",
         }
     }
 
@@ -222,6 +224,10 @@ impl RateLimitKind {
                 window_ms: 3_600_000,
             },
             Self::SigningKeyReservation => RateLimitParams {
+                limit: 10,
+                window_ms: 3_600_000,
+            },
+            Self::KemKeyReservation => RateLimitParams {
                 limit: 10,
                 window_ms: 3_600_000,
             },
@@ -378,6 +384,7 @@ impl AppState {
             RateLimitKind::SubscribeRepos => &self.rate_limiters.subscribe_repos,
             RateLimitKind::ResendVerification => &self.rate_limiters.resend_verification,
             RateLimitKind::SigningKeyReservation => &self.rate_limiters.signing_key_reservation,
+            RateLimitKind::KemKeyReservation => &self.rate_limiters.kem_key_reservation,
         };
 
         if limiter.check_key(&client_ip.to_string()).is_err() {

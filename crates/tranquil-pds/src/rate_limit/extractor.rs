@@ -130,6 +130,11 @@ impl RateLimitPolicy for SigningKeyReservationLimit {
     const KIND: RateLimitKind = RateLimitKind::SigningKeyReservation;
 }
 
+pub struct KemKeyReservationLimit;
+impl RateLimitPolicy for KemKeyReservationLimit {
+    const KIND: RateLimitKind = RateLimitKind::KemKeyReservation;
+}
+
 pub trait RateLimitRejection: IntoResponse + Send + 'static {
     fn new() -> Self;
 }
