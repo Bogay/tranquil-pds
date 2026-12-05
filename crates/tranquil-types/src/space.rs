@@ -12,7 +12,7 @@ validated_string_newtype! {
     pub struct SpaceType;
     error = SpaceTypeError;
     label = "space type";
-    validator = |s| jacquard_common::types::string::Nsid::new(s).map(|v| v.as_str().to_owned()).map_err(|_| ());
+    validator = |s| Nsid::new(s).map(Nsid::into_inner).map_err(|_| ());
 }
 
 // Separate from Rkey despite sharing its syntax, so space keys and record keys can't be mixed up.
@@ -23,7 +23,7 @@ validated_string_newtype! {
     validator = |s| jacquard_common::types::string::Rkey::new(s).map(|v| v.as_str().to_owned()).map_err(|_| ());
 }
 
-// SpaceType validates through the same jacquard Nsid parser as Nsid.
+// Infallible as long as SpaceType's validator goes through Nsid.
 impl From<Nsid> for SpaceType {
     fn from(nsid: Nsid) -> Self {
         Self(nsid.into_inner())
