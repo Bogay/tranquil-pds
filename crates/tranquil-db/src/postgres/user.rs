@@ -2656,7 +2656,7 @@ impl UserRepository for PostgresUserRepository {
                       VALUES ($1, $2, $3)"#,
             user_id,
             &input.kem_key.key_bytes,
-            input.encryption_version
+            input.kem_key.encryption_version
         )
         .execute(&mut *tx)
         .await
@@ -2958,7 +2958,7 @@ impl UserRepository for PostgresUserRepository {
                       VALUES ($1, $2, $3)"#,
             user_id,
             &input.kem_key.key_bytes,
-            input.encryption_version
+            input.kem_key.encryption_version
         )
         .execute(&mut *tx)
         .await
