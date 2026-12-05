@@ -42,6 +42,17 @@ async fn get_user_signing_key(did: &str) -> Option<Vec<u8>> {
     tranquil_pds::config::decrypt_key(&key_info.key_bytes, key_info.encryption_version).ok()
 }
 
+async fn get_user_kem_did_key(did: &str) -> Option<String> {
+    let repos = get_test_repos().await;
+    let parsed_did = Did::new(did.to_string()).ok()?;
+    let user_id = repos.user.get_id_by_did(&parsed_did).await.ok()??;
+    let key_info = repos.user.get_user_kem_key_by_id(user_id).await.ok()??;
+    let key_bytes =
+        tranquil_pds::config::decrypt_key(&key_info.key_bytes, key_info.encryption_version).ok()?;
+    let kem_key = p256::SecretKey::from_slice(&key_bytes).ok()?;
+    Some(tranquil_types::kem_to_did_key(kem_key.public_key()).into())
+}
+
 async fn get_plc_token_from_db(did: &str) -> Option<String> {
     let repos = get_test_repos().await;
     let parsed_did = Did::new(did.to_string()).ok()?;
@@ -601,11 +612,15 @@ async fn test_full_sign_and_submit_flow() {
     let mock_server = MockServer::start().await;
     let did_encoded = urlencoding::encode(&did);
     let did_key = signing_key_to_did_key(&signing_key);
+    let kem_did_key = get_user_kem_did_key(&did)
+        .await
+        .expect("Failed to get user kem key");
     let last_op = json!({
         "type": "plc_operation",
         "rotationKeys": [did_key.clone()],
         "verificationMethods": {
-            "atproto": did_key.clone()
+            "atproto": did_key.clone(),
+            "atproto_kem": kem_did_key,
         },
         "alsoKnownAs": [format!("at://{}", handle)],
         "services": {

@@ -13,7 +13,8 @@ use tranquil_pds::crawlers::{Crawlers, start_crawlers_service};
 use tranquil_pds::import_reference::{ImportSpec, run_import};
 use tranquil_scheduled_tasks::start_scheduled_tasks;
 use tranquil_startup::{
-    backfill_record_blob_refs, backfill_repo_rev, backfill_user_blocks, reconcile_user_blocks,
+    backfill_kem_keys, backfill_record_blob_refs, backfill_repo_rev, backfill_user_blocks,
+    reconcile_user_blocks,
 };
 
 mod http3;
@@ -265,6 +266,12 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             }
         });
     }
+    let kem_keys_state = state.clone();
+    tokio::spawn(async move {
+        if let Err(e) = backfill_kem_keys(&kem_keys_state).await {
+            tracing::error!("Kem keys backfill failed: {e:#}");
+        }
+    });
 
     let mut comms_service = CommsService::new(state.repos.infra.clone());
     let mut deferred_discord_endpoint: Option<(DiscordSender, String, String)> = None;

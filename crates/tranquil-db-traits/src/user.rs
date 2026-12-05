@@ -8,6 +8,8 @@ use uuid::Uuid;
 
 use crate::{ChannelVerificationStatus, CommsChannel, DbError, SsoProviderType};
 
+pub const KEM_KEYS_COMPLETE_KEY: &str = "kem_keys_complete";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WebauthnChallengeType {
     Registration,

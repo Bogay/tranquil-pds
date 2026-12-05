@@ -3,7 +3,9 @@ use k256::SecretKey;
 use k256::elliptic_curve::sec1::ToEncodedPoint;
 use serde_json::json;
 use tranquil_pds::api::error::{ApiError, DbResultExt};
-use tranquil_pds::plc::{PlcError, authorized_signer, create_update_op, sign_operation};
+use tranquil_pds::plc::{
+    PlcError, PlcOpOrTombstone, authorized_signer, create_update_op, sign_operation,
+};
 use tranquil_pds::types::Did;
 
 pub fn create_self_hosted_did_web(handle: &str) -> Result<Did, ApiError> {
@@ -225,5 +227,80 @@ pub async fn update_plc_handle(
         .send_operation(did, &signed_op)
         .await
         .map_err(ApiError::from)?;
+    Ok(())
+}
+
+pub async fn publish_kem_key(
+    state: &tranquil_pds::state::AppState,
+    did: &tranquil_pds::types::Did,
+    kem_key: &tranquil_pds::types::DidKey,
+) -> Result<(), ApiError> {
+    if !did.as_str().starts_with("did:plc") {
+        return Ok(());
+    }
+
+    let user = state
+        .repos
+        .user
+        .get_with_key_by_did(did)
+        .await
+        .log_db_err("fetching signing key for kem key publish")?
+        .ok_or(ApiError::InternalError(Some(
+            "User signing key not found".into(),
+        )))?;
+
+    let key_bytes = tranquil_pds::config::decrypt_key(&user.key_bytes, user.encryption_version)
+        .map_err(|e| {
+            tracing::error!("Failed to decrypt user key for kem key publish: {}", e);
+            ApiError::InternalError(None)
+        })?;
+
+    let signing_key = k256::ecdsa::SigningKey::from_slice(&key_bytes).map_err(|e| {
+        tracing::error!("Failed to create signing key for kem key publish: {:?}", e);
+        tracing::error!("Failed to create signing key for kem key publish: {:?}", e);
+        ApiError::InternalError(None)
+    })?;
+
+    let plc_client = state.plc_client();
+    let last_op = plc_client.get_last_op(did).await.map_err(ApiError::from)?;
+    // Filter out identities that we can't do this for, like deleted ones or ones
+    // that we don't have a signing key for.
+    let op = match &last_op {
+        PlcOpOrTombstone::Operation(op) if !last_op.is_tombstone() => op,
+        _ => return Ok(()),
+    };
+    let Ok(signer) = authorized_signer(&last_op, &signing_key) else {
+        return Ok(());
+    };
+    let mut verification_methods = op.verification_methods.clone();
+    verification_methods.insert("atproto_kem".to_string(), kem_key.as_str().to_string());
+    let update_op = create_update_op(&last_op, None, Some(verification_methods), None, None)
+        .map_err(ApiError::from)?;
+    let signed_op = sign_operation(&update_op, signer).map_err(ApiError::from)?;
+    plc_client
+        .send_operation(did, &signed_op)
+        .await
+        .map_err(ApiError::from)?;
+    if let Err(e) =
+        tranquil_pds::repo_ops::sequence_identity_event(state, did, Some(&user.handle)).await
+    {
+        tracing::warn!(
+            "Failed to sequence identity event for kem key publish: {}",
+            e
+        );
+    }
+
+    let _ = state
+        .cache
+        .delete(&tranquil_pds::cache_keys::plc_doc_key(did))
+        .await;
+    let _ = state
+        .cache
+        .delete(&tranquil_pds::cache_keys::plc_data_key(did))
+        .await;
+    if state.did_resolver.refresh_did(did).await.is_err() {
+        tracing::warn!(did = %did, "Failed to refresh DID cache after kem key publish");
+    }
+
     Ok(())
 }

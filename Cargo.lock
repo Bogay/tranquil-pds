@@ -8975,6 +8975,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
+ "tranquil-accounts",
  "tranquil-config",
  "tranquil-db",
  "tranquil-db-traits",

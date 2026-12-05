@@ -6,6 +6,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+tranquil-accounts = { workspace = true }
 tranquil-config = { workspace = true }
 tranquil-db = { workspace = true, features = ["postgres"] }
 tranquil-db-traits = { workspace = true }

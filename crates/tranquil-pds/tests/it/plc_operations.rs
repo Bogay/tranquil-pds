@@ -478,6 +478,56 @@ async fn test_submit_reject_malformed_rotation_keys() {
 }
 
 #[tokio::test]
+async fn test_add_missing_kem_key_publishes_and_stores_a_key() {
+    if is_store_backend() {
+        return;
+    }
+    let client = client();
+    let (token, did) = create_account_and_login(&client).await;
+    let did = Did::new(did).unwrap();
+    let user_id = user_id_of(get_test_repos().await, &did).await;
+    sqlx::query("DELETE FROM user_kem_keys WHERE user_id = $1")
+        .bind(user_id)
+        .execute(get_test_db_pool().await)
+        .await
+        .expect("delete the kem key");
+
+    tranquil_startup::add_missing_kem_key(get_test_app_state().await, user_id, &did)
+        .await
+        .expect("add missing kem key");
+
+    let credentials: Value = client
+        .get(format!(
+            "{}/xrpc/com.atproto.identity.getRecommendedDidCredentials",
+            base_url().await
+        ))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let last_op: Value = client
+        .get(format!(
+            "{}/{}/log/last",
+            MOCK_PLC.get().expect("mock plc directory").uri(),
+            did
+        ))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(credentials["verificationMethods"]["atproto_kem"].is_string());
+    assert_eq!(
+        last_op["verificationMethods"],
+        credentials["verificationMethods"]
+    );
+}
+
+#[tokio::test]
 async fn test_update_handle_should_mention_tombstoned_did() {
     let client = client();
     let (token, did) = create_account_and_login(&client).await;

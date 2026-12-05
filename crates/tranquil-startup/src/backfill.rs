@@ -8,11 +8,15 @@ use jacquard_repo::storage::BlockStore;
 use std::str::FromStr;
 use std::sync::Arc;
 use tracing::{debug, error, info, warn};
+use tranquil_accounts::did::publish_kem_key;
+use tranquil_accounts::provision::generate_kem_key;
 use tranquil_db_traits::{
-    InfraRepository, RECORD_BLOB_REFS_COMPLETE_KEY, RepoRepository, USER_BLOCKS_COMPLETE_KEY,
+    InfraRepository, KEM_KEYS_COMPLETE_KEY, RECORD_BLOB_REFS_COMPLETE_KEY, RepoRepository,
+    USER_BLOCKS_COMPLETE_KEY,
 };
 use tranquil_pds::repo::AnyBlockStore;
 use tranquil_pds::repo_ops::collect_current_repo_blocks;
+use tranquil_pds::state::AppState;
 use tranquil_types::{AtUri, CidLink, Did};
 
 async fn process_repo_rev(
@@ -334,5 +338,84 @@ pub async fn reconcile_user_blocks(
         .await
         .context("failed to set user blocks marker")?;
     info!("Completed user blocks reconciliation");
+    Ok(())
+}
+
+pub async fn add_missing_kem_key(
+    state: &AppState,
+    user_id: uuid::Uuid,
+    did: &Did,
+) -> anyhow::Result<()> {
+    let user_repo = &state.repos.user;
+    if user_repo
+        .is_account_migrated(did)
+        .await
+        .context("failed to read migration status")?
+    {
+        return Ok(());
+    }
+    if user_repo
+        .get_user_kem_key_by_id(user_id)
+        .await
+        .context("failed to read kem key")?
+        .is_some()
+    {
+        return Ok(());
+    }
+    let kem_key =
+        generate_kem_key().map_err(|e| anyhow::anyhow!("failed to generate kem key: {e:?}"))?;
+    // TODO JOHANNA: publish before storing, so a failed publish leaves the account without a key and the next boot tries the account again.
+    publish_kem_key(state, did, &kem_key.public_key)
+        .await
+        .map_err(|e| anyhow::anyhow!("failed to publish kem key: {e:?}"))?;
+    user_repo
+        .insert_user_kem_key(
+            user_id,
+            &kem_key.key.key_bytes,
+            kem_key.key.encryption_version,
+        )
+        .await
+        .context("failed to store kem key")
+}
+
+pub async fn backfill_kem_keys(state: &AppState) -> anyhow::Result<()> {
+    let infra_repo = &state.repos.infra;
+    if infra_repo
+        .get_server_config(KEM_KEYS_COMPLETE_KEY)
+        .await
+        .context("failed to read kem keys marker")?
+        .is_some()
+    {
+        return Ok(());
+    }
+
+    let repos = state
+        .repos
+        .repo
+        .get_all_repo_identities()
+        .await
+        .context("failed to list repos")?;
+
+    info!(count = repos.len(), "Backfilling kem keys");
+
+    let failed = futures::stream::iter(repos)
+        .map(|repo| async move {
+            add_missing_kem_key(state, repo.user_id, &repo.did)
+                .await
+                .inspect_err(|e| warn!(did = %repo.did, "Failed to backfill kem key: {e:#}"))
+        })
+        .buffer_unordered(BACKFILL_REPO_CONCURRENCY)
+        .filter(|result| std::future::ready(result.is_err()))
+        .count()
+        .await;
+    anyhow::ensure!(
+        failed == 0,
+        "failed to backfill kem keys of {failed} accounts"
+    );
+    infra_repo
+        .upsert_server_config(KEM_KEYS_COMPLETE_KEY, "1")
+        .await
+        .context("failed to set kem keys marker")?;
+    info!("Completed kem keys backfill");
     Ok(())
 }
