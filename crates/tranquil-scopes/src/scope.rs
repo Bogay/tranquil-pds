@@ -662,6 +662,193 @@ impl fmt::Display for Scope {
     }
 }
 
+// So is this scope work unnecessary? overkill? feels kinda satisfying but I get why we wouldn't need it.
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ScopeLine {
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ScopeDisplay {
+    pub resource: &'static str,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prefix: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
+    pub lines: Vec<ScopeLine>,
+}
+
+fn nsid_label(nsid: &Nsid) -> (Option<String>, String) {
+    match nsid.as_str().rsplit_once('.') {
+        Some((authority, name)) => (Some(authority.to_string()), name.to_string()),
+        None => (None, nsid.as_str().to_string()),
+    }
+}
+
+impl Scope {
+    fn resource(&self) -> &'static str {
+        match self {
+            Self::Atproto => "atproto",
+            Self::Transition(_) => "transition",
+            Self::Repo(_) => "repo",
+            Self::Blob(_) => "blob",
+            Self::Rpc(_) => "rpc",
+            Self::Account(_) => "account",
+            Self::Identity(_) => "identity",
+            Self::Include(_) => "include",
+        }
+    }
+
+    pub fn display(&self) -> ScopeDisplay {
+        let (name, prefix, tag, lines): (String, Option<String>, Option<String>, Vec<ScopeLine>) =
+            match self {
+                Self::Atproto => (
+                    "atproto".to_string(),
+                    None,
+                    None,
+                    vec![ScopeLine {
+                        name: "atproto".to_string(),
+                        tag: None,
+                    }],
+                ),
+                Self::Transition(transition) => (
+                    transition.as_str().to_string(),
+                    None,
+                    None,
+                    vec![ScopeLine {
+                        name: format!("transition:{}", transition.as_str()),
+                        tag: None,
+                    }],
+                ),
+                Self::Repo(repo) => {
+                    let tag = Some(
+                        repo.actions()
+                            .iter()
+                            .map(RepoAction::as_str)
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                    );
+                    let (prefix, name) = match repo.collections().single() {
+                        Some(Collection::Nsid(nsid)) => nsid_label(nsid),
+                        _ => (
+                            None,
+                            repo.collections()
+                                .iter()
+                                .map(Collection::as_str)
+                                .collect::<Vec<_>>()
+                                .join(", "),
+                        ),
+                    };
+                    (
+                        name,
+                        prefix,
+                        tag.clone(),
+                        repo.collections()
+                            .iter()
+                            .map(|collection| ScopeLine {
+                                name: format!("repo:{}", collection.as_str()),
+                                tag: tag.clone(),
+                            })
+                            .collect(),
+                    )
+                }
+                Self::Rpc(rpc) => {
+                    let tag = Some(format!("aud={}", rpc.aud().as_str()));
+                    let (prefix, name) = match rpc.lxm().single() {
+                        Some(Lxm::Nsid(nsid)) => nsid_label(nsid),
+                        _ => (
+                            None,
+                            rpc.lxm()
+                                .iter()
+                                .map(Lxm::as_str)
+                                .collect::<Vec<_>>()
+                                .join(", "),
+                        ),
+                    };
+                    (
+                        name,
+                        prefix,
+                        tag.clone(),
+                        rpc.lxm()
+                            .iter()
+                            .map(|lxm| ScopeLine {
+                                name: format!("rpc:{}", lxm.as_str()),
+                                tag: tag.clone(),
+                            })
+                            .collect(),
+                    )
+                }
+                Self::Blob(blob) => (
+                    blob.accept()
+                        .iter()
+                        .map(Accept::as_str)
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    None,
+                    None,
+                    blob.accept()
+                        .iter()
+                        .map(|accept| ScopeLine {
+                            name: format!("blob:{}", accept.as_str()),
+                            tag: None,
+                        })
+                        .collect(),
+                ),
+                Self::Account(account) => {
+                    let tag = Some(
+                        if account.actions().contains(&AccountAction::Manage) {
+                            "manage"
+                        } else {
+                            "read"
+                        }
+                        .to_string(),
+                    );
+                    (
+                        account.attr().as_str().to_string(),
+                        None,
+                        tag.clone(),
+                        vec![ScopeLine {
+                            name: format!("account:{}", account.attr().as_str()),
+                            tag,
+                        }],
+                    )
+                }
+                Self::Identity(identity) => (
+                    identity.attr().as_str().to_string(),
+                    None,
+                    None,
+                    vec![ScopeLine {
+                        name: format!("identity:{}", identity.attr().as_str()),
+                        tag: None,
+                    }],
+                ),
+                Self::Include(include) => {
+                    let tag = include.aud().map(ToString::to_string);
+                    (
+                        include.nsid().to_string(),
+                        None,
+                        tag.clone(),
+                        vec![ScopeLine {
+                            name: format!("include:{}", include.nsid()),
+                            tag,
+                        }],
+                    )
+                }
+            };
+        ScopeDisplay {
+            resource: self.resource(),
+            name,
+            prefix,
+            tag,
+            lines,
+        }
+    }
+}
+
 impl Serialize for Scope {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.collect_str(self)
@@ -678,6 +865,44 @@ impl<'de> Deserialize<'de> for Scope {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn displaying_will_prep_consent_rows() {
+        let repo: Scope = "repo:org.tangled.feed.star".parse().unwrap();
+        let display = repo.display();
+        assert_eq!(display.resource, "repo");
+        assert_eq!(display.name, "star");
+        assert_eq!(display.prefix.as_deref(), Some("org.tangled.feed"));
+        assert_eq!(display.tag.as_deref(), Some("create, update, delete"));
+        assert_eq!(
+            display.lines,
+            vec![ScopeLine {
+                name: "repo:org.tangled.feed.star".to_string(),
+                tag: Some("create, update, delete".to_string()),
+            }]
+        );
+
+        let wildcard: Scope =
+            "repo?collection=app.bsky.feed.like&collection=app.bsky.feed.post&action=create"
+                .parse()
+                .unwrap();
+        let display = wildcard.display();
+        assert_eq!(display.name, "app.bsky.feed.like, app.bsky.feed.post");
+        assert_eq!(display.prefix, None);
+        assert_eq!(display.tag.as_deref(), Some("create"));
+        assert_eq!(display.lines.len(), 2);
+
+        let rpc: Scope = "rpc:org.tangled.repo.createRepo?aud=*".parse().unwrap();
+        let display = rpc.display();
+        assert_eq!(display.name, "createRepo");
+        assert_eq!(display.prefix.as_deref(), Some("org.tangled.repo"));
+        assert_eq!(display.tag.as_deref(), Some("aud=*"));
+
+        let account: Scope = "account:email?action=read&action=manage".parse().unwrap();
+        let display = account.display();
+        assert_eq!(display.name, "email");
+        assert_eq!(display.tag.as_deref(), Some("manage"));
+    }
 
     const CASES: &[(&str, Option<&str>)] = &[
         ("atproto", Some("atproto")),

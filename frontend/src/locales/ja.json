@@ -620,14 +620,6 @@
         "empty_permissions": "このバンドルは現在、権限を付与しません。",
         "unknown": "このバンドルは付与できません。"
       },
-      "permTable": {
-        "data": "データ",
-        "create": "作成",
-        "update": "更新",
-        "delete": "削除",
-        "allData": "すべてのコレクション",
-        "apiAccess": "API アクセス"
-      },
       "scopes": {
         "atproto": {
           "name": "AT Protocol アクセス",

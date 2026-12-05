@@ -8,7 +8,8 @@ use tranquil_types::Nsid;
 #[derive(Debug, Serialize)]
 pub struct ScopeInfo {
     pub scope: String,
-    pub category: String,
+    pub legacy: bool,
+    pub display: tranquil_scopes::ScopeDisplay,
     pub required: bool,
     pub description: String,
     pub display_name: String,
@@ -195,42 +196,39 @@ pub async fn consent_get(
             Coverage::Narrowed(narrowed) => (false, Some(narrowed)),
             Coverage::Withheld => (true, None),
         };
-        let described = effective_scope.as_ref().unwrap_or(scope).to_string();
-        let described = described.as_str();
-        let (category, required, description, display_name) =
-            if let Some(def) = tranquil_pds::oauth::scopes::SCOPE_DEFINITIONS.get(described) {
-                let desc = if described == "atproto" && has_granular_scopes {
-                    "AT Protocol baseline scope (permissions determined by selected options below)"
-                        .to_string()
-                } else {
-                    def.description.to_string()
-                };
-                let name = if described == "atproto" && has_granular_scopes {
-                    "AT Protocol Access".to_string()
-                } else {
-                    def.display_name.to_string()
-                };
-                (
-                    def.category.display_name().to_string(),
-                    def.required,
-                    desc,
-                    name,
-                )
+        let described_scope = effective_scope.as_ref().unwrap_or(scope);
+        let described = described_scope.to_string();
+        let (required, description, display_name, legacy) = if let Some(def) =
+            tranquil_pds::oauth::scopes::SCOPE_DEFINITIONS.get(described.as_str())
+        {
+            let desc = if described == "atproto" && has_granular_scopes {
+                "AT Protocol baseline scope (permissions determined by selected options below)"
+                    .to_string()
             } else {
-                (
-                    "Other".to_string(),
-                    false,
-                    format!("Access to {}", described),
-                    described.to_string(),
-                )
+                def.description.to_string()
             };
+            let name = if described == "atproto" && has_granular_scopes {
+                "AT Protocol Access".to_string()
+            } else {
+                def.display_name.to_string()
+            };
+            (def.required, desc, name, true)
+        } else {
+            (
+                false,
+                format!("Access to {}", described),
+                described.to_string(),
+                false,
+            )
+        };
         let granted = pref_map.get(scope).copied();
         let superseded = has_transition_generic
             && *scope != transition_generic
             && transition_generic.covers(scope);
         ScopeInfo {
             scope: scope.to_string(),
-            category,
+            legacy,
+            display: described_scope.display(),
             required,
             description,
             display_name,

@@ -8,6 +8,7 @@ import {
   setupFetchMock,
   setupIndexedDBMock,
 } from "./mocks.ts";
+import { rowCheckbox } from "./consent-rows.ts";
 
 const consentPayload = {
   request_uri: "urn:mock:request",
@@ -19,7 +20,8 @@ const consentPayload = {
   scopes: [
     {
       scope: "atproto",
-      category: "Core Access",
+      legacy: true,
+      display: { resource: "atproto", name: "atproto", lines: [{ name: "atproto" }] },
       required: true,
       description: "Baseline",
       display_name: "AT Protocol Access",
@@ -28,7 +30,8 @@ const consentPayload = {
     },
     {
       scope: "transition:generic",
-      category: "Other",
+      legacy: true,
+      display: { resource: "transition", name: "generic", lines: [{ name: "transition:generic" }] },
       required: false,
       description: "Broad access",
       display_name: "Generic Access",
@@ -37,7 +40,14 @@ const consentPayload = {
     },
     {
       scope: "repo:app.bsky.feed.post?action=create",
-      category: "Other",
+      legacy: false,
+      display: {
+        resource: "repo",
+        name: "post",
+        prefix: "app.bsky.feed",
+        tag: "create",
+        lines: [{ name: "repo:app.bsky.feed.post", tag: "create" }],
+      },
       required: false,
       description: "Create posts",
       display_name: "repo:app.bsky.feed.post",
@@ -46,7 +56,13 @@ const consentPayload = {
     },
     {
       scope: "account:email?action=manage",
-      category: "Other",
+      legacy: false,
+      display: {
+        resource: "account",
+        name: "email",
+        tag: "manage",
+        lines: [{ name: "account:email", tag: "manage" }],
+      },
       required: false,
       description: "Manage email",
       display_name: "account:email",
@@ -55,7 +71,8 @@ const consentPayload = {
     },
     {
       scope: "transition:chat.bsky",
-      category: "Other",
+      legacy: true,
+      display: { resource: "transition", name: "chat.bsky", lines: [{ name: "transition:chat.bsky" }] },
       required: false,
       description: "Chat access",
       display_name: "Chat Access",
@@ -69,14 +86,6 @@ const consentPayload = {
   show_consent: true,
   did: "did:plc:example",
 };
-
-function boxFor(name: string): HTMLInputElement {
-  const label = screen.getByText(name).closest("label");
-  if (!label) throw new Error(`no label containing "${name}"`);
-  const input = label.querySelector("input[type=checkbox]");
-  if (!input) throw new Error(`no checkbox in label for "${name}"`);
-  return input as HTMLInputElement;
-}
 
 describe("OAuthConsent transition:generic supersede behaviour", () => {
   beforeEach(() => {
@@ -126,9 +135,9 @@ describe("OAuthConsent transition:generic supersede behaviour", () => {
 
   it("drops the warning once transition:generic is declined", async () => {
     render(OAuthConsent);
-    await waitFor(() => expect(boxFor("Generic Access")).toBeTruthy());
+    await waitFor(() => expect(rowCheckbox("Generic Access")).toBeTruthy());
 
-    await fireEvent.click(boxFor("Generic Access"));
+    await fireEvent.click(rowCheckbox("Generic Access"));
     await waitFor(() =>
       expect(screen.queryByText(/asked for broad access/i)).toBeNull(),
     );
@@ -136,27 +145,27 @@ describe("OAuthConsent transition:generic supersede behaviour", () => {
 
   it("locks superseded scopes checked while transition:generic is selected", async () => {
     render(OAuthConsent);
-    await waitFor(() => expect(boxFor("Generic Access")).toBeTruthy());
+    await waitFor(() => expect(rowCheckbox("Generic Access")).toBeTruthy());
 
-    const superseded = boxFor("repo:app.bsky.feed.post");
+    const superseded = rowCheckbox("app.bsky.feed.post");
     expect(superseded.checked).toBe(true);
     expect(superseded.disabled).toBe(true);
   });
 
   it("leaves scopes generic does not cover editable", async () => {
     render(OAuthConsent);
-    await waitFor(() => expect(boxFor("Chat Access")).toBeTruthy());
+    await waitFor(() => expect(rowCheckbox("Chat Access")).toBeTruthy());
 
-    expect(boxFor("Chat Access").disabled).toBe(false);
-    expect(boxFor("account:email").disabled).toBe(false);
+    expect(rowCheckbox("Chat Access").disabled).toBe(false);
+    expect(rowCheckbox("email").disabled).toBe(false);
   });
 
   it("warns once a requested permission is switched off", async () => {
     render(OAuthConsent);
-    await waitFor(() => expect(boxFor("Chat Access")).toBeTruthy());
+    await waitFor(() => expect(rowCheckbox("Chat Access")).toBeTruthy());
 
     expect(screen.queryByText(/disabled some of the permissions/i)).toBeNull();
-    await fireEvent.click(boxFor("Chat Access"));
+    await fireEvent.click(rowCheckbox("Chat Access"));
     await waitFor(() =>
       expect(
         screen.getByText(/disabled some of the permissions/i),
@@ -166,30 +175,30 @@ describe("OAuthConsent transition:generic supersede behaviour", () => {
 
   it("hands control back once transition:generic is unchecked", async () => {
     render(OAuthConsent);
-    await waitFor(() => expect(boxFor("Generic Access")).toBeTruthy());
+    await waitFor(() => expect(rowCheckbox("Generic Access")).toBeTruthy());
 
-    await fireEvent.click(boxFor("Generic Access"));
+    await fireEvent.click(rowCheckbox("Generic Access"));
 
     await waitFor(() =>
-      expect(boxFor("repo:app.bsky.feed.post").disabled).toBe(false),
+      expect(rowCheckbox("app.bsky.feed.post").disabled).toBe(false),
     );
   });
 
   it("re-locks them when transition:generic is selected again", async () => {
     render(OAuthConsent);
-    await waitFor(() => expect(boxFor("Generic Access")).toBeTruthy());
+    await waitFor(() => expect(rowCheckbox("Generic Access")).toBeTruthy());
 
-    const generic = boxFor("Generic Access");
+    const generic = rowCheckbox("Generic Access");
     await fireEvent.click(generic);
     await waitFor(() =>
-      expect(boxFor("repo:app.bsky.feed.post").disabled).toBe(false),
+      expect(rowCheckbox("app.bsky.feed.post").disabled).toBe(false),
     );
 
-    await fireEvent.click(boxFor("repo:app.bsky.feed.post"));
-    await fireEvent.click(boxFor("Generic Access"));
+    await fireEvent.click(rowCheckbox("app.bsky.feed.post"));
+    await fireEvent.click(rowCheckbox("Generic Access"));
 
     await waitFor(() => {
-      const superseded = boxFor("repo:app.bsky.feed.post");
+      const superseded = rowCheckbox("app.bsky.feed.post");
       expect(superseded.disabled).toBe(true);
       expect(superseded.checked).toBe(true);
     });

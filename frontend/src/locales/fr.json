@@ -614,14 +614,6 @@
         "empty_permissions": "Cet ensemble n'accorde actuellement aucune permission.",
         "unknown": "Cet ensemble ne peut pas être accordé."
       },
-      "permTable": {
-        "data": "Données",
-        "create": "Créer",
-        "update": "Modifier",
-        "delete": "Supprimer",
-        "allData": "Toutes les collections",
-        "apiAccess": "Accès API"
-      },
       "scopes": {
         "atproto": {
           "name": "Accès AT Protocol",

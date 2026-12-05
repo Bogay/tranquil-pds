@@ -117,15 +117,15 @@ export interface DidDocument {
 export interface AppPassword {
   name: string;
   createdAt: ISODateString;
-  scopes?: string;
-  createdByController?: string;
+  scopes?: ScopeSet | null;
+  createdByController?: string | null;
 }
 
 export interface CreatedAppPassword {
   name: string;
   password: string;
   createdAt: ISODateString;
-  scopes?: string;
+  scopes?: ScopeSet | null;
 }
 
 export interface InviteCodeUse {

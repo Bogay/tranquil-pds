@@ -5,7 +5,7 @@
   import { toast } from '../../lib/toast.svelte'
   import { formatDate } from '../../lib/date'
   import { READ_ONLY_SCOPES } from '../../lib/read-only-endpoints'
-  import type { Session } from '../../lib/types/api'
+  import type { AppPassword, Session } from '../../lib/types/api'
 
   interface Props {
     session: Session
@@ -13,14 +13,7 @@
 
   let { session }: Props = $props()
 
-  interface AppPassword {
-    name: string
-    createdAt: string
-    scopes?: string | null
-    createdByController?: string | null
-  }
-
-  const SCOPE_PRESETS = [
+  const SCOPE_PRESETS: readonly { readonly id: string; readonly label: string; readonly scopes: string | null }[] = [
     { id: 'full', label: 'appPasswords.scopeFull', scopes: null },
     { id: 'readonly', label: 'appPasswords.scopeReadOnly', scopes: READ_ONLY_SCOPES },
     { id: 'post', label: 'appPasswords.scopePostOnly', scopes: 'atproto repo:app.bsky.feed.post?action=create blob:*/*' },

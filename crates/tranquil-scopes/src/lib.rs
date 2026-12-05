@@ -10,15 +10,15 @@ mod syntax;
 
 pub use bundle::{BundlePermission, expand_bundle};
 pub use definitions::{
-    SCOPE_DEFINITIONS, ScopeCategory, ScopeDefinition, format_scope_for_display,
-    get_required_scopes, get_scope_definition, is_valid_scope,
+    SCOPE_DEFINITIONS, ScopeDefinition, format_scope_for_display, get_required_scopes,
+    get_scope_definition, is_valid_scope,
 };
 pub use delegation::{Coverage, DelegationScope, DelegationScopeSet};
 pub use error::{InsufficientScope, MissingAtproto, ParseFailure, ScopeParseError};
 pub use scope::{
     Accept, AccountAction, AccountAttr, AccountScope, Audience, BlobScope, Collection,
     IdentityAttr, IdentityScope, IncludeScope, Lxm, RepoAction, RepoScope, RpcScope, Scope,
-    Transition,
+    ScopeDisplay, ScopeLine, Transition,
 };
 pub use scope_set::{Authority, ResolvedScopeSet, ScopeSet};
 pub use set::NonEmptySet;

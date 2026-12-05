@@ -620,14 +620,6 @@
         "empty_permissions": "Paketti ei myönnä tällä hetkellä yhtään oikeutta.",
         "unknown": "Pakettia ei voi myöntää."
       },
-      "permTable": {
-        "data": "Tiedot",
-        "create": "Luonti",
-        "update": "Päivitys",
-        "delete": "Poisto",
-        "allData": "Kaikki kokoelmat",
-        "apiAccess": "API-käyttö"
-      },
       "scopes": {
         "atproto": {
           "name": "AT Protocol -käyttöoikeus",

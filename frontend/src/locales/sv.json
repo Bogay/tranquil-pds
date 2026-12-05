@@ -620,14 +620,6 @@
         "empty_permissions": "Paketet beviljar för närvarande inga behörigheter.",
         "unknown": "Paketet kan inte beviljas."
       },
-      "permTable": {
-        "data": "Data",
-        "create": "Skapa",
-        "update": "Uppdatera",
-        "delete": "Radera",
-        "allData": "Alla samlingar",
-        "apiAccess": "API-åtkomst"
-      },
       "scopes": {
         "atproto": {
           "name": "AT Protocol-åtkomst",

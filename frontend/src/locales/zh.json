@@ -620,14 +620,6 @@
         "empty_permissions": "此权限包目前不授予任何权限。",
         "unknown": "此权限包无法授予。"
       },
-      "permTable": {
-        "data": "数据",
-        "create": "创建",
-        "update": "更新",
-        "delete": "删除",
-        "allData": "所有集合",
-        "apiAccess": "API 访问"
-      },
       "scopes": {
         "atproto": {
           "name": "AT Protocol 访问",

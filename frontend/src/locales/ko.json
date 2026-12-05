@@ -620,14 +620,6 @@
         "empty_permissions": "이 번들은 현재 어떤 권한도 부여하지 않습니다.",
         "unknown": "이 번들은 부여할 수 없습니다."
       },
-      "permTable": {
-        "data": "데이터",
-        "create": "생성",
-        "update": "수정",
-        "delete": "삭제",
-        "allData": "모든 컬렉션",
-        "apiAccess": "API 접근"
-      },
       "scopes": {
         "atproto": {
           "name": "AT Protocol 액세스",

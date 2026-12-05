@@ -58,7 +58,8 @@ function mockConsent(): void {
         logo_uri: null,
         scopes: [{
           scope: "atproto",
-          category: "Core Access",
+          legacy: true,
+          display: { resource: "atproto", name: "atproto", lines: [{ name: "atproto" }] },
           required: true,
           description: "AT Protocol baseline scope",
           display_name: "AT Protocol Access",
