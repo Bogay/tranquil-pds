@@ -131,22 +131,19 @@ pub async fn submit_plc_operation(
                 ));
             }
         }
-        let kem_key = get_kem_public_key(&state, user.id).await?;
-        let kem = methods
-            .get("atproto_kem")
-            .map(|kem| {
-                expect_shape(
-                    kem,
-                    "verificationMethods.atproto_kem",
-                    "a string",
-                    Value::as_str,
-                )
-            })
-            .transpose()?;
-        if kem != kem_key.as_ref().map(|key| key.as_str()) {
-            return Err(ApiError::InvalidRequest(
-                "Incorrect kem key in verificationMethods".into(),
-            ));
+        if let Some(kem) = methods.get("atproto_kem") {
+            let kem_did_key = get_kem_public_key(&state, user.id).await?;
+            let kem_key = expect_shape(
+                kem,
+                "verificationMethods.atproto_kem",
+                "a string",
+                Value::as_str,
+            )?;
+            if kem_did_key.is_none_or(|did_key| kem_key != did_key) {
+                return Err(ApiError::InvalidRequest(
+                    "Incorrect kem key in verificationMethods".into(),
+                ));
+            }
         }
     }
     if !user.handle.is_empty()
