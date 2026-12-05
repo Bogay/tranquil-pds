@@ -1,12 +1,14 @@
 use anyhow::Context;
+use bytes::Bytes;
 use cid::Cid;
 use iroh_car::CarHeader;
 use jacquard_repo::storage::BlockStore;
+use std::collections::HashSet;
 use std::io::Write;
 use tranquil_io::write_varint;
 
 use crate::repo::AnyBlockStore;
-use crate::repo_ops::collect_current_repo_blocks;
+use crate::repo_ops::push_block_children;
 
 #[derive(Debug)]
 pub enum CarEncodeError {
@@ -116,45 +118,41 @@ pub async fn generate_repo_car(
     block_store: &AnyBlockStore,
     head_cid: &Cid,
 ) -> Result<Vec<u8>, RepoCarError> {
-    let block_cids_bytes = collect_current_repo_blocks(block_store, head_cid)
-        .await?
-        .block_cids;
-    let block_cids: Vec<Cid> = block_cids_bytes
-        .iter()
-        .filter_map(|b| match Cid::try_from(b.as_slice()) {
-            Ok(cid) => Some(cid),
-            Err(e) => {
-                tracing::warn!(error = %e, "skipping unparseable CID in CAR generation");
-                None
-            }
-        })
-        .collect();
-
     let mut car_bytes = encode_car_header(head_cid).context("Failed to encode CAR header")?;
+    let mut visited = HashSet::from([*head_cid]);
+    let mut level = vec![*head_cid];
 
-    for chunk in block_cids.chunks(CAR_BLOCK_BATCH_SIZE) {
-        let blocks = block_store
-            .get_many(chunk)
-            .await
-            .context("Failed to fetch blocks")?;
-
-        let missing: Vec<Cid> = chunk
-            .iter()
-            .zip(blocks.iter())
-            .filter_map(|(cid, block_opt)| block_opt.is_none().then_some(*cid))
-            .collect();
-        if !missing.is_empty() {
-            return Err(RepoCarError::MissingBlocks(missing));
+    while !level.is_empty() {
+        let mut next = Vec::new();
+        for chunk in level.chunks(CAR_BLOCK_BATCH_SIZE) {
+            let blocks = read_chunk(block_store, chunk).await?;
+            chunk.iter().zip(blocks.iter()).for_each(|(cid, block)| {
+                car_bytes.extend(encode_car_block(cid, block));
+                push_block_children(block, &mut next);
+            });
         }
-
-        chunk
-            .iter()
-            .zip(blocks.iter())
-            .filter_map(|(cid, block_opt)| block_opt.as_ref().map(|block| (cid, block)))
-            .for_each(|(cid, block)| car_bytes.extend(encode_car_block(cid, block)));
+        next.retain(|cid| visited.insert(*cid));
+        level = next;
     }
 
     Ok(car_bytes)
+}
+
+async fn read_chunk(block_store: &AnyBlockStore, cids: &[Cid]) -> Result<Vec<Bytes>, RepoCarError> {
+    let blocks = block_store
+        .get_many(cids)
+        .await
+        .context("Failed to fetch blocks")?;
+
+    let missing: Vec<Cid> = cids
+        .iter()
+        .zip(blocks.iter())
+        .filter_map(|(cid, block_opt)| block_opt.is_none().then_some(*cid))
+        .collect();
+    if !missing.is_empty() {
+        return Err(RepoCarError::MissingBlocks(missing));
+    }
+    Ok(blocks.into_iter().flatten().collect())
 }
 
 pub async fn generate_repo_car_from_user_blocks(
