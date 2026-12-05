@@ -306,16 +306,9 @@ async fn import_account(
     } = store;
     let encrypted_key_bytes = crate::config::encrypt_key(&signing_key.to_bytes())
         .map_err(|e| sink("key encryption", e))?;
-    let encrypted_kem_key_bytes = kem_key
-        .map(|key| {
-            let kem_key_bytes = key.to_bytes();
-            crate::config::encrypt_key(&kem_key_bytes).map_err(|e| sink("key encryption", e))
-        })
-        .transpose()?;
-    let kem_key = encrypted_kem_key_bytes.map(|bytes| EncryptedKemKey {
-        key_bytes: bytes,
-        encryption_version: crate::config::ENCRYPTION_VERSION,
-    });
+    let kem_key = kem_key.unwrap_or_else(|| p256::SecretKey::random(&mut rand::rngs::OsRng));
+    let encrypted_kem_key_bytes =
+        crate::config::encrypt_key(&kem_key.to_bytes()).map_err(|e| sink("key encryption", e))?;
 
     let input = CreatePasswordAccountInput {
         handle: row.handle.clone(),
@@ -337,7 +330,10 @@ async fn import_account(
         genesis_block_cids: Vec::new(),
         invite_code,
         birthdate_pref: None,
-        kem_key,
+        kem_key: Some(EncryptedKemKey {
+            key_bytes: encrypted_kem_key_bytes,
+            encryption_version: crate::config::ENCRYPTION_VERSION,
+        }),
     };
     let user = &state.repos.user;
     let user_id = try_sink!(
