@@ -2427,24 +2427,18 @@ async fn test_passkey_account_has_mfa() {
 
 #[tokio::test]
 async fn test_passkey_account_has_kem_key() {
-    let mut lewis = create_passkey_user("lewis").await;
-    let manage_app = oauth_app("account-manage").await;
-    let jwt = account_manage_token(&manage_app, &mut lewis).await;
-    let pref: Value = client()
-        .get(format!(
-            "{}/xrpc/_account.getLegacyLoginPreference",
-            base_url().await
-        ))
-        .bearer_auth(&jwt)
-        .send()
+    let lewis = create_passkey_user("lewis").await;
+    let repos = get_test_repos().await;
+    let user_id = repos
+        .user
+        .get_id_by_did(&Did::new(lewis.did.clone()).unwrap())
         .await
         .unwrap()
-        .json()
-        .await
         .unwrap();
-    assert_eq!(
-        pref["hasMfa"], true,
-        "a passkey must count as a second factor: {pref}"
+    let kem_key = repos.user.get_user_kem_key_by_id(user_id).await.unwrap();
+    assert!(
+        kem_key.is_some(),
+        "a passkey account must get a kem key when it is created"
     );
 }
 
