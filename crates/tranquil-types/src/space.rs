@@ -242,18 +242,18 @@ pub enum SpaceUriErrorKind {
 
 impl fmt::Display for SpaceUriErrorKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::TooLong => "exceeds 8192 bytes",
-            Self::NotASpaceUri => "missing 'at:space/' prefix",
-            Self::QueryOrFragment => "queries and fragments are not allowed",
-            Self::SegmentCount => "wrong number of path segments",
-            Self::SpaceDid => "invalid space DID",
-            Self::SpaceType => "invalid space type",
-            Self::Skey => "invalid space key",
-            Self::AuthorDid => "invalid author DID",
-            Self::Collection => "invalid collection NSID",
-            Self::Rkey => "invalid record key",
-        })
+        match self {
+            Self::TooLong => write!(f, "exceeds {SPACE_URI_MAX_LEN} bytes"),
+            Self::NotASpaceUri => write!(f, "missing '{SPACE_URI_PREFIX}' prefix"),
+            Self::QueryOrFragment => f.write_str("queries and fragments are not allowed"),
+            Self::SegmentCount => f.write_str("wrong number of path segments"),
+            Self::SpaceDid => f.write_str("invalid space DID"),
+            Self::SpaceType => f.write_str("invalid space type"),
+            Self::Skey => f.write_str("invalid space key"),
+            Self::AuthorDid => f.write_str("invalid author DID"),
+            Self::Collection => f.write_str("invalid collection NSID"),
+            Self::Rkey => f.write_str("invalid record key"),
+        }
     }
 }
 
