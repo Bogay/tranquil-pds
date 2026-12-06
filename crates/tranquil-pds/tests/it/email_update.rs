@@ -1,41 +1,8 @@
+use crate::common::get_email_update_token;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 use tranquil_db_traits::CommsMessageType;
 use tranquil_types::Did;
-
-async fn get_email_update_token(did: &str) -> String {
-    let repos = crate::common::get_test_repos().await;
-    let parsed_did = Did::new(did.to_string()).unwrap();
-    let user = repos
-        .user
-        .get_by_did(&parsed_did)
-        .await
-        .expect("failed to look up user")
-        .expect("user not found");
-    let comms = repos
-        .infra
-        .get_latest_comms_for_user(user.id, CommsMessageType::EmailUpdate, 1)
-        .await
-        .expect("failed to get comms");
-    let body_text = comms.first().expect("Verification not found").body.clone();
-
-    body_text
-        .lines()
-        .skip_while(|line| !line.contains("verification code"))
-        .nth(1)
-        .map(|line| line.trim().to_string())
-        .filter(|line| !line.is_empty())
-        .unwrap_or_else(|| {
-            body_text
-                .lines()
-                .find(|line| {
-                    let trimmed = line.trim();
-                    trimmed.len() == 11 && trimmed.chars().nth(5) == Some('-')
-                })
-                .map(|s| s.trim().to_string())
-                .unwrap_or_default()
-        })
-}
 
 async fn create_verified_account(
     client: &reqwest::Client,

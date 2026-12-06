@@ -1,5 +1,6 @@
 use crate::common::{
-    base_url, client, create_account_and_login, enable_totp, get_test_repos, user_id_of,
+    base_url, client, create_account_and_login, enable_totp, get_session, get_test_repos,
+    set_email_auth_factor, user_id_of,
 };
 use reqwest::StatusCode;
 use serde_json::{Value, json};
@@ -47,17 +48,6 @@ async fn clear_2fa_challenges_for_user(did: &str) {
         .infra
         .delete_comms_by_type_for_user(user_id, CommsMessageType::TwoFactorCode)
         .await;
-}
-
-async fn set_email_auth_factor(did: &str, enabled: bool) {
-    let repos = get_test_repos().await;
-    let user_id = user_id_of(repos, &Did::new(did).unwrap()).await;
-
-    repos
-        .infra
-        .upsert_account_preference(user_id, "email_auth_factor", serde_json::json!(enabled))
-        .await
-        .expect("Failed to set email_auth_factor");
 }
 
 async fn get_handle(did: &str) -> String {
@@ -396,9 +386,10 @@ async fn test_legacy_2fa_code_consumed_after_use() {
 async fn test_email_auth_factor_requires_code() {
     let client = client();
     let base = base_url().await;
-    let (_token, did) = create_account_and_login(&client).await;
+    let (token, did) = create_account_and_login(&client).await;
 
-    set_email_auth_factor(&did, true).await;
+    set_email_auth_factor(&token, true).await;
+    assert_eq!(get_session(&token).await["emailAuthFactor"], true);
     clear_2fa_challenges_for_user(&did).await;
 
     let handle = get_handle(&did).await;
@@ -445,9 +436,11 @@ async fn test_email_auth_factor_requires_code() {
 async fn test_email_auth_factor_disabled_no_challenge() {
     let client = client();
     let base = base_url().await;
-    let (_token, did) = create_account_and_login(&client).await;
+    let (token, did) = create_account_and_login(&client).await;
 
-    set_email_auth_factor(&did, false).await;
+    set_email_auth_factor(&token, true).await;
+    set_email_auth_factor(&token, false).await;
+    assert!(get_session(&token).await["emailAuthFactor"].is_null());
 
     let handle = get_handle(&did).await;
 

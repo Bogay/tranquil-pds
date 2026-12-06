@@ -1238,6 +1238,92 @@ pub async fn create_admin_account_and_login(client: &Client) -> (String, String)
 }
 
 #[allow(dead_code)]
+pub async fn get_email_update_token(did: &str) -> String {
+    let repos = get_test_repos().await;
+    let parsed_did = tranquil_types::Did::new(did.to_string()).unwrap();
+    let user = repos
+        .user
+        .get_by_did(&parsed_did)
+        .await
+        .expect("failed to look up user")
+        .expect("user not found");
+    let comms = repos
+        .infra
+        .get_latest_comms_for_user(
+            user.id,
+            tranquil_db_traits::CommsMessageType::EmailUpdate,
+            1,
+        )
+        .await
+        .expect("failed to get comms");
+    let body_text = comms.first().expect("Verification not found").body.clone();
+
+    body_text
+        .lines()
+        .skip_while(|line| !line.contains("verification code"))
+        .nth(1)
+        .map(|line| line.trim().to_string())
+        .filter(|line| !line.is_empty())
+        .unwrap_or_else(|| {
+            body_text
+                .lines()
+                .find(|line| {
+                    let trimmed = line.trim();
+                    trimmed.len() == 11 && trimmed.chars().nth(5) == Some('-')
+                })
+                .map(|s| s.trim().to_string())
+                .unwrap_or_default()
+        })
+}
+
+#[allow(dead_code)]
+pub async fn get_session(jwt: &str) -> Value {
+    client()
+        .get(format!(
+            "{}/xrpc/com.atproto.server.getSession",
+            base_url().await
+        ))
+        .bearer_auth(jwt)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap()
+}
+
+#[allow(dead_code)]
+pub async fn set_email_auth_factor(jwt: &str, enabled: bool) {
+    let session = get_session(jwt).await;
+    let res = client()
+        .post(format!(
+            "{}/xrpc/com.atproto.server.requestEmailUpdate",
+            base_url().await
+        ))
+        .bearer_auth(jwt)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let token = get_email_update_token(session["did"].as_str().unwrap()).await;
+    let res = client()
+        .post(format!(
+            "{}/xrpc/com.atproto.server.updateEmail",
+            base_url().await
+        ))
+        .bearer_auth(jwt)
+        .json(&json!({
+            "email": session["email"],
+            "emailAuthFactor": enabled,
+            "token": token
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+}
+
+#[allow(dead_code)]
 pub struct Totp {
     secret: Vec<u8>,
     pub backup_codes: Vec<String>,
