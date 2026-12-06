@@ -3052,16 +3052,6 @@ impl<S: StorageIO + 'static> tranquil_db_traits::OAuthRepository for MetastoreCl
         recv(rx).await
     }
 
-    async fn check_user_2fa_enabled(&self, did: &Did) -> Result<bool, DbError> {
-        let (tx, rx) = oneshot::channel();
-        self.pool
-            .send(MetastoreRequest::OAuth(OAuthRequest::CheckUser2faEnabled {
-                did: did.clone(),
-                tx,
-            }))?;
-        recv(rx).await
-    }
-
     async fn get_scope_preferences(
         &self,
         did: &Did,
@@ -4958,17 +4948,6 @@ impl<S: StorageIO + 'static> tranquil_db_traits::UserRepository for MetastoreCli
         self.pool
             .send(MetastoreRequest::User(UserRequest::GetPasswordResetInfo {
                 email: email.to_owned(),
-                tx,
-            }))?;
-        recv(rx).await
-    }
-
-    async fn set_two_factor_enabled(&self, did: &Did, enabled: bool) -> Result<(), DbError> {
-        let (tx, rx) = oneshot::channel();
-        self.pool
-            .send(MetastoreRequest::User(UserRequest::SetTwoFactorEnabled {
-                did: did.clone(),
-                enabled,
                 tx,
             }))?;
         recv(rx).await

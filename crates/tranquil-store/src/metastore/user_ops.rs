@@ -496,7 +496,6 @@ impl UserOps {
                     email: v.email.clone(),
                     password_hash: v.password_hash.clone().map(PasswordHash::new),
                     password_required: v.password_required,
-                    two_factor_enabled: v.two_factor_enabled,
                     preferred_comms_channel: Self::comms_channel(&v),
                     deactivated_at: v
                         .deactivated_at_ms
@@ -1752,15 +1751,6 @@ impl UserOps {
             batch.insert(&self.users, key.as_slice(), val.serialize());
         }
 
-        if let Some(mut user) = self.load_user(user_hash)? {
-            user.totp_enabled = true;
-            batch.insert(
-                &self.users,
-                user_primary_key(user_hash).as_slice(),
-                user.serialize(),
-            );
-        }
-
         delete_all_by_prefix(
             &self.users,
             &mut batch,
@@ -1780,16 +1770,6 @@ impl UserOps {
             &mut batch,
             backup_code_prefix(user_hash).as_slice(),
         )?;
-
-        if let Some(mut user) = self.load_user(user_hash)? {
-            user.totp_enabled = false;
-            user.two_factor_enabled = false;
-            batch.insert(
-                &self.users,
-                user_primary_key(user_hash).as_slice(),
-                user.serialize(),
-            );
-        }
 
         batch.commit().map_err(MetastoreError::Fjall)
     }
@@ -2637,9 +2617,6 @@ impl UserOps {
             encryption_version,
             account_type: account_type_to_u8(account_type),
             password_required,
-            two_factor_enabled: false,
-            email_2fa_enabled: false,
-            totp_enabled: false,
             allow_legacy_login: false,
             preferred_locale: None,
             invites_disabled: false,
@@ -3212,18 +3189,6 @@ impl UserOps {
             code: reset_code.as_ref().map(|rc| rc.code.clone()),
             expires_at: reset_code.and_then(|rc| DateTime::from_timestamp_millis(rc.expires_at_ms)),
         }))
-    }
-
-    pub fn set_two_factor_enabled(&self, did: &Did, enabled: bool) -> Result<(), MetastoreError> {
-        let user_hash = self.resolve_hash(did.as_str());
-        let mut user = self
-            .load_user(user_hash)?
-            .ok_or(MetastoreError::InvalidInput("user not found"))?;
-
-        user.two_factor_enabled = enabled;
-        self.users
-            .insert(user_primary_key(user_hash).as_slice(), user.serialize())
-            .map_err(MetastoreError::Fjall)
     }
 
     pub fn expire_password_reset_code(&self, email: &str) -> Result<(), MetastoreError> {

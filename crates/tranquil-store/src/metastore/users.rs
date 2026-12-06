@@ -4,7 +4,7 @@ use smallvec::SmallVec;
 use super::encoding::KeyBuilder;
 use super::keys::{KeyTag, UserHash};
 
-const USER_SCHEMA_VERSION: u8 = 3;
+const USER_SCHEMA_VERSION: u8 = 4;
 const PASSKEY_SCHEMA_VERSION: u8 = 1;
 const TOTP_SCHEMA_VERSION: u8 = 1;
 const BACKUP_CODE_SCHEMA_VERSION: u8 = 1;
@@ -31,9 +31,6 @@ pub struct UserValue {
     pub encryption_version: i32,
     pub account_type: u8,
     pub password_required: bool,
-    pub two_factor_enabled: bool,
-    pub email_2fa_enabled: bool,
-    pub totp_enabled: bool,
     pub allow_legacy_login: bool,
     pub preferred_locale: Option<String>,
     pub invites_disabled: bool,
@@ -58,6 +55,82 @@ pub struct UserKem {
     pub encryption_version: i32,
 }
 
+#[derive(Serialize, Deserialize)]
+struct UserValueV3 {
+    id: uuid::Uuid,
+    did: String,
+    handle: String,
+    email: Option<String>,
+    email_verified: bool,
+    password_hash: Option<String>,
+    created_at_ms: i64,
+    deactivated_at_ms: Option<i64>,
+    takedown_ref: Option<String>,
+    is_admin: bool,
+    preferred_comms_channel: Option<u8>,
+    key_bytes: Vec<u8>,
+    encryption_version: i32,
+    account_type: u8,
+    password_required: bool,
+    two_factor_enabled: bool,
+    email_2fa_enabled: bool,
+    totp_enabled: bool,
+    allow_legacy_login: bool,
+    preferred_locale: Option<String>,
+    invites_disabled: bool,
+    migrated_to_pds: Option<String>,
+    migrated_at_ms: Option<i64>,
+    discord_username: Option<String>,
+    discord_id: Option<String>,
+    discord_verified: bool,
+    telegram_username: Option<String>,
+    telegram_chat_id: Option<i64>,
+    telegram_verified: bool,
+    signal_username: Option<String>,
+    signal_verified: bool,
+    delete_after_ms: Option<i64>,
+    inbound_migration: bool,
+    kem_key: Option<UserKem>,
+}
+
+impl From<UserValueV3> for UserValue {
+    fn from(v: UserValueV3) -> Self {
+        Self {
+            id: v.id,
+            did: v.did,
+            handle: v.handle,
+            email: v.email,
+            email_verified: v.email_verified,
+            password_hash: v.password_hash,
+            created_at_ms: v.created_at_ms,
+            deactivated_at_ms: v.deactivated_at_ms,
+            takedown_ref: v.takedown_ref,
+            is_admin: v.is_admin,
+            preferred_comms_channel: v.preferred_comms_channel,
+            key_bytes: v.key_bytes,
+            encryption_version: v.encryption_version,
+            account_type: v.account_type,
+            password_required: v.password_required,
+            allow_legacy_login: v.allow_legacy_login,
+            preferred_locale: v.preferred_locale,
+            invites_disabled: v.invites_disabled,
+            migrated_to_pds: v.migrated_to_pds,
+            migrated_at_ms: v.migrated_at_ms,
+            discord_username: v.discord_username,
+            discord_id: v.discord_id,
+            discord_verified: v.discord_verified,
+            telegram_username: v.telegram_username,
+            telegram_chat_id: v.telegram_chat_id,
+            telegram_verified: v.telegram_verified,
+            signal_username: v.signal_username,
+            signal_verified: v.signal_verified,
+            delete_after_ms: v.delete_after_ms,
+            inbound_migration: v.inbound_migration,
+            kem_key: v.kem_key,
+        }
+    }
+}
+
 impl UserValue {
     pub fn serialize(&self) -> Vec<u8> {
         let payload = postcard::to_allocvec(self).expect("UserValue serialization cannot fail");
@@ -71,16 +144,17 @@ impl UserValue {
         let (&version, payload) = bytes.split_first()?;
         match version {
             USER_SCHEMA_VERSION => postcard::from_bytes(payload).ok(),
-            2 => {
-                let padded = [payload, &[0; 1]].concat();
-                postcard::from_bytes(&padded).ok()
-            }
-            1 => {
-                let padded = [payload, &[0; 2]].concat();
-                postcard::from_bytes(&padded).ok()
-            }
+            3 => Self::from_v3(payload),
+            2 => Self::from_v3(&[payload, &[0; 1]].concat()),
+            1 => Self::from_v3(&[payload, &[0; 2]].concat()),
             _ => None,
         }
+    }
+
+    fn from_v3(payload: &[u8]) -> Option<Self> {
+        postcard::from_bytes::<UserValueV3>(payload)
+            .ok()
+            .map(Self::from)
     }
 
     pub fn is_active(&self) -> bool {
@@ -533,9 +607,6 @@ mod tests {
             encryption_version: 1,
             account_type: 0,
             password_required: true,
-            two_factor_enabled: false,
-            email_2fa_enabled: false,
-            totp_enabled: false,
             allow_legacy_login: false,
             preferred_locale: None,
             invites_disabled: false,
@@ -561,7 +632,7 @@ mod tests {
 
     #[test]
     fn deserialize_v1_defaults_inbound_migration_false() {
-        let val = UserValue {
+        let val = UserValueV3 {
             id: uuid::Uuid::new_v4(),
             did: "did:plc:squid".to_owned(),
             handle: "witchcraft.systems".to_owned(),
@@ -597,10 +668,10 @@ mod tests {
             inbound_migration: true,
             kem_key: None,
         };
-        let v2 = val.serialize();
-        let mut v1 = Vec::with_capacity(v2.len() - 1);
+        let payload = postcard::to_allocvec(&val).unwrap();
+        let mut v1 = Vec::with_capacity(payload.len());
         v1.push(1);
-        v1.extend_from_slice(&v2[1..v2.len() - 2]);
+        v1.extend_from_slice(&payload[..payload.len() - 2]);
         let decoded = UserValue::deserialize(&v1).expect("v1 user record must still decode");
         assert!(!decoded.inbound_migration);
         assert_eq!(decoded.did, val.did);
@@ -610,7 +681,7 @@ mod tests {
 
     #[test]
     fn deserialize_v2_defaults_inbound_migration_false() {
-        let val = UserValue {
+        let val = UserValueV3 {
             id: uuid::Uuid::new_v4(),
             did: "did:plc:squid".to_owned(),
             handle: "witchcraft.systems".to_owned(),
@@ -646,15 +717,65 @@ mod tests {
             inbound_migration: true,
             kem_key: None,
         };
-        let v2 = val.serialize();
-        let mut v1 = Vec::with_capacity(v2.len() - 1);
+        let payload = postcard::to_allocvec(&val).unwrap();
+        let mut v1 = Vec::with_capacity(payload.len());
         v1.push(2);
-        v1.extend_from_slice(&v2[1..v2.len() - 1]);
+        v1.extend_from_slice(&payload[..payload.len() - 1]);
         let decoded = UserValue::deserialize(&v1).expect("v1 user record must still decode");
         assert!(decoded.kem_key.is_none());
         assert_eq!(decoded.did, val.did);
         assert_eq!(decoded.handle, val.handle);
         assert_eq!(decoded.deactivated_at_ms, val.deactivated_at_ms);
+    }
+
+    #[test]
+    fn deserialize_v3_drops_removed_flags() {
+        let val = UserValueV3 {
+            id: uuid::Uuid::new_v4(),
+            did: "did:plc:squid".to_owned(),
+            handle: "witchcraft.systems".to_owned(),
+            email: Some("nel@oyster.cafe".to_owned()),
+            email_verified: true,
+            password_hash: Some("hashed".to_owned()),
+            created_at_ms: 1700000000000,
+            deactivated_at_ms: None,
+            takedown_ref: None,
+            is_admin: false,
+            preferred_comms_channel: None,
+            key_bytes: vec![1, 2, 3],
+            encryption_version: 1,
+            account_type: 0,
+            password_required: true,
+            two_factor_enabled: true,
+            email_2fa_enabled: true,
+            totp_enabled: true,
+            allow_legacy_login: true,
+            preferred_locale: Some("fr".to_owned()),
+            invites_disabled: false,
+            migrated_to_pds: None,
+            migrated_at_ms: None,
+            discord_username: None,
+            discord_id: None,
+            discord_verified: false,
+            telegram_username: None,
+            telegram_chat_id: None,
+            telegram_verified: false,
+            signal_username: None,
+            signal_verified: false,
+            delete_after_ms: Some(1800000000000),
+            inbound_migration: true,
+            kem_key: Some(UserKem {
+                key_bytes: vec![4, 5, 6],
+                encryption_version: 1,
+            }),
+        };
+        let v3 = [vec![3], postcard::to_allocvec(&val).unwrap()].concat();
+        let decoded = UserValue::deserialize(&v3).expect("v3 user record must still decode");
+        assert!(decoded.allow_legacy_login);
+        assert_eq!(decoded.preferred_locale.as_deref(), Some("fr"));
+        assert_eq!(decoded.delete_after_ms, val.delete_after_ms);
+        assert!(decoded.inbound_migration);
+        assert_eq!(decoded.kem_key, val.kem_key);
     }
 
     #[test]
@@ -873,9 +994,6 @@ mod tests {
             encryption_version: 1,
             account_type: 0,
             password_required: false,
-            two_factor_enabled: false,
-            email_2fa_enabled: false,
-            totp_enabled: false,
             allow_legacy_login: false,
             preferred_locale: None,
             invites_disabled: false,
@@ -922,9 +1040,6 @@ mod tests {
             encryption_version: 0,
             account_type: 0,
             password_required: false,
-            two_factor_enabled: false,
-            email_2fa_enabled: false,
-            totp_enabled: false,
             allow_legacy_login: false,
             preferred_locale: None,
             invites_disabled: false,

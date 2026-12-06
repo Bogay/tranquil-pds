@@ -1573,11 +1573,6 @@ pub enum UserRequest {
         email: String,
         tx: Tx<Option<tranquil_db_traits::PasswordResetInfo>>,
     },
-    SetTwoFactorEnabled {
-        did: Did,
-        enabled: bool,
-        tx: Tx<()>,
-    },
     ExpirePasswordResetCode {
         email: String,
         tx: Tx<()>,
@@ -1681,8 +1676,7 @@ impl UserRequest {
                 input: RecoverPasskeyAccountInput { did, .. },
                 ..
             }
-            | Self::SetRecoveryToken { did, .. }
-            | Self::SetTwoFactorEnabled { did, .. } => did_to_routing(did),
+            | Self::SetRecoveryToken { did, .. } => did_to_routing(did),
 
             Self::GetCommsPrefs { user_id, .. }
             | Self::GetUserKeyById { user_id, .. }
@@ -2240,10 +2234,6 @@ pub enum OAuthRequest {
     CleanupExpired2faChallenges {
         tx: Tx<u64>,
     },
-    CheckUser2faEnabled {
-        did: Did,
-        tx: Tx<bool>,
-    },
     GetScopePreferences {
         did: Did,
         client_id: ClientId,
@@ -2341,7 +2331,6 @@ impl OAuthRequest {
             | Self::DeleteOldestTokensForUser { did, .. }
             | Self::RevokeTokensForClient { did, .. }
             | Self::Create2faChallenge { did, .. }
-            | Self::CheckUser2faEnabled { did, .. }
             | Self::GetScopePreferences { did, .. }
             | Self::UpsertScopePreferences { did, .. }
             | Self::DeleteScopePreferences { did, .. }
@@ -4758,14 +4747,6 @@ fn dispatch_oauth<S: StorageIO>(state: &HandlerState<S>, req: OAuthRequest) {
                 .map_err(metastore_to_db);
             let _ = tx.send(result);
         }
-        OAuthRequest::CheckUser2faEnabled { did, tx } => {
-            let result = state
-                .metastore
-                .oauth_ops()
-                .check_user_2fa_enabled(&did)
-                .map_err(metastore_to_db);
-            let _ = tx.send(result);
-        }
         OAuthRequest::GetScopePreferences { did, client_id, tx } => {
             let result = state
                 .metastore
@@ -5843,12 +5824,6 @@ fn dispatch_user<S: StorageIO + 'static>(state: &HandlerState<S>, req: UserReque
         UserRequest::GetPasswordResetInfo { email, tx } => {
             let _ = tx.send(
                 user.get_password_reset_info(&email)
-                    .map_err(metastore_to_db),
-            );
-        }
-        UserRequest::SetTwoFactorEnabled { did, enabled, tx } => {
-            let _ = tx.send(
-                user.set_two_factor_enabled(&did, enabled)
                     .map_err(metastore_to_db),
             );
         }

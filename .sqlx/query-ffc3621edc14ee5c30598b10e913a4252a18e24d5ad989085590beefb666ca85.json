@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n            SELECT id, did, email, password_hash, password_required, two_factor_enabled,\n                   preferred_comms_channel as \"preferred_comms_channel!: CommsChannel\",\n                   deactivated_at, takedown_ref,\n                   email_verified, discord_verified, telegram_verified, signal_verified,\n                   account_type as \"account_type!: AccountType\"\n            FROM users\n            WHERE handle = $1 OR did = $1\n            ",
+  "query": "\n            SELECT id, did, email, password_hash, password_required,\n                   preferred_comms_channel as \"preferred_comms_channel!: CommsChannel\",\n                   deactivated_at, takedown_ref,\n                   email_verified, discord_verified, telegram_verified, signal_verified,\n                   account_type as \"account_type!: AccountType\"\n            FROM users\n            WHERE handle = $1 OR did = $1\n            ",
   "describe": {
     "columns": [
       {
@@ -30,11 +30,6 @@
       },
       {
         "ordinal": 5,
-        "name": "two_factor_enabled",
-        "type_info": "Bool"
-      },
-      {
-        "ordinal": 6,
         "name": "preferred_comms_channel!: CommsChannel",
         "type_info": {
           "Custom": {
@@ -51,37 +46,37 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 6,
         "name": "deactivated_at",
         "type_info": "Timestamptz"
       },
       {
-        "ordinal": 8,
+        "ordinal": 7,
         "name": "takedown_ref",
         "type_info": "Text"
       },
       {
-        "ordinal": 9,
+        "ordinal": 8,
         "name": "email_verified",
         "type_info": "Bool"
       },
       {
-        "ordinal": 10,
+        "ordinal": 9,
         "name": "discord_verified",
         "type_info": "Bool"
       },
       {
-        "ordinal": 11,
+        "ordinal": 10,
         "name": "telegram_verified",
         "type_info": "Bool"
       },
       {
-        "ordinal": 12,
+        "ordinal": 11,
         "name": "signal_verified",
         "type_info": "Bool"
       },
       {
-        "ordinal": 13,
+        "ordinal": 12,
         "name": "account_type!: AccountType",
         "type_info": {
           "Custom": {
@@ -108,7 +103,6 @@
       true,
       false,
       false,
-      false,
       true,
       true,
       false,
@@ -118,5 +112,5 @@
       false
     ]
   },
-  "hash": "060c285c93a05252aab7d474df0186e7b5083fafedc582b8eac9916983e8fc2d"
+  "hash": "ffc3621edc14ee5c30598b10e913a4252a18e24d5ad989085590beefb666ca85"
 }

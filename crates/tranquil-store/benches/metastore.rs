@@ -455,7 +455,6 @@ async fn setup_pg_bench_schema(pool: &sqlx::PgPool) {
             password_reset_code TEXT,
             password_reset_code_expires_at TIMESTAMPTZ,
             email_verified BOOLEAN NOT NULL DEFAULT FALSE,
-            two_factor_enabled BOOLEAN NOT NULL DEFAULT FALSE,
             discord_id TEXT,
             discord_verified BOOLEAN NOT NULL DEFAULT FALSE,
             telegram_username TEXT,

@@ -92,7 +92,6 @@ pub struct UserLoginInfo {
     pub email: Option<String>,
     pub password_hash: Option<PasswordHash>,
     pub password_required: bool,
-    pub two_factor_enabled: bool,
     pub preferred_comms_channel: CommsChannel,
     pub deactivated_at: Option<DateTime<Utc>>,
     pub takedown_ref: Option<String>,
@@ -603,8 +602,6 @@ pub trait UserRepository: Send + Sync {
         &self,
         email: &str,
     ) -> Result<Option<crate::PasswordResetInfo>, DbError>;
-
-    async fn set_two_factor_enabled(&self, did: &Did, enabled: bool) -> Result<(), DbError>;
 
     async fn expire_password_reset_code(&self, email: &str) -> Result<(), DbError>;
 }

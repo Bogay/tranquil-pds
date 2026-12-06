@@ -1289,14 +1289,6 @@ impl OAuthOps {
         }
     }
 
-    pub fn check_user_2fa_enabled(&self, did: &Did) -> Result<bool, MetastoreError> {
-        let user_hash = self.resolve_user_hash_from_did(did.as_str());
-        let user = self.load_user_value(user_hash)?;
-        Ok(user
-            .map(|u| u.two_factor_enabled || u.totp_enabled || u.email_2fa_enabled)
-            .unwrap_or(false))
-    }
-
     pub fn get_scope_preferences(
         &self,
         did: &Did,

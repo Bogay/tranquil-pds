@@ -256,7 +256,6 @@ pub trait OAuthRepository: Send + Sync {
         request_uri: &RequestId,
     ) -> Result<(), DbError>;
     async fn cleanup_expired_2fa_challenges(&self) -> Result<u64, DbError>;
-    async fn check_user_2fa_enabled(&self, did: &Did) -> Result<bool, DbError>;
 
     async fn get_scope_preferences(
         &self,

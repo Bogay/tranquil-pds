@@ -989,21 +989,6 @@ impl OAuthRepository for PostgresOAuthRepository {
         Ok(result.rows_affected())
     }
 
-    async fn check_user_2fa_enabled(&self, did: &Did) -> Result<bool, DbError> {
-        let row = sqlx::query!(
-            r#"
-            SELECT two_factor_enabled
-            FROM users
-            WHERE did = $1
-            "#,
-            did.as_str()
-        )
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(map_sqlx_error)?;
-        Ok(row.map(|r| r.two_factor_enabled).unwrap_or(false))
-    }
-
     async fn get_scope_preferences(
         &self,
         did: &Did,

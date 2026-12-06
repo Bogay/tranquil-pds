@@ -1397,7 +1397,7 @@ impl UserRepository for PostgresUserRepository {
     ) -> Result<Option<UserLoginInfo>, DbError> {
         sqlx::query!(
             r#"
-            SELECT id, did, email, password_hash, password_required, two_factor_enabled,
+            SELECT id, did, email, password_hash, password_required,
                    preferred_comms_channel as "preferred_comms_channel!: CommsChannel",
                    deactivated_at, takedown_ref,
                    email_verified, discord_verified, telegram_verified, signal_verified,
@@ -1417,7 +1417,6 @@ impl UserRepository for PostgresUserRepository {
                 email: row.email,
                 password_hash: row.password_hash.map(PasswordHash::new),
                 password_required: row.password_required,
-                two_factor_enabled: row.two_factor_enabled,
                 preferred_comms_channel: row.preferred_comms_channel,
                 deactivated_at: row.deactivated_at,
                 takedown_ref: row.takedown_ref,
@@ -3418,19 +3417,6 @@ impl UserRepository for PostgresUserRepository {
             code: r.password_reset_code,
             expires_at: r.password_reset_code_expires_at,
         }))
-    }
-
-    async fn set_two_factor_enabled(&self, did: &Did, enabled: bool) -> Result<(), DbError> {
-        sqlx::query!(
-            "UPDATE users SET two_factor_enabled = $1 WHERE did = $2",
-            enabled,
-            did.as_str()
-        )
-        .execute(&self.pool)
-        .await
-        .map_err(map_sqlx_error)?;
-
-        Ok(())
     }
 
     async fn expire_password_reset_code(&self, email: &str) -> Result<(), DbError> {
