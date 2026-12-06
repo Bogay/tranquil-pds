@@ -513,7 +513,7 @@ impl UserOps {
     ) -> Result<Option<User2faStatus>, MetastoreError> {
         Ok(self.load_user_by_did(did.as_str())?.map(|v| User2faStatus {
             id: v.id,
-            two_factor_enabled: v.two_factor_enabled,
+            email_2fa_enabled: v.email_2fa_enabled,
             preferred_comms_channel: Self::comms_channel(&v),
             channel_verification: Self::channel_verification(&v),
         }))

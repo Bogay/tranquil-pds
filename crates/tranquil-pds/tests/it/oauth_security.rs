@@ -2,7 +2,7 @@
 use crate::common::mock_oidc::MockUser;
 use crate::common::{
     base_url, client, create_account_and_login, enable_totp, get_test_db_pool, get_test_repos,
-    is_store_backend, pds_hostname, setup_mock_oidc,
+    is_store_backend, pds_hostname, set_email_auth_factor, setup_mock_oidc,
 };
 use crate::helpers::verify_new_account;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -1805,15 +1805,6 @@ async fn assert_first_factor_required(res: reqwest::Response) {
     );
 }
 
-async fn enable_email_2fa(did: &str) {
-    get_test_repos()
-        .await
-        .user
-        .set_two_factor_enabled(&Did::new(did.to_string()).unwrap(), true)
-        .await
-        .unwrap();
-}
-
 async fn assert_wrong_code_rejected(request_uri: &str) {
     let res = submit_2fa(request_uri, "000000", false).await;
     assert_eq!(
@@ -2054,7 +2045,7 @@ async fn test_password_login_flow() {
     identify(&request_uri, &victim_handle, "").await;
     assert_login_rejected(&request_uri).await;
 
-    enable_email_2fa(&did).await;
+    set_email_auth_factor(&jwt, true).await;
     let (request_uri, _) = new_request(&app).await;
     let body = identify(&request_uri, &handle, "Testpass123!").await;
     assert_eq!(
@@ -2111,6 +2102,18 @@ async fn test_password_login_flow() {
         "email 2FA login must issue a token for the account"
     );
 
+    set_email_auth_factor(&jwt, false).await;
+    let (request_uri, _) = new_request(&app).await;
+    let body = identify(&request_uri, &handle, "Testpass123!").await;
+    assert!(
+        body["redirect_uri"]
+            .as_str()
+            .unwrap_or("")
+            .contains("/oauth/consent"),
+        "turning the email auth factor off must stop the code prompt: {body}"
+    );
+
+    set_email_auth_factor(&jwt, true).await;
     let totp = enable_totp(&jwt).await;
     let (request_uri, verifier) = new_request(&app).await;
     let wrong_password = http
@@ -2252,7 +2255,7 @@ async fn test_account_selector_login_flow() {
     );
     assert_login_rejected(&request_uri).await;
 
-    enable_email_2fa(&did).await;
+    set_email_auth_factor(&jwt, true).await;
     let (request_uri, verifier) = new_request(&app).await;
     let body: Value = select_account(&request_uri, &did, Some(&device_cookie))
         .await
@@ -2348,7 +2351,7 @@ async fn test_passkey_login_flow() {
         "the passkey login must issue a token for the account"
     );
 
-    enable_email_2fa(&alice.did).await;
+    set_email_auth_factor(&alice_jwt, true).await;
     let (request_uri, verifier) = new_request(&app).await;
     identify(&request_uri, &alice_handle, "").await;
     let location = passkey_login(&request_uri, &mut alice, &alice_handle, None).await;
@@ -2480,7 +2483,7 @@ async fn test_passkey_page_login_flow() {
         "the passkey page login must issue a token for the account"
     );
 
-    enable_email_2fa(&alice.did).await;
+    set_email_auth_factor(&alice_jwt, true).await;
     let (request_uri, verifier) = new_request(&app).await;
     identify(&request_uri, &alice.handle, "").await;
     let finish = passkey_page_login(&request_uri, &mut alice).await;
@@ -2544,7 +2547,7 @@ async fn test_sso_login_flow() {
         "SSO login must issue a token for the linked account"
     );
 
-    enable_email_2fa(&did).await;
+    set_email_auth_factor(&jwt, true).await;
     let (request_uri, verifier) = new_request(&app).await;
     let location = sso_callback_location(&request_uri, &subject).await;
     assert!(
@@ -2676,7 +2679,7 @@ async fn test_delegated_login_flow() {
         "the refusal must be for the missing grant"
     );
 
-    enable_email_2fa(&controller_did).await;
+    set_email_auth_factor(&controller_jwt, true).await;
     let (request_uri, verifier) = new_request(&app).await;
     let body = delegation_auth(
         &request_uri,
@@ -2878,7 +2881,7 @@ async fn test_delegated_passkey_login_flow() {
         "the token must be for the delegated account"
     );
 
-    enable_email_2fa(&bob.did).await;
+    set_email_auth_factor(&bob_jwt, true).await;
     let (request_uri, verifier) = new_request(&app).await;
     identify(&request_uri, &bob_handle, "").await;
     let location = passkey_login(&request_uri, &mut bob, &bob_handle, Some(&delegated_did)).await;

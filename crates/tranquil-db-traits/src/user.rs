@@ -103,7 +103,7 @@ pub struct UserLoginInfo {
 #[derive(Debug, Clone)]
 pub struct User2faStatus {
     pub id: Uuid,
-    pub two_factor_enabled: bool,
+    pub email_2fa_enabled: bool,
     pub preferred_comms_channel: CommsChannel,
     pub channel_verification: ChannelVerificationStatus,
 }

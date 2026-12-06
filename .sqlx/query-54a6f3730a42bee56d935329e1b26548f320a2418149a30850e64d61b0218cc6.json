@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n            SELECT id, two_factor_enabled,\n                   preferred_comms_channel as \"preferred_comms_channel!: CommsChannel\",\n                   email_verified, discord_verified, telegram_verified, signal_verified\n            FROM users\n            WHERE did = $1\n            ",
+  "query": "\n            SELECT u.id,\n                   COALESCE((SELECT (value_json)::boolean FROM account_preferences WHERE user_id = u.id AND name = 'email_auth_factor' ORDER BY created_at DESC LIMIT 1), false) as \"email_2fa_enabled!\",\n                   u.preferred_comms_channel as \"preferred_comms_channel!: CommsChannel\",\n                   u.email_verified, u.discord_verified, u.telegram_verified, u.signal_verified\n            FROM users u\n            WHERE u.did = $1\n            ",
   "describe": {
     "columns": [
       {
@@ -10,7 +10,7 @@
       },
       {
         "ordinal": 1,
-        "name": "two_factor_enabled",
+        "name": "email_2fa_enabled!",
         "type_info": "Bool"
       },
       {
@@ -58,7 +58,7 @@
     },
     "nullable": [
       false,
-      false,
+      null,
       false,
       false,
       false,
@@ -66,5 +66,5 @@
       false
     ]
   },
-  "hash": "e25f1ed3eb2f0451fa983b74489a0207ed4850f188838116ce6a1f22a5388d6a"
+  "hash": "54a6f3730a42bee56d935329e1b26548f320a2418149a30850e64d61b0218cc6"
 }

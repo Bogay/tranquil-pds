@@ -466,7 +466,7 @@ pub(crate) async fn begin_second_factor(
         return Ok(SecondFactorRequirement::Totp);
     }
 
-    if twofa_status.two_factor_enabled {
+    if twofa_status.email_2fa_enabled {
         let _ = state
             .repos
             .oauth

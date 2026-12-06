@@ -1436,11 +1436,12 @@ impl UserRepository for PostgresUserRepository {
     async fn get_2fa_status_by_did(&self, did: &Did) -> Result<Option<User2faStatus>, DbError> {
         sqlx::query!(
             r#"
-            SELECT id, two_factor_enabled,
-                   preferred_comms_channel as "preferred_comms_channel!: CommsChannel",
-                   email_verified, discord_verified, telegram_verified, signal_verified
-            FROM users
-            WHERE did = $1
+            SELECT u.id,
+                   COALESCE((SELECT (value_json)::boolean FROM account_preferences WHERE user_id = u.id AND name = 'email_auth_factor' ORDER BY created_at DESC LIMIT 1), false) as "email_2fa_enabled!",
+                   u.preferred_comms_channel as "preferred_comms_channel!: CommsChannel",
+                   u.email_verified, u.discord_verified, u.telegram_verified, u.signal_verified
+            FROM users u
+            WHERE u.did = $1
             "#,
             did.as_str()
         )
@@ -1450,7 +1451,7 @@ impl UserRepository for PostgresUserRepository {
         .map(|opt| {
             opt.map(|row| User2faStatus {
                 id: row.id,
-                two_factor_enabled: row.two_factor_enabled,
+                email_2fa_enabled: row.email_2fa_enabled,
                 preferred_comms_channel: row.preferred_comms_channel,
                 channel_verification: ChannelVerificationStatus::from_db_row(
                     row.email_verified,
