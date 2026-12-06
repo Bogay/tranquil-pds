@@ -5,7 +5,7 @@ use fjall::{Database, Keyspace};
 use uuid::Uuid;
 
 use super::MetastoreError;
-use super::infra_schema::{channel_to_u8, u8_to_channel};
+use super::infra_schema::{account_pref_key, channel_to_u8, u8_to_channel};
 use super::keys::UserHash;
 use super::repo_meta::{RepoMetaValue, RepoStatus, handle_key, repo_meta_key};
 use super::repo_ops::{cid_link_to_bytes, stage_full_repo_data_removal};
@@ -45,6 +45,7 @@ pub struct UserOps {
     users: Keyspace,
     repo_data: Keyspace,
     auth: Keyspace,
+    infra: Keyspace,
     user_hashes: Arc<UserHashMap>,
 }
 
@@ -54,6 +55,7 @@ impl UserOps {
         users: Keyspace,
         repo_data: Keyspace,
         auth: Keyspace,
+        infra: Keyspace,
         user_hashes: Arc<UserHashMap>,
     ) -> Self {
         Self {
@@ -61,6 +63,7 @@ impl UserOps {
             users,
             repo_data,
             auth,
+            infra,
             user_hashes,
         }
     }
@@ -511,12 +514,28 @@ impl UserOps {
         &self,
         did: &Did,
     ) -> Result<Option<User2faStatus>, MetastoreError> {
-        Ok(self.load_user_by_did(did.as_str())?.map(|v| User2faStatus {
-            id: v.id,
-            email_2fa_enabled: v.email_2fa_enabled,
-            preferred_comms_channel: Self::comms_channel(&v),
-            channel_verification: Self::channel_verification(&v),
-        }))
+        self.load_user_by_did(did.as_str())?
+            .map(|v| {
+                Ok(User2faStatus {
+                    id: v.id,
+                    email_2fa_enabled: self.has_email_auth_factor(v.id)?,
+                    preferred_comms_channel: Self::comms_channel(&v),
+                    channel_verification: Self::channel_verification(&v),
+                })
+            })
+            .transpose()
+    }
+
+    fn has_email_auth_factor(&self, user_id: Uuid) -> Result<bool, MetastoreError> {
+        self.infra
+            .get(account_pref_key(user_id, "email_auth_factor").as_slice())
+            .map_err(MetastoreError::Fjall)?
+            .map(|raw| {
+                serde_json::from_slice::<serde_json::Value>(&raw)
+                    .map_err(|_| MetastoreError::CorruptData("corrupt account pref json"))
+            })
+            .transpose()
+            .map(|value| value.and_then(|v| v.as_bool()).unwrap_or(false))
     }
 
     pub fn get_comms_prefs(&self, user_id: Uuid) -> Result<Option<UserCommsPrefs>, MetastoreError> {
@@ -1812,7 +1831,7 @@ impl UserOps {
                     migrated_to_pds: v.migrated_to_pds.clone(),
                     migrated_at: v.migrated_at_ms.and_then(DateTime::from_timestamp_millis),
                     totp_enabled: self.has_totp_enabled(did)?,
-                    email_2fa_enabled: v.email_2fa_enabled,
+                    email_2fa_enabled: self.has_email_auth_factor(v.id)?,
                 })
             })
             .transpose()
@@ -1836,17 +1855,6 @@ impl UserOps {
         let user_hash = self.resolve_hash(did.as_str());
         self.mutate_user(user_hash, |u| {
             u.allow_legacy_login = allow;
-        })
-    }
-
-    pub fn set_email_2fa_enabled(
-        &self,
-        user_id: Uuid,
-        enabled: bool,
-    ) -> Result<bool, MetastoreError> {
-        let user_hash = self.resolve_hash_from_uuid(user_id)?;
-        self.mutate_user(user_hash, |u| {
-            u.email_2fa_enabled = enabled;
         })
     }
 
@@ -1884,7 +1892,7 @@ impl UserOps {
                     key_bytes: v.key_bytes.clone(),
                     encryption_version: Some(v.encryption_version),
                     totp_enabled,
-                    email_2fa_enabled: v.email_2fa_enabled,
+                    email_2fa_enabled: self.has_email_auth_factor(v.id)?,
                 })
             })
             .transpose()

@@ -4106,13 +4106,6 @@ fn dispatch_infra<S: StorageIO>(state: &HandlerState<S>, req: InfraRequest) {
             value_json,
             tx,
         } => {
-            if name == "email_auth_factor" {
-                let enabled = value_json.as_bool().unwrap_or(false);
-                let _ = state
-                    .metastore
-                    .user_ops()
-                    .set_email_2fa_enabled(user_id, enabled);
-            }
             let result = state
                 .metastore
                 .infra_ops()

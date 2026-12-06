@@ -476,6 +476,7 @@ impl Metastore {
             self.partitions[Partition::Users.index()].clone(),
             self.partitions[Partition::RepoData.index()].clone(),
             self.partitions[Partition::Auth.index()].clone(),
+            self.partitions[Partition::Infra.index()].clone(),
             Arc::clone(&self.user_hashes),
         )
     }
