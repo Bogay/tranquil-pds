@@ -909,6 +909,30 @@ mod tests {
     }
 
     #[test]
+    fn test_validate_space_ref_format() {
+        let registry = test_registry();
+        let collection = nsid("com.test.withspaceref");
+        let record = |space: &str| json!({"$type": "com.test.withspaceref", "space": space});
+
+        assert!(
+            validate_record(
+                &registry,
+                &collection,
+                &record("at:space/did:plc:abc123/com.example.forum/general")
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_record(
+                &registry,
+                &collection,
+                &record("at://did:plc:abc123/com.example.forum/general")
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
     fn test_validate_nullable_field() {
         let registry = test_registry();
         let record = json!({

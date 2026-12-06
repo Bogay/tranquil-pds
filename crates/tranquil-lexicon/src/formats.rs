@@ -94,6 +94,10 @@ pub fn is_valid_nsid(s: &str) -> bool {
         })
 }
 
+pub fn is_valid_space_ref(s: &str) -> bool {
+    tranquil_types::SpaceRef::parse(s).is_ok()
+}
+
 use crate::schema::StringFormat;
 
 pub fn validate_format(format: &StringFormat, value: &str) -> bool {
@@ -109,6 +113,7 @@ pub fn validate_format(format: &StringFormat, value: &str) -> bool {
         StringFormat::RecordKey => is_valid_record_key(value),
         StringFormat::AtIdentifier => is_valid_at_identifier(value),
         StringFormat::Nsid => is_valid_nsid(value),
+        StringFormat::SpaceRef => is_valid_space_ref(value),
     }
 }
 
@@ -224,6 +229,23 @@ mod tests {
         assert!(is_valid_nsid("com.atproto.repo.strongRef"));
         assert!(!is_valid_nsid("too.short"));
         assert!(!is_valid_nsid(""));
+    }
+
+    #[test]
+    fn test_valid_space_refs() {
+        assert!(is_valid_space_ref(
+            "at:space/did:plc:asdf123/com.example.group/default"
+        ));
+        assert!(!is_valid_space_ref(
+            "at:space/did:plc:asdf123/com.example.group/default/did:plc:user1/com.example.post/abc123"
+        ));
+        assert!(!is_valid_space_ref(
+            "at://did:plc:asdf123/com.example.group/default"
+        ));
+        assert!(!is_valid_space_ref(
+            "at:space/did:plc:asdf123/short/default"
+        ));
+        assert!(!is_valid_space_ref(""));
     }
 
     #[test]

@@ -13,8 +13,8 @@ mod test_schemas;
 
 pub use formats::{
     is_valid_at_identifier, is_valid_at_uri, is_valid_cid, is_valid_datetime, is_valid_did,
-    is_valid_handle, is_valid_language, is_valid_nsid, is_valid_record_key, is_valid_tid,
-    is_valid_uri,
+    is_valid_handle, is_valid_language, is_valid_nsid, is_valid_record_key, is_valid_space_ref,
+    is_valid_tid, is_valid_uri,
 };
 pub use registry::LexiconRegistry;
 pub use schema::{LexiconDoc, ParsedRef, parse_ref};

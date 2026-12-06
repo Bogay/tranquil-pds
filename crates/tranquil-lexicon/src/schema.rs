@@ -33,6 +33,8 @@ pub enum LexDef {
     Permission {},
     #[serde(rename = "permission-set")]
     PermissionSet {},
+    #[serde(rename = "space")]
+    Space(LexSpace),
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -40,6 +42,13 @@ pub struct LexRecord {
     #[serde(default)]
     pub key: Option<String>,
     pub record: LexObject,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct LexSpace {
+    #[serde(default)]
+    pub key: Option<String>,
+    pub collections: Vec<Nsid>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -183,6 +192,8 @@ pub enum StringFormat {
     AtIdentifier,
     #[serde(rename = "nsid")]
     Nsid,
+    #[serde(rename = "space-ref")]
+    SpaceRef,
 }
 
 pub enum ParsedRef<'a> {
@@ -207,3 +218,51 @@ pub fn parse_ref(reference: &str) -> ParsedRef<'_> {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LexStringDef {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn space_doc(def: serde_json::Value) -> Result<LexiconDoc, serde_json::Error> {
+        serde_json::from_value(json!({
+            "lexicon": 1,
+            "id": "com.example.forum",
+            "defs": {"main": def}
+        }))
+    }
+
+    #[test]
+    fn parse_space_def() {
+        let doc = space_doc(json!({
+            "type": "space",
+            "key": "any",
+            "title": "Forum",
+            "collections": ["com.example.forum.post", "com.example.forum.reply"]
+        }))
+        .unwrap();
+
+        let Some(LexDef::Space(space)) = doc.defs.get("main") else {
+            panic!("expected a space def");
+        };
+        assert_eq!(space.key.as_deref(), Some("any"));
+        assert_eq!(
+            space
+                .collections
+                .iter()
+                .map(Nsid::as_str)
+                .collect::<Vec<_>>(),
+            ["com.example.forum.post", "com.example.forum.reply"]
+        );
+    }
+
+    #[test]
+    fn space_def_rejects_invalid_collection() {
+        assert!(space_doc(json!({"type": "space", "collections": ["not-an-nsid"]})).is_err());
+    }
+
+    #[test]
+    fn space_def_requires_collections() {
+        assert!(space_doc(json!({"type": "space"})).is_err());
+    }
+}

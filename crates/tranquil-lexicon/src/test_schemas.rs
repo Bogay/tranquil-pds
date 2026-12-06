@@ -22,6 +22,7 @@ fn all() -> Vec<LexiconDoc> {
         external_schema(),
         with_gate_schema(),
         with_did_schema(),
+        with_space_ref_schema(),
         nullable_schema(),
         required_nullable_schema(),
     ]
@@ -241,6 +242,25 @@ fn with_did_schema() -> LexiconDoc {
                     "properties": {
                         "subject": {"type": "string", "format": "did"},
                         "createdAt": {"type": "string", "format": "datetime"}
+                    }
+                }
+            }
+        }
+    }))
+}
+
+fn with_space_ref_schema() -> LexiconDoc {
+    parse(serde_json::json!({
+        "lexicon": 1,
+        "id": "com.test.withspaceref",
+        "defs": {
+            "main": {
+                "type": "record",
+                "record": {
+                    "type": "object",
+                    "required": ["space"],
+                    "properties": {
+                        "space": {"type": "string", "format": "space-ref"}
                     }
                 }
             }
