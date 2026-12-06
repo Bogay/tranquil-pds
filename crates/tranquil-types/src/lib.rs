@@ -1870,7 +1870,7 @@ pub fn url_reach_permits(url: &url::Url, policy: ReachPolicy) -> bool {
     scheme_permits && reach_permits(reach, policy)
 }
 
-fn parse_http_url(s: &str, policy: ReachPolicy, allow_query: bool) -> Option<url::Url> {
+pub fn parse_http_url(s: &str, policy: ReachPolicy, allow_query: bool) -> Option<url::Url> {
     let parsed = url::Url::parse(s).ok()?;
     let rejected = (parsed.query().is_some() && !allow_query)
         || parsed.fragment().is_some()

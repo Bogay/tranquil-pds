@@ -28,6 +28,8 @@ pub enum ServiceResolutionError {
     DidResolutionFailed(#[from] DidResolutionError),
     #[error("Service ID \"{0}\" not found in DID doc")]
     ServiceIdNotFound(String),
+    #[error("Service endpoint \"{0}\" is not an allowed URL")]
+    EndpointNotAllowed(String),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -108,15 +110,19 @@ impl DidResolver {
     ) -> Result<ResolvedService, ServiceResolutionError> {
         let did_doc = self.resolve_did(did).await?;
         let suffix = format!("#{service_id}");
-        did_doc
+        let service = did_doc
             .services
             .iter()
             .find(|s| s.id.ends_with(&suffix))
-            .map(|service| ResolvedService {
-                url: service.service_endpoint.clone(),
-                did: did.clone(),
-            })
-            .ok_or_else(|| ServiceResolutionError::ServiceIdNotFound(service_id.into()))
+            .ok_or_else(|| ServiceResolutionError::ServiceIdNotFound(service_id.into()))?;
+        tranquil_types::parse_http_url(&service.service_endpoint, self.fetch_policy, false)
+            .ok_or_else(|| {
+                ServiceResolutionError::EndpointNotAllowed(service.service_endpoint.clone())
+            })?;
+        Ok(ResolvedService {
+            url: service.service_endpoint.clone(),
+            did: did.clone(),
+        })
     }
 
     pub async fn resolve_did(&self, did: &Did) -> Result<DidDocument, DidResolutionError> {

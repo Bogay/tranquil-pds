@@ -12,20 +12,37 @@ pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 pub const MAX_RESPONSE_SIZE: u64 = 10 * 1024 * 1024;
 
 static PROXY_CLIENT: OnceLock<Client> = OnceLock::new();
+static SERVICE_PROXY_CLIENT: OnceLock<Client> = OnceLock::new();
 static DID_RESOLUTION_CLIENT: OnceLock<Client> = OnceLock::new();
 static HANDLE_RESOLUTION_CLIENT: OnceLock<Client> = OnceLock::new();
 
+fn proxy_client_builder() -> ClientBuilder {
+    ClientBuilder::new()
+        .timeout(DEFAULT_BODY_TIMEOUT)
+        .connect_timeout(DEFAULT_CONNECT_TIMEOUT)
+        .pool_max_idle_per_host(10)
+        .pool_idle_timeout(Duration::from_secs(90))
+        .redirect(reqwest::redirect::Policy::none())
+}
+
 pub fn proxy_client() -> &'static Client {
     PROXY_CLIENT.get_or_init(|| {
-        ClientBuilder::new()
-            .timeout(DEFAULT_BODY_TIMEOUT)
-            .connect_timeout(DEFAULT_CONNECT_TIMEOUT)
-            .pool_max_idle_per_host(10)
-            .pool_idle_timeout(Duration::from_secs(90))
-            .redirect(reqwest::redirect::Policy::none())
+        proxy_client_builder().build().expect(
+            "Failed to build HTTP client - this indicates a TLS or system configuration issue",
+        )
+    })
+}
+
+pub fn service_proxy_client() -> &'static Client {
+    SERVICE_PROXY_CLIENT.get_or_init(|| {
+        let policy = tranquil_types::ReachPolicy::from_private_fetch(
+            tranquil_config::get().server.allow_private_fetch,
+        );
+        proxy_client_builder()
+            .dns_resolver(tranquil_types::dns_guard(policy))
             .build()
             .expect(
-                "Failed to build HTTP client - this indicates a TLS or system configuration issue",
+                "Failed to build service proxy client - this indicates a TLS or system configuration issue",
             )
     })
 }

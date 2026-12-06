@@ -3,7 +3,7 @@ use std::convert::Infallible;
 use std::sync::LazyLock;
 
 use crate::api::error::ApiError;
-use crate::api::proxy_client::proxy_client;
+use crate::api::proxy_client::service_proxy_client;
 use crate::cache_policy::{ETag, IfNoneMatch};
 use crate::state::AppState;
 use crate::types::{Did, DidRef, Nsid};
@@ -129,7 +129,7 @@ async fn resolve_feed_generator_did(appview_url: &str, query: Option<&str>) -> O
     let collection = at_uri.collection()?;
     let rkey = at_uri.rkey()?;
 
-    let resp = proxy_client()
+    let resp = service_proxy_client()
         .get(format!("{appview_url}/xrpc/com.atproto.repo.getRecord"))
         .query(&[("repo", repo), ("collection", collection), ("rkey", rkey)])
         .send()
@@ -265,7 +265,7 @@ async fn proxy_handler(
     };
     info!("Proxying {} request to {}", method_verb, target_url);
 
-    let client = proxy_client();
+    let client = service_proxy_client();
     let mut request_builder = client.request(method_verb.clone(), &target_url);
 
     let mut auth_header_val = headers.get(http::header::AUTHORIZATION).cloned();
