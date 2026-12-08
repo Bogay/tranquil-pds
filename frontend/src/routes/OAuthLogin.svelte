@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from 'svelte'
   import { navigate, routes, getFullUrl } from '../lib/router.svelte'
   import { _ } from '../lib/i18n'
   import { startOAuthLogin, ensureRequestUri } from '../lib/oauth'
@@ -68,10 +69,19 @@
     }
   })
 
-  $effect(() => {
+  const automaticPasskey = new AbortController()
+  let automaticPasskeyStart: Promise<Response> | undefined
+
+  function cancelAutomaticPasskey() {
+    automaticPasskey.abort()
+  }
+
+  onMount(() => {
     ensureRequestUri('').catch(() => {})
     fetchAuthRequestInfo()
     fetchSsoProviders()
+
+    return cancelAutomaticPasskey
   })
 
   async function fetchSsoProviders() {
@@ -87,12 +97,14 @@
   }
 
   async function handleSsoLogin(provider: string) {
+    if (submitting || ssoLoading) return
     const requestUri = getRequestUri()
     if (!requestUri) {
       error = $_('common.error')
       return
     }
 
+    cancelAutomaticPasskey()
     ssoLoading = provider
     error = null
 
@@ -147,6 +159,10 @@
         if (data.client_name) {
           clientName = data.client_name
         }
+        if (data.auto_prompt_passkey === true && !automaticPasskey.signal.aborted &&
+            !getErrorFromUrl() && window.PublicKeyCredential && navigator.credentials) {
+          void handlePasskeyLogin(automaticPasskey.signal)
+        }
       }
     } catch {
       // Ignore errors fetching auth info
@@ -178,6 +194,7 @@
         userDid = data.did || null
 
         if (isDelegated && data.did) {
+          cancelAutomaticPasskey()
           const requestUri = getRequestUri()
           if (requestUri) {
             navigate(routes.oauthDelegation, { params: { request_uri: requestUri, delegated_did: data.did } })
@@ -196,24 +213,33 @@
   }
 
 
-  async function handlePasskeyLogin() {
+  async function handlePasskeyLogin(automaticSignal?: AbortSignal) {
+    if (submitting || ssoLoading) return
     const requestUri = getRequestUri()
     if (!requestUri) {
       error = $_('common.error')
       return
     }
 
-    submitting = true
-    error = null
-    verificationResent = false
+    if (!automaticSignal) {
+      cancelAutomaticPasskey()
+      submitting = true
+      error = null
+      verificationResent = false
+    }
 
     try {
       const body: Record<string, string> = { request_uri: requestUri }
-      if (username.trim()) {
+      if (!automaticSignal && username.trim()) {
         body.identifier = username
       }
 
-      const startResponse = await fetch('/oauth/passkey/start', {
+      // A manual request must start after the automatic challenge is written,
+      // otherwise the automatic response could supersede the manual challenge.
+      if (!automaticSignal && automaticPasskeyStart) {
+        await automaticPasskeyStart.catch(() => {})
+      }
+      const start = fetch('/oauth/passkey/start', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -221,6 +247,10 @@
         },
         body: JSON.stringify(body)
       })
+
+      if (automaticSignal) automaticPasskeyStart = start
+      const startResponse = await start
+      if (automaticSignal?.aborted || (automaticSignal && !startResponse.ok)) return
 
       if (!startResponse.ok) {
         const data = await startResponse.json()
@@ -237,17 +267,24 @@
 
       const { options } = await startResponse.json()
       const publicKeyOptions = prepareRequestOptions(options as WebAuthnRequestOptionsResponse)
+      if (automaticSignal?.aborted) return
 
       const credential = await navigator.credentials.get({
-        publicKey: publicKeyOptions
+        publicKey: publicKeyOptions,
+        signal: automaticSignal,
       }) as PublicKeyCredential | null
 
+      if (automaticSignal?.aborted) return
       if (!credential) {
+        if (automaticSignal) return
         error = $_('common.error')
         submitting = false
         return
       }
 
+      submitting = true
+      error = null
+      verificationResent = false
       const credentialData = serializeAssertionResponse(credential)
 
       const finishResponse = await fetch('/oauth/passkey/finish', {
@@ -263,6 +300,7 @@
       })
 
       const data = await finishResponse.json()
+      if (automaticSignal?.aborted) return
 
       if (!finishResponse.ok) {
         if (data.error === 'account_not_verified') {
@@ -294,6 +332,7 @@
       error = $_('common.error')
       submitting = false
     } catch (e) {
+      if (automaticSignal && (automaticSignal.aborted || !submitting)) return
       console.error('Passkey login error:', e)
       if (e instanceof DOMException && e.name === 'NotAllowedError') {
         error = $_('oauth.login.passkeyNotAllowed')
@@ -301,11 +340,15 @@
         error = e instanceof Error ? e.message : String(e)
       }
       submitting = false
+    } finally {
+      if (automaticSignal) automaticPasskeyStart = undefined
     }
   }
 
   async function handleSubmit(e: Event) {
     e.preventDefault()
+    if (submitting || ssoLoading) return
+    cancelAutomaticPasskey()
     const requestUri = getRequestUri()
     if (!requestUri) {
       error = $_('common.error')
@@ -369,6 +412,7 @@
   }
 
   function handleCancel() {
+    cancelAutomaticPasskey()
     window.location.href = '/'
   }
 </script>
@@ -401,6 +445,7 @@
         autocorrect="off"
         spellcheck="false"
         bind:value={username}
+        oninput={cancelAutomaticPasskey}
         placeholder={handlePlaceholder}
         disabled={submitting}
         required
@@ -440,8 +485,8 @@
           <button
             type="button"
             style="width: 100%"
-            onclick={handlePasskeyLogin}
-            disabled={submitting}
+            onclick={() => handlePasskeyLogin()}
+            disabled={submitting || ssoLoading !== null}
           >
             <svg class="passkey-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M15 7a4 4 0 1 0-8 0 4 4 0 0 0 8 0z" />

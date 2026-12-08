@@ -621,6 +621,10 @@ pub struct FrontendConfig {
     #[config(env = "FRONTEND_ENABLED", default = true)]
     pub enabled: bool,
 
+    /// Automatically prompt for a passkey when the OAuth login page opens.
+    #[config(env = "FRONTEND_AUTO_PROMPT_PASSKEY", default = false)]
+    pub auto_prompt_passkey: bool,
+
     /// Directory to serve as the frontend. The oauth_client_metadata.json will have any references to
     /// the frontend hostname replaced by the configured frontend hostname.
     #[config(env = "FRONTEND_DIR", default = "/var/lib/tranquil-pds/frontend")]

@@ -292,6 +292,7 @@ pub struct AuthorizeResponse {
     pub redirect_uri: String,
     pub state: Option<String>,
     pub login_hint: Option<String>,
+    pub auto_prompt_passkey: bool,
 }
 
 #[derive(Debug, Deserialize)]

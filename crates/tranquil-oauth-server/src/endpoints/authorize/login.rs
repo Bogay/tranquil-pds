@@ -218,6 +218,7 @@ pub async fn authorize_get(
             redirect_uri: request_data.parameters.redirect_uri.clone(),
             state: request_data.parameters.state.clone(),
             login_hint: request_data.parameters.login_hint.clone(),
+            auto_prompt_passkey: tranquil_config::get().frontend.auto_prompt_passkey,
         }));
     }
     let force_new_account = query.new_account.unwrap_or(false);
@@ -347,6 +348,7 @@ pub async fn authorize_get_json(
         redirect_uri: request_data.parameters.redirect_uri.clone(),
         state: request_data.parameters.state.clone(),
         login_hint: request_data.parameters.login_hint.clone(),
+        auto_prompt_passkey: tranquil_config::get().frontend.auto_prompt_passkey,
     }))
 }
 

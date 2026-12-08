@@ -169,6 +169,13 @@
 # Default value: true
 #enabled = true
 
+# Automatically prompt for a passkey when the OAuth login page opens.
+#
+# Can also be specified via environment variable `FRONTEND_AUTO_PROMPT_PASSKEY`.
+#
+# Default value: false
+#auto_prompt_passkey = false
+
 # Directory to serve as the frontend. The oauth_client_metadata.json will have any references to
 # the frontend hostname replaced by the configured frontend hostname.
 #
