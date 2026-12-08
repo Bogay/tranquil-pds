@@ -54,6 +54,7 @@
     '/settings': dashboardRoute,
     '/security': dashboardRoute,
     '/sessions': dashboardRoute,
+    '/connected-apps': dashboardRoute,
     '/app-passwords': dashboardRoute,
     '/comms': dashboardRoute,
     '/repo': dashboardRoute,

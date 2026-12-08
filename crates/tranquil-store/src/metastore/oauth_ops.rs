@@ -13,16 +13,17 @@ use super::oauth_schema::{
     oauth_2fa_challenge_key, oauth_2fa_challenge_prefix, oauth_account_device_key,
     oauth_auth_by_code_key, oauth_auth_client_key, oauth_auth_request_key,
     oauth_auth_request_prefix, oauth_device_key, oauth_device_trust_key, oauth_device_trust_prefix,
-    oauth_dpop_jti_key, oauth_scope_prefs_key, oauth_token_by_family_key, oauth_token_by_id_key,
-    oauth_token_by_refresh_key, oauth_token_family_counter_key, oauth_token_key,
-    oauth_token_user_prefix, oauth_used_refresh_key, serialize_family_counter,
+    oauth_dpop_jti_key, oauth_scope_prefs_key, oauth_scope_prefs_prefix, oauth_token_by_family_key,
+    oauth_token_by_id_key, oauth_token_by_refresh_key, oauth_token_family_counter_key,
+    oauth_token_key, oauth_token_user_prefix, oauth_used_refresh_key, serialize_family_counter,
 };
 use super::scan::point_lookup;
 use super::users::UserValue;
 
 use tranquil_db_traits::{
     DeviceAccountRow, DeviceTrustInfo, OAuthSessionListItem, ScopePreference,
-    TWO_FACTOR_CHALLENGE_TTL_SECS, TokenFamilyId, TrustedDeviceRow, TwoFactorChallenge,
+    ScopePreferenceListItem, TWO_FACTOR_CHALLENGE_TTL_SECS, TokenFamilyId, TrustedDeviceRow,
+    TwoFactorChallenge,
 };
 use tranquil_oauth::{
     AuthStage, AuthorizationRequestParameters, AuthorizedClientData, DeviceData, Prompt,
@@ -1303,31 +1304,41 @@ impl OAuthOps {
             "corrupt scope preferences",
         )?;
 
-        // We can't deserialize straight to `ScopeSet` since an old scope string is
-        // not guaranteed to be valid. By going to `String` first we can call
-        // `parse` and drop invalid scopes.
-        #[derive(serde::Deserialize)]
-        struct StoredPreference {
-            scope: String,
-            granted: bool,
-        }
-
         match val {
-            Some(v) => serde_json::from_str::<Vec<StoredPreference>>(&v.prefs_json)
-                .map(|stored| {
-                    stored
-                        .into_iter()
-                        .filter_map(|pref| {
-                            Some(ScopePreference {
-                                scope: pref.scope.parse().ok()?,
-                                granted: pref.granted,
-                            })
-                        })
-                        .collect()
-                })
-                .map_err(|_| MetastoreError::CorruptData("corrupt scope prefs json")),
+            Some(v) => parse_stored_scope_preferences(&v.prefs_json),
             None => Ok(Vec::new()),
         }
+    }
+
+    pub fn list_scope_preferences_by_did(
+        &self,
+        did: &Did,
+    ) -> Result<Vec<ScopePreferenceListItem>, MetastoreError> {
+        let user_hash = self.resolve_user_hash_from_did(did.as_str());
+        let prefix = oauth_scope_prefs_prefix(user_hash);
+
+        self.auth
+            .prefix(prefix.as_slice())
+            .try_fold(Vec::new(), |mut acc, guard| {
+                let (key_bytes, val_bytes) = guard.into_inner().map_err(MetastoreError::Fjall)?;
+                let mut reader = super::encoding::KeyReader::new(&key_bytes[prefix.len()..]);
+                let client_id = reader
+                    .string()
+                    .map(ClientId::new)
+                    .ok_or(MetastoreError::CorruptData("corrupt scope preferences key"))?;
+                let val = ScopePrefsValue::deserialize(&val_bytes)
+                    .ok_or(MetastoreError::CorruptData("corrupt scope preferences"))?;
+                acc.extend(
+                    parse_stored_scope_preferences(&val.prefs_json)?
+                        .into_iter()
+                        .map(|pref| ScopePreferenceListItem {
+                            client_id: client_id.clone(),
+                            scope: pref.scope,
+                            granted: pref.granted,
+                        }),
+                );
+                Ok(acc)
+            })
     }
 
     pub fn upsert_scope_preferences(
@@ -1668,6 +1679,33 @@ fn default_parameters(client_id: &str) -> tranquil_oauth::AuthorizationRequestPa
         prompt: None,
         extra: None,
     }
+}
+
+fn parse_stored_scope_preferences(
+    prefs_json: &str,
+) -> Result<Vec<ScopePreference>, MetastoreError> {
+    // We can't deserialize straight to `ScopeSet` since an old scope string is
+    // not guaranteed to be valid. By going to `String` first we can call
+    // `parse` and drop invalid scopes.
+    #[derive(serde::Deserialize)]
+    struct StoredPreference {
+        scope: String,
+        granted: bool,
+    }
+
+    serde_json::from_str::<Vec<StoredPreference>>(prefs_json)
+        .map(|stored| {
+            stored
+                .into_iter()
+                .filter_map(|pref| {
+                    Some(ScopePreference {
+                        scope: pref.scope.parse().ok()?,
+                        granted: pref.granted,
+                    })
+                })
+                .collect()
+        })
+        .map_err(|_| MetastoreError::CorruptData("corrupt scope prefs json"))
 }
 
 #[cfg(test)]

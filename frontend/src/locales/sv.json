@@ -132,6 +132,7 @@
     "unverified": "Ej verifierad",
     "navAppPasswords": "Applösenord",
     "navSessions": "Aktiva sessioner",
+    "navConnectedApps": "Anslutna appar",
     "navInviteCodes": "Inbjudningskoder",
     "navSettings": "Allmänt",
     "navSecurity": "Säkerhet",
@@ -322,6 +323,16 @@
     "justNow": "Just nu",
     "sessionRevoked": "Session återkallad",
     "allSessionsRevoked": "Alla andra sessioner återkallade"
+  },
+  "connectedApps": {
+    "noApps": "Inga appar är anslutna till ditt konto.",
+    "failedToLoad": "Kunde inte läsa in anslutna appar",
+    "rememberedChoices": "Sparade val",
+    "noRememberedChoices": "Appen ber om ditt samtycke varje gång.",
+    "revoke": "Återkalla",
+    "revokeConfirm": "Återkalla dina sparade val för {app}? Appen ber om ditt samtycke igen nästa gång du loggar in.",
+    "choicesRevoked": "Valen har återkallats",
+    "failedToRevoke": "Kunde inte återkalla valen"
   },
   "inviteCodes": {
     "createNew": "Skapa ny inbjudningskod",

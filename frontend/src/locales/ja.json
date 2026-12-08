@@ -132,6 +132,7 @@
     "unverified": "未認証",
     "navAppPasswords": "アプリパスワード",
     "navSessions": "アクティブセッション",
+    "navConnectedApps": "連携アプリ",
     "navInviteCodes": "招待コード",
     "navSettings": "一般",
     "navSecurity": "セキュリティ",
@@ -322,6 +323,16 @@
     "justNow": "たった今",
     "sessionRevoked": "セッションを取り消しました",
     "allSessionsRevoked": "他のすべてのセッションを取り消しました"
+  },
+  "connectedApps": {
+    "noApps": "アカウントに連携しているアプリはありません。",
+    "failedToLoad": "連携アプリの読み込みに失敗しました",
+    "rememberedChoices": "記憶された選択",
+    "noRememberedChoices": "このアプリは毎回同意を求めます。",
+    "revoke": "取り消す",
+    "revokeConfirm": "{app} の記憶された選択を取り消しますか？次回のサインイン時に再度同意を求められます。",
+    "choicesRevoked": "選択を取り消しました",
+    "failedToRevoke": "選択の取り消しに失敗しました"
   },
   "inviteCodes": {
     "createNew": "新しい招待コードを作成",

@@ -3067,6 +3067,20 @@ impl<S: StorageIO + 'static> tranquil_db_traits::OAuthRepository for MetastoreCl
         recv(rx).await
     }
 
+    async fn list_scope_preferences_by_did(
+        &self,
+        did: &Did,
+    ) -> Result<Vec<tranquil_db_traits::ScopePreferenceListItem>, DbError> {
+        let (tx, rx) = oneshot::channel();
+        self.pool.send(MetastoreRequest::OAuth(
+            OAuthRequest::ListScopePreferencesByDid {
+                did: did.clone(),
+                tx,
+            },
+        ))?;
+        recv(rx).await
+    }
+
     async fn upsert_scope_preferences(
         &self,
         did: &Did,

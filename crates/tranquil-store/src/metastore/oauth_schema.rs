@@ -564,6 +564,13 @@ pub fn oauth_scope_prefs_key(user_hash: UserHash, client_id: &str) -> SmallVec<[
         .build()
 }
 
+pub fn oauth_scope_prefs_prefix(user_hash: UserHash) -> SmallVec<[u8; 128]> {
+    KeyBuilder::new()
+        .tag(KeyTag::OAUTH_SCOPE_PREFS)
+        .u64(user_hash.raw())
+        .build()
+}
+
 pub fn oauth_auth_client_key(user_hash: UserHash, client_id: &str) -> SmallVec<[u8; 128]> {
     KeyBuilder::new()
         .tag(KeyTag::OAUTH_AUTH_CLIENT)

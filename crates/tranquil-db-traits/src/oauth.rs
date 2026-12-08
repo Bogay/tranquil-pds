@@ -96,6 +96,13 @@ pub struct OAuthSessionListItem {
     pub client_id: ClientId,
 }
 
+#[derive(Debug, Clone)]
+pub struct ScopePreferenceListItem {
+    pub client_id: ClientId,
+    pub scope: Scope,
+    pub granted: bool,
+}
+
 pub enum RefreshTokenLookup {
     Valid {
         db_id: TokenFamilyId,
@@ -262,6 +269,10 @@ pub trait OAuthRepository: Send + Sync {
         did: &Did,
         client_id: &ClientId,
     ) -> Result<Vec<ScopePreference>, DbError>;
+    async fn list_scope_preferences_by_did(
+        &self,
+        did: &Did,
+    ) -> Result<Vec<ScopePreferenceListItem>, DbError>;
     async fn upsert_scope_preferences(
         &self,
         did: &Did,

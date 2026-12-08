@@ -1,4 +1,5 @@
 pub mod admin_status;
+pub mod connected_apps;
 pub mod delegation;
 pub mod email;
 pub mod handle;
@@ -91,6 +92,14 @@ pub fn xrpc_routes() -> axum::Router<tranquil_pds::state::AppState> {
         .route(
             "/_account.revokeAllSessions",
             post(session::revoke_all_sessions),
+        )
+        .route(
+            "/_account.listConnectedApps",
+            get(connected_apps::list_connected_apps),
+        )
+        .route(
+            "/_account.revokeAppChoices",
+            post(connected_apps::revoke_app_choices),
         )
         .route("/_account.changePassword", post(password::change_password))
         .route("/_account.removePassword", post(password::remove_password))

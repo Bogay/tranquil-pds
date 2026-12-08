@@ -2239,6 +2239,10 @@ pub enum OAuthRequest {
         client_id: ClientId,
         tx: Tx<Vec<ScopePreference>>,
     },
+    ListScopePreferencesByDid {
+        did: Did,
+        tx: Tx<Vec<tranquil_db_traits::ScopePreferenceListItem>>,
+    },
     UpsertScopePreferences {
         did: Did,
         client_id: ClientId,
@@ -2332,6 +2336,7 @@ impl OAuthRequest {
             | Self::RevokeTokensForClient { did, .. }
             | Self::Create2faChallenge { did, .. }
             | Self::GetScopePreferences { did, .. }
+            | Self::ListScopePreferencesByDid { did, .. }
             | Self::UpsertScopePreferences { did, .. }
             | Self::DeleteScopePreferences { did, .. }
             | Self::UpsertAuthorizedClient { did, .. }
@@ -4752,6 +4757,14 @@ fn dispatch_oauth<S: StorageIO>(state: &HandlerState<S>, req: OAuthRequest) {
                 .metastore
                 .oauth_ops()
                 .get_scope_preferences(&did, &client_id)
+                .map_err(metastore_to_db);
+            let _ = tx.send(result);
+        }
+        OAuthRequest::ListScopePreferencesByDid { did, tx } => {
+            let result = state
+                .metastore
+                .oauth_ops()
+                .list_scope_preferences_by_did(&did)
                 .map_err(metastore_to_db);
             let _ = tx.send(result);
         }

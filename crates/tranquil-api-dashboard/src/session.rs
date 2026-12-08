@@ -2,7 +2,7 @@ use axum::{Json, extract::State, http::HeaderMap};
 use serde::{Deserialize, Serialize};
 
 use tracing::{info, warn};
-use tranquil_db_traits::{SessionId, TokenFamilyId};
+use tranquil_db_traits::{OAuthSessionListItem, SessionId, TokenFamilyId};
 use tranquil_pds::api::error::{ApiError, DbResultExt};
 use tranquil_pds::api::{EmptyResponse, PreferredLocaleOutput, SuccessResponse};
 use tranquil_pds::auth::{
@@ -11,14 +11,14 @@ use tranquil_pds::auth::{
 use tranquil_pds::state::AppState;
 use tranquil_types::{Locale, TokenId};
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SessionType {
     Legacy,
     OAuth,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionInfo {
     pub id: String,
@@ -65,19 +65,10 @@ pub async fn list_sessions(
         is_current: current_jti.as_ref() == Some(&row.access_jti),
     });
 
-    let is_oauth = auth.is_oauth();
-    let oauth_sessions = oauth_rows.into_iter().map(|row| {
-        let client_name = extract_client_name(&row.client_id);
-        let is_current_oauth = is_oauth && current_jti.as_deref() == Some(row.token_id.as_str());
-        SessionInfo {
-            id: format!("oauth:{}", row.id),
-            session_type: SessionType::OAuth,
-            client_name: Some(client_name),
-            created_at: row.created_at.to_rfc3339(),
-            expires_at: row.expires_at.to_rfc3339(),
-            is_current: is_current_oauth,
-        }
-    });
+    let current_oauth_jti = current_jti.as_deref().filter(|_| auth.is_oauth());
+    let oauth_sessions = oauth_rows
+        .into_iter()
+        .map(|row| oauth_session_info(row, current_oauth_jti));
 
     let mut sessions: Vec<SessionInfo> = jwt_sessions.chain(oauth_sessions).collect();
     sessions.sort_by(|a, b| b.created_at.cmp(&a.created_at));
@@ -85,7 +76,21 @@ pub async fn list_sessions(
     Ok(Json(ListSessionsOutput { sessions }))
 }
 
-fn extract_client_name(client_id: &tranquil_types::ClientId) -> String {
+pub(crate) fn oauth_session_info(
+    row: OAuthSessionListItem,
+    current_oauth_jti: Option<&str>,
+) -> SessionInfo {
+    SessionInfo {
+        id: format!("oauth:{}", row.id),
+        session_type: SessionType::OAuth,
+        client_name: Some(extract_client_name(&row.client_id)),
+        created_at: row.created_at.to_rfc3339(),
+        expires_at: row.expires_at.to_rfc3339(),
+        is_current: current_oauth_jti == Some(row.token_id.as_str()),
+    }
+}
+
+pub(crate) fn extract_client_name(client_id: &tranquil_types::ClientId) -> String {
     if client_id.starts_with("http://localhost") || client_id.starts_with("http://127.0.0.1") {
         "Localhost App".to_string()
     } else if let Ok(parsed) = reqwest::Url::parse(client_id.as_str()) {

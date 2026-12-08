@@ -132,6 +132,7 @@
     "unverified": "Non vérifié",
     "navAppPasswords": "Mots de passe d'application",
     "navSessions": "Sessions actives",
+    "navConnectedApps": "Applications connectées",
     "navInviteCodes": "Codes d'invitation",
     "navSettings": "Général",
     "navSecurity": "Sécurité",
@@ -322,6 +323,16 @@
     "hoursAgo": "Il y a {count} heure(s)",
     "minutesAgo": "Il y a {count} minute(s)",
     "justNow": "À l'instant"
+  },
+  "connectedApps": {
+    "noApps": "Aucune application n'est connectée à votre compte.",
+    "failedToLoad": "Échec du chargement des applications connectées",
+    "rememberedChoices": "Choix mémorisés",
+    "noRememberedChoices": "Cette application demande votre consentement à chaque fois.",
+    "revoke": "Révoquer",
+    "revokeConfirm": "Révoquer vos choix mémorisés pour {app} ? L'application vous demandera à nouveau votre consentement lors de votre prochaine connexion.",
+    "choicesRevoked": "Choix révoqués",
+    "failedToRevoke": "Échec de la révocation des choix"
   },
   "inviteCodes": {
     "loadFailed": "Échec du chargement des codes d'invitation",

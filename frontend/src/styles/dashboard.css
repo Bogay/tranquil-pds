@@ -985,6 +985,38 @@ code.record {
   }
 }
 
+.connected-apps .app-block {
+  margin-top: var(--space-6);
+}
+
+.connected-apps h4 {
+  margin: 0 0 var(--space-4) 0;
+}
+
+.connected-apps .app-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.connected-apps .app-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.connected-apps .detail {
+  font-size: var(--text-sm);
+}
+
+@media (max-width: 500px) {
+  .connected-apps .app-item {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+
 .new-password-banner {
   background: var(--warning-bg);
   padding: var(--space-4);

@@ -4,8 +4,8 @@ use rand::Rng;
 use sqlx::PgPool;
 use tranquil_db_traits::{
     DbError, DeviceAccountRow, DeviceTrustInfo, OAuthRepository, OAuthSessionListItem,
-    ScopePreference, TWO_FACTOR_CHALLENGE_TTL_SECS, TokenFamilyId, TrustedDeviceRow,
-    TwoFactorChallenge,
+    ScopePreference, ScopePreferenceListItem, TWO_FACTOR_CHALLENGE_TTL_SECS, TokenFamilyId,
+    TrustedDeviceRow, TwoFactorChallenge,
 };
 use tranquil_oauth::{
     AuthStage, AuthorizationRequestParameters, AuthorizedClientData, DeviceData,
@@ -1010,6 +1010,33 @@ impl OAuthRepository for PostgresOAuthRepository {
             .into_iter()
             .filter_map(|r| {
                 Some(ScopePreference {
+                    scope: r.scope.parse().ok()?,
+                    granted: r.granted,
+                })
+            })
+            .collect())
+    }
+
+    async fn list_scope_preferences_by_did(
+        &self,
+        did: &Did,
+    ) -> Result<Vec<ScopePreferenceListItem>, DbError> {
+        let rows = sqlx::query!(
+            r#"
+            SELECT client_id, scope, granted FROM oauth_scope_preference
+            WHERE did = $1
+            "#,
+            did.as_str()
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(map_sqlx_error)?;
+
+        Ok(rows
+            .into_iter()
+            .filter_map(|r| {
+                Some(ScopePreferenceListItem {
+                    client_id: ClientId::from(r.client_id),
                     scope: r.scope.parse().ok()?,
                     granted: r.granted,
                 })

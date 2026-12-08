@@ -226,3 +226,68 @@ async fn test_revoke_session_requires_auth() {
         .expect("Failed to send request");
     assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
 }
+
+#[tokio::test]
+async fn test_revoke_app_choices_removes_remembered_scopes() {
+    let client = client();
+    let (did, jwt) = setup_new_user("connected-apps").await;
+    let client_id = "https://app.example.com/client-metadata.json";
+    get_test_repos()
+        .await
+        .oauth
+        .upsert_scope_preferences(
+            &tranquil_types::Did::new(did).unwrap(),
+            &tranquil_types::ClientId::new(client_id),
+            &[tranquil_pds::oauth::db::ScopePreference {
+                scope: "atproto".parse().unwrap(),
+                granted: true,
+            }],
+        )
+        .await
+        .unwrap();
+
+    let list_res = client
+        .get(format!(
+            "{}/xrpc/_account.listConnectedApps",
+            base_url().await
+        ))
+        .bearer_auth(&jwt)
+        .send()
+        .await
+        .expect("Failed to list connected apps");
+    assert_eq!(list_res.status(), StatusCode::OK);
+    let list_body: Value = list_res.json().await.unwrap();
+    assert_eq!(
+        list_body["apps"],
+        json!([{
+            "clientId": client_id,
+            "clientName": "app.example.com",
+            "rememberedScopes": ["atproto"],
+            "sessions": []
+        }])
+    );
+
+    let revoke_res = client
+        .post(format!(
+            "{}/xrpc/_account.revokeAppChoices",
+            base_url().await
+        ))
+        .bearer_auth(&jwt)
+        .json(&json!({"clientId": client_id}))
+        .send()
+        .await
+        .expect("Failed to revoke app choices");
+    assert_eq!(revoke_res.status(), StatusCode::OK);
+
+    let list_res = client
+        .get(format!(
+            "{}/xrpc/_account.listConnectedApps",
+            base_url().await
+        ))
+        .bearer_auth(&jwt)
+        .send()
+        .await
+        .expect("Failed to list connected apps");
+    let list_body: Value = list_res.json().await.unwrap();
+    assert_eq!(list_body["apps"], json!([]));
+}

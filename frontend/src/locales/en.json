@@ -132,6 +132,7 @@
     "unverified": "Unverified",
     "navAppPasswords": "App Passwords",
     "navSessions": "Active Sessions",
+    "navConnectedApps": "Connected Apps",
     "navInviteCodes": "Invite Codes",
     "navSettings": "General",
     "navSecurity": "Security",
@@ -322,6 +323,16 @@
     "hoursAgo": "{count} hour(s) ago",
     "minutesAgo": "{count} minute(s) ago",
     "justNow": "Just now"
+  },
+  "connectedApps": {
+    "noApps": "No apps are connected to your account.",
+    "failedToLoad": "Failed to load connected apps",
+    "rememberedChoices": "Remembered Choices",
+    "noRememberedChoices": "This app asks for your consent every time.",
+    "revoke": "Revoke",
+    "revokeConfirm": "Revoke your remembered choices for {app}? It will ask for your consent again the next time you sign in.",
+    "choicesRevoked": "Choices revoked",
+    "failedToRevoke": "Failed to revoke choices"
   },
   "inviteCodes": {
     "loadFailed": "Failed to load invite codes",

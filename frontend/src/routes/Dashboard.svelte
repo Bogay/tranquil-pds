@@ -17,6 +17,7 @@
   import SettingsContent from '../components/dashboard/SettingsContent.svelte'
   import SecurityContent from '../components/dashboard/SecurityContent.svelte'
   import SessionsContent from '../components/dashboard/SessionsContent.svelte'
+  import ConnectedAppsContent from '../components/dashboard/ConnectedAppsContent.svelte'
   import AppPasswordsContent from '../components/dashboard/AppPasswordsContent.svelte'
   import CommsContent from '../components/dashboard/CommsContent.svelte'
   import RepoContent from '../components/dashboard/RepoContent.svelte'
@@ -26,7 +27,7 @@
   import AdminContent from '../components/dashboard/AdminContent.svelte'
   import AboutContent from '../components/dashboard/AboutContent.svelte'
 
-  type Section = 'settings' | 'security' | 'sessions' | 'app-passwords' | 'comms' | 'repo' | 'controllers' | 'invite-codes' | 'did-document' | 'admin' | 'about'
+  type Section = 'settings' | 'security' | 'sessions' | 'connected-apps' | 'app-passwords' | 'comms' | 'repo' | 'controllers' | 'invite-codes' | 'did-document' | 'admin' | 'about'
 
   const auth = $derived(getAuthState())
   let dropdownOpen = $state(false)
@@ -68,6 +69,7 @@
       '/settings': 'settings',
       '/security': 'security',
       '/sessions': 'sessions',
+      '/connected-apps': 'connected-apps',
       '/app-passwords': 'app-passwords',
       '/comms': 'comms',
       '/repo': 'repo',
@@ -144,6 +146,7 @@
     'settings': '/settings',
     'security': '/security',
     'sessions': '/sessions',
+    'connected-apps': '/connected-apps',
     'app-passwords': '/app-passwords',
     'comms': '/comms',
     'repo': '/repo',
@@ -174,6 +177,7 @@
     { id: 'settings', label: $_('dashboard.navSettings'), show: session?.accountKind !== 'migrated' },
     { id: 'security', label: $_('dashboard.navSecurity'), show: true },
     { id: 'sessions', label: $_('dashboard.navSessions'), show: true },
+    { id: 'connected-apps', label: $_('dashboard.navConnectedApps'), show: true },
     { id: 'app-passwords', label: $_('dashboard.navAppPasswords'), show: session?.accountKind !== 'migrated' },
     { id: 'comms', label: $_('dashboard.navComms'), show: session?.accountKind !== 'migrated' },
     { id: 'repo', label: $_('dashboard.navRepo'), show: session?.accountKind !== 'migrated' },
@@ -311,6 +315,8 @@
           <SecurityContent {session} />
         {:else if currentSection === 'sessions'}
           <SessionsContent {session} />
+        {:else if currentSection === 'connected-apps'}
+          <ConnectedAppsContent {session} />
         {:else if currentSection === 'app-passwords'}
           <AppPasswordsContent {session} />
         {:else if currentSection === 'comms'}

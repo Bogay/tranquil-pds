@@ -132,6 +132,7 @@
     "unverified": "Vahvistamaton",
     "navAppPasswords": "Sovellusten salasanat",
     "navSessions": "Aktiiviset istunnot",
+    "navConnectedApps": "Yhdistetyt sovellukset",
     "navInviteCodes": "Kutsukoodit",
     "navSettings": "Yleinen",
     "navSecurity": "Turvallisuus",
@@ -322,6 +323,16 @@
     "justNow": "Juuri nyt",
     "sessionRevoked": "Istunto peruutettu",
     "allSessionsRevoked": "Kaikki muut istunnot peruutettu"
+  },
+  "connectedApps": {
+    "noApps": "Tiliisi ei ole yhdistetty sovelluksia.",
+    "failedToLoad": "Yhdistettyjen sovellusten lataaminen epäonnistui",
+    "rememberedChoices": "Muistetut valinnat",
+    "noRememberedChoices": "Tämä sovellus pyytää suostumustasi joka kerta.",
+    "revoke": "Peruuta",
+    "revokeConfirm": "Peruutetaanko muistetut valintasi sovellukselle {app}? Se pyytää suostumustasi uudelleen, kun kirjaudut seuraavan kerran.",
+    "choicesRevoked": "Valinnat peruutettu",
+    "failedToRevoke": "Valintojen peruuttaminen epäonnistui"
   },
   "inviteCodes": {
     "createNew": "Luo uusi kutsukoodi",

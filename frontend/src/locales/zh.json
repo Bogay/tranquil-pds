@@ -132,6 +132,7 @@
     "unverified": "未验证",
     "navAppPasswords": "应用专用密码",
     "navSessions": "登录会话",
+    "navConnectedApps": "已连接的应用",
     "navInviteCodes": "邀请码",
     "navSettings": "通用",
     "navSecurity": "安全设置",
@@ -322,6 +323,16 @@
     "justNow": "刚刚",
     "sessionRevoked": "会话已撤销",
     "allSessionsRevoked": "所有其他会话已撤销"
+  },
+  "connectedApps": {
+    "noApps": "没有应用连接到您的账户。",
+    "failedToLoad": "加载已连接的应用失败",
+    "rememberedChoices": "已记住的选择",
+    "noRememberedChoices": "此应用每次都会请求您的同意。",
+    "revoke": "撤销",
+    "revokeConfirm": "撤销您对 {app} 已记住的选择？下次登录时将再次请求您的同意。",
+    "choicesRevoked": "已撤销选择",
+    "failedToRevoke": "撤销选择失败"
   },
   "inviteCodes": {
     "createNew": "创建新邀请码",

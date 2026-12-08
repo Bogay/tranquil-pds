@@ -34,8 +34,8 @@ pub use infra::{
 pub use invite_code::{InviteCodeError, ValidatedInviteCode};
 pub use oauth::{
     DeviceAccountRow, DeviceTrustInfo, OAuthRepository, OAuthSessionListItem, RefreshTokenLookup,
-    ScopePreference, TWO_FACTOR_CHALLENGE_TTL_SECS, TokenFamilyId, TrustedDeviceRow,
-    TwoFactorChallenge,
+    ScopePreference, ScopePreferenceListItem, TWO_FACTOR_CHALLENGE_TTL_SECS, TokenFamilyId,
+    TrustedDeviceRow, TwoFactorChallenge,
 };
 pub use repo::{
     AccountStatus, ApplyCommitError, ApplyCommitInput, ApplyCommitResult, BLOCK_GC_GRACE_HOURS,
