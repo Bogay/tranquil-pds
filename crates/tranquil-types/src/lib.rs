@@ -213,7 +213,7 @@ macro_rules! validated_string_newtype {
 mod space;
 pub use space::{
     SPACE_URI_PREFIX, Skey, SkeyError, SpaceRecordUri, SpaceRef, SpaceType, SpaceTypeError,
-    SpaceUriError, SpaceUriErrorKind,
+    SpaceUri, SpaceUriError, SpaceUriErrorKind,
 };
 
 validated_string_newtype! {

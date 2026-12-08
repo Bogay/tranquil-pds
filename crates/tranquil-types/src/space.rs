@@ -47,6 +47,13 @@ pub struct SpaceRecordUri {
     rkey: Rkey,
 }
 
+/// Either a space ref or a record URI within a space.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum SpaceUri {
+    Ref(SpaceRef),
+    Record(SpaceRecordUri),
+}
+
 impl SpaceRef {
     pub fn new(space_did: Did, space_type: SpaceType, skey: Skey) -> Self {
         Self {
@@ -95,15 +102,7 @@ impl SpaceRecordUri {
     pub fn parse(s: &str) -> Result<Self, SpaceUriError> {
         let parsed = match path_segments(s)?.as_slice() {
             [space_did, space_type, skey, author, collection, rkey] => {
-                parse_space(space_did, space_type, skey).and_then(|space| {
-                    Ok(Self {
-                        space,
-                        author: Did::new(*author).map_err(|_| SpaceUriErrorKind::AuthorDid)?,
-                        collection: Nsid::new(*collection)
-                            .map_err(|_| SpaceUriErrorKind::Collection)?,
-                        rkey: Rkey::new(*rkey).map_err(|_| SpaceUriErrorKind::Rkey)?,
-                    })
-                })
+                parse_record(space_did, space_type, skey, author, collection, rkey)
             }
             _ => Err(SpaceUriErrorKind::SegmentCount),
         };
@@ -125,6 +124,23 @@ impl SpaceRecordUri {
 
     pub fn rkey(&self) -> &Rkey {
         &self.rkey
+    }
+}
+
+impl SpaceUri {
+    pub fn parse(s: &str) -> Result<Self, SpaceUriError> {
+        let parsed = match path_segments(s)?.as_slice() {
+            [space_did, space_type, skey] => {
+                parse_space(space_did, space_type, skey).map(Self::Ref)
+            }
+            [space_did, space_type, skey, author, collection, rkey] => {
+                parse_record(space_did, space_type, skey, author, collection, rkey)
+                    .map(Self::Record)
+            }
+            _ => Err(SpaceUriErrorKind::SegmentCount),
+        };
+
+        parsed.map_err(|kind| SpaceUriError::new(s, kind))
     }
 }
 
@@ -162,6 +178,22 @@ fn parse_space(
     })
 }
 
+fn parse_record(
+    space_did: &str,
+    space_type: &str,
+    skey: &str,
+    author: &str,
+    collection: &str,
+    rkey: &str,
+) -> Result<SpaceRecordUri, SpaceUriErrorKind> {
+    Ok(SpaceRecordUri {
+        space: parse_space(space_did, space_type, skey)?,
+        author: Did::new(author).map_err(|_| SpaceUriErrorKind::AuthorDid)?,
+        collection: Nsid::new(collection).map_err(|_| SpaceUriErrorKind::Collection)?,
+        rkey: Rkey::new(rkey).map_err(|_| SpaceUriErrorKind::Rkey)?,
+    })
+}
+
 impl fmt::Display for SpaceRef {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
@@ -179,6 +211,23 @@ impl fmt::Display for SpaceRecordUri {
             "{}/{}/{}/{}",
             self.space, self.author, self.collection, self.rkey
         )
+    }
+}
+
+impl fmt::Display for SpaceUri {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Ref(space) => space.fmt(f),
+            Self::Record(record) => record.fmt(f),
+        }
+    }
+}
+
+impl FromStr for SpaceUri {
+    type Err = SpaceUriError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::parse(s)
     }
 }
 
@@ -327,6 +376,34 @@ mod tests {
     fn display_roundtrip() {
         assert_eq!(SpaceRef::parse(SPACE).unwrap().to_string(), SPACE);
         assert_eq!(SpaceRecordUri::parse(RECORD).unwrap().to_string(), RECORD);
+    }
+
+    #[test]
+    fn space_uri_picks_ref_or_record() {
+        assert_eq!(
+            SpaceUri::parse(SPACE).unwrap(),
+            SpaceUri::Ref(SpaceRef::parse(SPACE).unwrap())
+        );
+        assert_eq!(
+            SpaceUri::parse(RECORD).unwrap(),
+            SpaceUri::Record(SpaceRecordUri::parse(RECORD).unwrap())
+        );
+        assert_eq!(SpaceUri::parse(SPACE).unwrap().to_string(), SPACE);
+        assert_eq!(SpaceUri::parse(RECORD).unwrap().to_string(), RECORD);
+    }
+
+    #[test]
+    fn space_uri_rejects_other_segment_counts() {
+        for uri in [
+            "at:space/did:plc:asdf123/com.example.group",
+            "at:space/did:plc:asdf123/com.example.group/default/did:plc:user1",
+        ] {
+            assert_eq!(
+                SpaceUri::parse(uri).unwrap_err().kind(),
+                SpaceUriErrorKind::SegmentCount,
+                "{uri}"
+            );
+        }
     }
 
     #[test]

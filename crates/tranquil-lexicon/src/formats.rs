@@ -24,10 +24,14 @@ pub fn is_valid_handle(s: &str) -> bool {
 }
 
 pub fn is_valid_at_uri(s: &str) -> bool {
-    s.strip_prefix("at://").is_some_and(|rest| {
-        let authority = rest.split('/').next().unwrap_or("");
-        is_valid_did(authority) || is_valid_handle(authority)
-    })
+    match s.strip_prefix("at://") {
+        Some(rest) => {
+            let authority = rest.split('/').next().unwrap_or("");
+            is_valid_did(authority) || is_valid_handle(authority)
+        }
+        // atproto requires space URIs to be valid in full, unlike at:// ones.
+        None => tranquil_types::SpaceUri::parse(s).is_ok(),
+    }
 }
 
 pub fn is_valid_datetime(s: &str) -> bool {
@@ -148,6 +152,24 @@ mod tests {
         assert!(!is_valid_at_uri("https://example.com"));
         assert!(!is_valid_at_uri("at://"));
         assert!(!is_valid_at_uri("at://not valid"));
+    }
+
+    #[test]
+    fn test_valid_space_at_uris() {
+        assert!(is_valid_at_uri(
+            "at:space/did:plc:asdf123/com.example.group/default"
+        ));
+        assert!(is_valid_at_uri(
+            "at:space/did:plc:asdf123/com.example.group/default/did:plc:user1/com.example.post/abc123"
+        ));
+        assert!(!is_valid_at_uri("at:space/did:plc:asdf123/short/default"));
+        assert!(!is_valid_at_uri(
+            "at:space/user.bsky.social/com.example.group/default"
+        ));
+        assert!(!is_valid_at_uri(
+            "at:space/did:plc:asdf123/com.example.group"
+        ));
+        assert!(!is_valid_at_uri("at:space/"));
     }
 
     #[test]
