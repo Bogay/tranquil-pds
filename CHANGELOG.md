@@ -1,5 +1,45 @@
 # Changelog
 
+## 0.10.0
+
+Lots of progress on spaces support, performance improvements to `describeRepo`, `getRepo`, and `subscribeRepo`, and 2FA, you should see a big drop in disk space used if you're on Postgres, and we bid a fond farewell to the in-house migrator.
+
+Thank you to new contributors hamburgerz.bsky.social, madoka.systems, ollie.earth, suibari.com, tomplanche.com, and samantha.wiki. Also a big thank you to https://tangled.org/margin.at/cafeteria and https://tangled.org/doll.systems/dollpds for contributing through experimentation on their forks.
+
+### Security fixes
+
+- Close SSRF on `atproto-proxy` header requests, first fixed on [pds.](https://tangled.org/doll.systems/dollpds) - jola.dev (did:plc:bvraa6gajy4tfr3eh2sisdkr) and samantha.wiki (did:plc:sna3qx44beg2mb5fao44gsxh)
+
+### Features and noteworthy implementation changes
+
+- STAR archive reader and writer for future spaces support - jola.dev (did:plc:bvraa6gajy4tfr3eh2sisdkr)
+- Blocks are now garbage collected on Postgres in the background, like blobs - jola.dev (did:plc:bvraa6gajy4tfr3eh2sisdkr)
+- pds.ollie.earth joins us as a listed instance in the wild - ollie.earth (did:plc:cezmtk5bb4zipkps3abnjjl6)
+- The great notification sending unification celebration has taken place, notifications will now feel more type-safe - oyster.cafe (did:plc:3fwecdnvtcscjnrx2p4n7alz)
+- Better error handling when the instance can't sign a PLC operation - oyster.cafe (did:plc:3fwecdnvtcscjnrx2p4n7alz)
+- Removed the in-house migrator. We recommend using [PDS Moover](https://pdsmoover.com/) or [goat](https://github.com/bluesky-social/goat) to migrate - oyster.cafe (did:plc:3fwecdnvtcscjnrx2p4n7alz)
+- Speed up loading the OAuth consent page - madoka.systems (did:plc:7exy3k53z33dvghn6edyayxt)
+- Added SpaceType, Skey, SpaceRef and SpaceRecordUri, in preparation for spaces - tomplanche.com (did:plc:ybx6os5vaaksppbxwvqqciaf)
+- tranquil.madoka.systems joins us as a listed instance in the wild - madoka.systems (did:plc:7exy3k53z33dvghn6edyayxt)
+- `getRepo` on large repos now loads data in chunks and is much faster - jola.dev (did:plc:bvraa6gajy4tfr3eh2sisdkr)
+- Added KEM lifecycle support, for spaces. Say hello to your new KEM key! - jola.dev (did:plc:bvraa6gajy4tfr3eh2sisdkr)
+- Container images are automatically published for new tags - steffo.eu (did:plc:6l7xbgjswn2oauofpz3xagvg)
+- Enable the underlying functionality for 2FA through email and other channels - quilling.dev (did:plc:jrtgsidnmxaen4offglr5lsh)
+- Added the space-ref string format and the space def to tranquil-lexicon, more spaces prep - tomplanche.com (did:plc:ybx6os5vaaksppbxwvqqciaf)
+- New shiny OAuth consent page with better usage of space and less scrolling! waow! - oyster.cafe (did:plc:3fwecdnvtcscjnrx2p4n7alz)
+- New dashboard page: Connected apps. From here you can see all the OAuth scopes you've granted, revoke OAuth sessions, and edit scope-presets set with the "remember" checkbox - jola.dev (did:plc:bvraa6gajy4tfr3eh2sisdkr)
+
+### Bug fixes
+
+- HTML emails display correctly in mail clients instead of showing raw source - hamburgerz.bsky.social (did:plc:vsnj4aaxyatiht4spdht2q2t)
+- Expired DPoP rows are swept to avoid infinite accumulation, recovering disk space - jola.dev (did:plc:bvraa6gajy4tfr3eh2sisdkr)
+- Drop duplicate indexes that are already covered by a unique index, saving space and speeding up writes - jola.dev (did:plc:bvraa6gajy4tfr3eh2sisdkr)
+- `subscribeRepos` uses the `created_at` index, speeding up all queries and reducing load on Postgres-backed instances - jola.dev (did:plc:bvraa6gajy4tfr3eh2sisdkr)
+- `describeRepo` uses a recursive CTE to massively speed up the query on Postgres - jola.dev (did:plc:bvraa6gajy4tfr3eh2sisdkr)
+- TOTP enabled accounts can now use TOTP when signing in, and turn it off safely - quilling.dev (did:plc:jrtgsidnmxaen4offglr5lsh)
+- Remove Postgres limits preventing imports of very large repos - suibari.com (did:plc:uixgxpiqf4i63p6rgpu7ytmx)
+- You can now set the old PDS's rotation key when doing a whole ref PDS import, so Tranquil can sign PLC operations - oyster.cafe (did:plc:3fwecdnvtcscjnrx2p4n7alz)
+
 ## 0.9.1
 
 ### Bug fixes
