@@ -834,6 +834,10 @@ impl From<crate::plc::PlcError> for ApiError {
                 tracing::error!("PLC invalid response: {}", msg);
                 Self::UpstreamErrorMsg(format!("Invalid response from PLC directory: {}", msg))
             }
+            PlcError::Rejected { .. } => {
+                tracing::error!("PLC rejected this op: {}", e);
+                Self::InvalidRequest(e.to_string())
+            }
             PlcError::Serialization(msg) => {
                 tracing::error!("PLC serialization error: {}", msg);
                 Self::InternalError(Some(format!("PLC serialization error: {}", msg)))

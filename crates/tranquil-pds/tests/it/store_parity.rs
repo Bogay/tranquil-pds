@@ -1744,8 +1744,8 @@ async fn parity_account_deletion_clears_records_on_reregister() {
 #[tokio::test]
 async fn user_kem_key_tests() {
     let f = ParityFixture::new().await;
-    let did = test_did("cuttle");
-    let handle = test_handle("cuttle");
+    let did = test_did("kemcuttle");
+    let handle = test_handle("kemcuttle");
 
     let (pg_uid, store_uid) = seed_repos(&f, &did, &handle).await;
 
@@ -1807,8 +1807,8 @@ async fn user_kem_key_tests() {
 #[tokio::test]
 async fn user_with_passkey_kem_key_tests() {
     let f = ParityFixture::new().await;
-    let did = test_did("cuttle");
-    let handle = test_handle("cuttle");
+    let did = test_did("passkeycuttle");
+    let handle = test_handle("passkeycuttle");
 
     let pg_uid = seed_passkey_user(&f.pg, &did, &handle).await;
     let store_uid = seed_passkey_user(&f.store, &did, &handle).await;

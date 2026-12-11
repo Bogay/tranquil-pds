@@ -85,6 +85,7 @@ async fn test_sign_plc_operation_validation() {
 async fn test_submit_plc_operation_validation() {
     let client = client();
     let (token, did) = create_account_and_login(&client).await;
+    let did = Did::new(did).expect("valid did");
     let hostname =
         std::env::var("PDS_HOSTNAME").unwrap_or_else(|_| format!("127.0.0.1:{}", app_port()));
     let res = client
@@ -114,7 +115,7 @@ async fn test_submit_plc_operation_validation() {
         .await
         .unwrap();
     assert_eq!(res.status(), StatusCode::BAD_REQUEST);
-    let handle = did.split(':').next_back().unwrap_or("user");
+    let handle = did.as_str().split(':').next_back().unwrap_or("user");
     let res = client.post(format!("{}/xrpc/com.atproto.identity.submitPlcOperation", base_url().await))
         .bearer_auth(&token).json(&json!({
             "operation": { "type": "plc_operation", "rotationKeys": ["did:key:z123"],
@@ -160,6 +161,26 @@ async fn test_submit_plc_operation_validation() {
                 "prev": null, "sig": "fake_signature" }
         })).send().await.unwrap();
     assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    expect_bad_request(
+        &client,
+        &token,
+        "com.atproto.identity.submitPlcOperation",
+        json!({ "operation": plc_operation_without_kem(&did).await }),
+        "would remove",
+    )
+    .await;
+    let mut foreign_kem = plc_operation_without_kem(&did).await;
+    foreign_kem["verificationMethods"]["atproto_kem"] = json!(tranquil_types::kem_to_did_key(
+        p256::SecretKey::random(&mut rand::thread_rng()).public_key()
+    ));
+    expect_bad_request(
+        &client,
+        &token,
+        "com.atproto.identity.submitPlcOperation",
+        json!({ "operation": foreign_kem }),
+        "Incorrect KEM key",
+    )
+    .await;
 }
 
 #[tokio::test]
@@ -477,6 +498,83 @@ async fn test_submit_reject_malformed_rotation_keys() {
     }
 }
 
+async fn plc_operation_without_kem(did: &Did) -> Value {
+    let repos = get_test_repos().await;
+    let key_bytes = crate::helpers::get_user_signing_key(did.as_str())
+        .await
+        .expect("user signing key");
+    let signing_key = SigningKey::from_slice(&key_bytes).expect("signing key");
+    let handle = repos
+        .user
+        .get_handle_by_did(did)
+        .await
+        .ok()
+        .flatten()
+        .expect("user handle");
+    let hostname =
+        std::env::var("PDS_HOSTNAME").unwrap_or_else(|_| format!("127.0.0.1:{}", app_port()));
+    let did_key = signing_key_to_did_key(&signing_key);
+    json!({
+        "type": "plc_operation",
+        "rotationKeys": [did_key.clone()],
+        "verificationMethods": {
+            "atproto": did_key
+        },
+        "alsoKnownAs": [format!("at://{}", handle)],
+        "services": {
+            "atproto_pds": {
+                "type": "AtprotoPersonalDataServer",
+                "endpoint": format!("https://{}", hostname)
+            }
+        },
+        "prev": null,
+        "sig": "test_signature_base64"
+    })
+}
+
+async fn deactivate_account(client: &reqwest::Client, token: &str) {
+    let res = client
+        .post(format!(
+            "{}/xrpc/com.atproto.server.deactivateAccount",
+            base_url().await
+        ))
+        .bearer_auth(token)
+        .json(&json!({}))
+        .send()
+        .await
+        .expect("deactivate failed");
+    assert_eq!(res.status(), StatusCode::OK);
+}
+
+async fn last_op_of(client: &reqwest::Client, did: &Did) -> Value {
+    let mock_plc = MOCK_PLC.get().expect("mock plc directory");
+    client
+        .get(format!("{}/{}/log/last", mock_plc.uri(), did))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap()
+}
+
+async fn activate_account(client: &reqwest::Client, token: &str) -> reqwest::Response {
+    client
+        .post(format!(
+            "{}/xrpc/com.atproto.server.activateAccount",
+            base_url().await
+        ))
+        .bearer_auth(token)
+        .json(&json!({}))
+        .send()
+        .await
+        .expect("activate failed")
+}
+
+async fn published_kem_of(client: &reqwest::Client, did: &Did) -> Value {
+    last_op_of(client, did).await["verificationMethods"]["atproto_kem"].clone()
+}
+
 #[tokio::test]
 async fn test_add_missing_kem_key_publishes_and_stores_a_key() {
     if is_store_backend() {
@@ -508,22 +606,51 @@ async fn test_add_missing_kem_key_publishes_and_stores_a_key() {
         .json()
         .await
         .unwrap();
-    let last_op: Value = client
-        .get(format!(
-            "{}/{}/log/last",
-            MOCK_PLC.get().expect("mock plc directory").uri(),
-            did
-        ))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
     assert!(credentials["verificationMethods"]["atproto_kem"].is_string());
     assert_eq!(
-        last_op["verificationMethods"],
+        last_op_of(&client, &did).await["verificationMethods"],
         credentials["verificationMethods"]
+    );
+}
+
+// I was thinking that we should in fact mess with existing KEM keys
+// to ensure that there's only tranquil's one in case there's a missing
+// or different one, but that's not very user friendly and diverges with
+// how we handle signing keys.
+#[tokio::test]
+async fn activate_account_doesnt_mess_with_published_kem_key() {
+    let client = client();
+    let (token, did) = create_account_and_login(&client).await;
+    let did = Did::new(did).expect("valid did");
+    deactivate_account(&client, &token).await;
+    let mut last_op = last_op_of(&client, &did).await;
+    let foreign_kem = json!(tranquil_types::kem_to_did_key(
+        p256::SecretKey::random(&mut rand::thread_rng()).public_key()
+    ));
+    last_op["verificationMethods"]["atproto_kem"] = foreign_kem.clone();
+    post_plc_event(&client, did.as_str(), last_op).await;
+    let activate = activate_account(&client, &token).await;
+    assert_eq!(activate.status(), StatusCode::OK);
+    assert_eq!(
+        published_kem_of(&client, &did).await,
+        foreign_kem,
+        "activation mustn't rewrite KEM key in the DID doc"
+    );
+
+    let (token, did) = create_account_and_login(&client).await;
+    let did = Did::new(did).expect("valid did");
+    deactivate_account(&client, &token).await;
+    let mut last_op = last_op_of(&client, &did).await;
+    last_op["verificationMethods"]
+        .as_object_mut()
+        .expect("verification methods")
+        .remove("atproto_kem");
+    post_plc_event(&client, did.as_str(), last_op).await;
+    let activate = activate_account(&client, &token).await;
+    assert_eq!(activate.status(), StatusCode::OK);
+    assert!(
+        published_kem_of(&client, &did).await.is_null(),
+        "activation mustn't re-add a KEM key when it's missing"
     );
 }
 

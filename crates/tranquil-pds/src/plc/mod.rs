@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 use thiserror::Error;
-use tranquil_types::signing_key_to_did_key;
+use tranquil_types::{KemDidKey, signing_key_to_did_key};
 
 #[derive(Error, Debug)]
 pub enum PlcError {
@@ -19,6 +19,11 @@ pub enum PlcError {
     Http(#[from] reqwest::Error),
     #[error("Invalid response: {0}")]
     InvalidResponse(String),
+    #[error("PLC dir rejected this op: HTTP {status}: {body}")]
+    Rejected {
+        status: reqwest::StatusCode,
+        body: String,
+    },
     #[error("DID not found")]
     NotFound,
     #[error("DID is tombstoned")]
@@ -233,6 +238,9 @@ impl PlcClient {
         if !response.status().is_success() {
             let status = response.status();
             let body = response.text().await.unwrap_or_default();
+            if status.is_client_error() {
+                return Err(PlcError::Rejected { status, body });
+            }
             return Err(PlcError::InvalidResponse(format!(
                 "HTTP {}: {}",
                 status, body
@@ -292,6 +300,9 @@ impl PlcClient {
         if !response.status().is_success() {
             let status = response.status();
             let body = response.text().await.unwrap_or_default();
+            if status.is_client_error() {
+                return Err(PlcError::Rejected { status, body });
+            }
             return Err(PlcError::InvalidResponse(format!(
                 "HTTP {}: {}",
                 status, body
@@ -447,7 +458,7 @@ pub fn create_genesis_operation(
     configured_rotation_key: Option<&DidKey>,
     handle: &Handle,
     pds_endpoint: &str,
-    kem_key: DidKey,
+    kem_key: KemDidKey,
 ) -> Result<GenesisResult, PlcError> {
     let signing_did_key = signing_key_to_did_key(signing_key);
     let rotation_keys = rotation_keys_for(configured_rotation_key, signing_key);

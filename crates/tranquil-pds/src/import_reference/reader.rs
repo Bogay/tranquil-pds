@@ -644,7 +644,7 @@ pub async fn read_actor_store(ref_dir: &Path, did: &Did) -> SqlResult<ActorStore
 // So much BS just for counting some rows, I know, but why not? If it's a single row that's a little different from a 9zillion.
 async fn space_row_count(conn: &mut SqliteConnection, path: &Path) -> SqlResult<i64> {
     let space_tables: Vec<String> = query_scalar::<_, String>(
-        "SELECT name FROM sqlite_master WHERE type = 'table' AND (name LIKE 'space%' OR name LIKE 'simplespace%')")
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND (name LIKE 'space%' OR name LIKE 'simplespace%' OR name LIKE 'memberspace%')")
         .fetch_all(&mut *conn).await.map_err(|source| sqlite_err(path, source))?
         .into_iter()
         .filter(|name| !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))

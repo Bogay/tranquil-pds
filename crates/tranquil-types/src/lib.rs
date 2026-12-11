@@ -463,14 +463,66 @@ pub fn signing_key_to_did_key(signing_key: &k256::ecdsa::SigningKey) -> DidKey {
         .expect("compressed secp256k1 point w/ 'multicodec-prefix' is valid did:key")
 }
 
-pub fn kem_to_did_key(public_key: p256::PublicKey) -> DidKey {
+pub fn kem_to_did_key(public_key: p256::PublicKey) -> KemDidKey {
     let point = public_key.to_encoded_point(true);
     let compressed_bytes = point.as_bytes();
     let mut prefixed = Vec::from(P256_MULTICODEC_PREFIX);
     prefixed.extend_from_slice(compressed_bytes);
     let encoded = multibase::encode(multibase::Base::Base58Btc, &prefixed);
-    DidKey::new(format!("did:key:{}", encoded))
+    KemDidKey::new(format!("did:key:{}", encoded))
         .expect("compressed P256 point w/ 'multicodec-prefix' is valid did:key")
+}
+
+validated_string_newtype! {
+    pub struct KemDidKey;
+    error = KemDidKeyError;
+    label = "kem did:key";
+    validator = |s| {
+        let encoded = s.strip_prefix("did:key:").ok_or(())?;
+        let (base, decoded) = multibase::decode(encoded).map_err(|_| ())?;
+        let on_p256 = match decoded.as_slice() {
+            [0x80, 0x24, key_bytes @ ..] => {
+                p256::ecdsa::VerifyingKey::from_sec1_bytes(key_bytes).is_ok()
+            }
+            _ => false,
+        };
+        (base == multibase::Base::Base58Btc && decoded.len() == 35 && on_p256)
+            .then(|| s.to_owned())
+            .ok_or(())
+    };
+}
+
+impl KemDidKey {
+    pub fn multibase_payload(&self) -> &str {
+        &self.as_str()["did:key:".len()..]
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KemRelation<'a> {
+    BothAbsent,
+    Equal,
+    OursOnly(&'a KemDidKey),
+    PresentedOnly(&'a KemDidKey),
+    Differ {
+        ours: &'a KemDidKey,
+        presented: &'a KemDidKey,
+    },
+}
+
+impl<'a> KemRelation<'a> {
+    pub fn between(ours: Option<&'a KemDidKey>, presented: Option<&'a KemDidKey>) -> Self {
+        match (ours, presented) {
+            (None, None) => Self::BothAbsent,
+            (Some(ours), Some(shown)) if ours == shown => Self::Equal,
+            (Some(ours), None) => Self::OursOnly(ours),
+            (None, Some(shown)) => Self::PresentedOnly(shown),
+            (Some(ours), Some(shown)) => Self::Differ {
+                ours,
+                presented: shown,
+            },
+        }
+    }
 }
 
 #[cfg(test)]

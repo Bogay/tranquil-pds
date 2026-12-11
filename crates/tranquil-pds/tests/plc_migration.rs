@@ -382,11 +382,15 @@ async fn test_submit_plc_operation_success() {
         std::env::set_var("PLC_DIRECTORY_URL", mock_plc.uri());
     }
     let did_key = signing_key_to_did_key(&signing_key);
+    let kem_did_key = get_user_kem_did_key(&did)
+        .await
+        .expect("Failed to get user KEM key");
     let operation = json!({
         "type": "plc_operation",
         "rotationKeys": [did_key.clone()],
         "verificationMethods": {
-            "atproto": did_key.clone()
+            "atproto": did_key.clone(),
+            "atproto_kem": kem_did_key
         },
         "alsoKnownAs": [format!("at://{}", handle)],
         "services": {

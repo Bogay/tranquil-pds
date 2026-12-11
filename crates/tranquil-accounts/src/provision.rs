@@ -11,7 +11,7 @@ use tranquil_pds::oauth::{REGISTRATION_FLOW_EXTENDED_EXPIRY_SECS, RequestId};
 use tranquil_pds::repo_ops::create_signed_commit;
 use tranquil_pds::state::AppState;
 use tranquil_pds::types::{CidLink, Did, Handle, Tid};
-use tranquil_types::DidKey;
+use tranquil_types::KemDidKey;
 use tranquil_types::kem_to_did_key;
 
 pub struct PlcDidResult {
@@ -23,7 +23,7 @@ pub struct PlcDidResult {
 pub async fn create_plc_did(
     state: &AppState,
     handle: &Handle,
-    kem_key: DidKey,
+    kem_key: KemDidKey,
 ) -> Result<PlcDidResult, ApiError> {
     use k256::SecretKey;
     use rand::rngs::OsRng;
@@ -48,7 +48,7 @@ pub async fn submit_plc_genesis(
     state: &AppState,
     signing_key: &SigningKey,
     handle: &Handle,
-    kem_key: DidKey,
+    kem_key: KemDidKey,
 ) -> Result<Did, ApiError> {
     let hostname = &tranquil_config::get().server.hostname;
     let pds_endpoint = format!("https://{}", hostname);
@@ -134,7 +134,7 @@ pub struct SigningKeyResult {
 
 pub struct KemKeyResult {
     pub key: EncryptedKemKey,
-    pub public_key: DidKey,
+    pub public_key: KemDidKey,
     pub reservation: Option<Did>,
 }
 
@@ -198,7 +198,7 @@ pub async fn resolve_kem_key(
                     ApiError::InternalError(None)
                 })?
                 .ok_or(ApiError::IncorrectKemKey)?;
-            let public_key = DidKey::new(key_did.as_str())
+            let public_key = KemDidKey::new(key_did.as_str())
                 .expect("the PDS stores every reserved KEM key under a valid did:key");
             Ok(KemKeyResult {
                 key: EncryptedKemKey {
@@ -234,7 +234,7 @@ pub fn generate_kem_key() -> Result<KemKeyResult, ApiError> {
 pub async fn get_kem_public_key(
     state: &AppState,
     user_id: uuid::Uuid,
-) -> Result<Option<DidKey>, ApiError> {
+) -> Result<Option<KemDidKey>, ApiError> {
     let Some(key) = state
         .repos
         .user

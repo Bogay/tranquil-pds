@@ -306,9 +306,15 @@ async fn import_account(
     } = store;
     let encrypted_key_bytes = crate::config::encrypt_key(&signing_key.to_bytes())
         .map_err(|e| sink("key encryption", e))?;
-    let kem_key = kem_key.unwrap_or_else(|| p256::SecretKey::random(&mut rand::rngs::OsRng));
-    let encrypted_kem_key_bytes =
-        crate::config::encrypt_key(&kem_key.to_bytes()).map_err(|e| sink("key encryption", e))?;
+    let encrypted_kem_key = kem_key
+        .map(|kem_key| {
+            crate::config::encrypt_key(&kem_key.to_bytes()).map_err(|e| sink("key encryption", e))
+        })
+        .transpose()?
+        .map(|key_bytes| EncryptedKemKey {
+            key_bytes,
+            encryption_version: crate::config::ENCRYPTION_VERSION,
+        });
 
     let input = CreatePasswordAccountInput {
         handle: row.handle.clone(),
@@ -330,10 +336,7 @@ async fn import_account(
         genesis_block_cids: Vec::new(),
         invite_code,
         birthdate_pref: None,
-        kem_key: Some(EncryptedKemKey {
-            key_bytes: encrypted_kem_key_bytes,
-            encryption_version: crate::config::ENCRYPTION_VERSION,
-        }),
+        kem_key: encrypted_kem_key,
     };
     let user = &state.repos.user;
     let user_id = try_sink!(
@@ -1083,6 +1086,13 @@ where
                 tranquil_db_traits::RECORD_BLOB_REFS_COMPLETE_KEY,
                 "1",
             )
+        );
+        try_sink!(
+            "delete_server_config",
+            state
+                .repos
+                .infra
+                .delete_server_config(tranquil_db_traits::KEM_KEYS_COMPLETE_KEY)
         );
         try_sink!(
             "upsert_server_config",

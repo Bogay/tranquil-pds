@@ -10,7 +10,7 @@ use tranquil_pds::auth::{Auth, Permissive};
 use tranquil_pds::circuit_breaker::with_circuit_breaker;
 use tranquil_pds::plc::validate_plc_operation;
 use tranquil_pds::state::AppState;
-use tranquil_pds::types::signing_key_to_did_key;
+use tranquil_pds::types::{KemDidKey, KemRelation, signing_key_to_did_key};
 
 #[derive(Debug, Deserialize)]
 pub struct SubmitPlcOperationInput {
@@ -131,17 +131,31 @@ pub async fn submit_plc_operation(
                 ));
             }
         }
-        if let Some(kem) = methods.get("atproto_kem") {
-            let kem_did_key = get_kem_public_key(&state, user.id).await?;
-            let kem_key = expect_shape(
-                kem,
-                "verificationMethods.atproto_kem",
-                "a string",
-                Value::as_str,
-            )?;
-            if kem_did_key.is_none_or(|did_key| kem_key != did_key) {
+        let our_kem_key = get_kem_public_key(&state, user.id).await?;
+        let op_kem: Option<KemDidKey> = match methods.get("atproto_kem") {
+            Some(kem) => {
+                let kem_str = expect_shape(
+                    kem,
+                    "verificationMethods.atproto_kem",
+                    "a string",
+                    Value::as_str,
+                )?;
+                Some(KemDidKey::new(kem_str).map_err(|_| {
+                    ApiError::InvalidRequest("Incorrect KEM key in verificationMethods".into())
+                })?)
+            }
+            None => None,
+        };
+        match KemRelation::between(our_kem_key.as_ref(), op_kem.as_ref()) {
+            KemRelation::Equal | KemRelation::BothAbsent => {}
+            KemRelation::OursOnly(_) => {
                 return Err(ApiError::InvalidRequest(
-                    "Incorrect kem key in verificationMethods".into(),
+                    "Operation would remove the account's KEM key?!".into(),
+                ));
+            }
+            KemRelation::PresentedOnly(_) | KemRelation::Differ { .. } => {
+                return Err(ApiError::InvalidRequest(
+                    "Incorrect KEM key in verificationMethods".into(),
                 ));
             }
         }

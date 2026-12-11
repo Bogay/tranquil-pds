@@ -1,3 +1,4 @@
+use crate::provision::generate_kem_key;
 use base64::Engine;
 use k256::SecretKey;
 use k256::elliptic_curve::sec1::ToEncodedPoint;
@@ -7,6 +8,7 @@ use tranquil_pds::plc::{
     PlcError, PlcOpOrTombstone, authorized_signer, create_update_op, sign_operation,
 };
 use tranquil_pds::types::Did;
+use tranquil_types::KemDidKey;
 
 pub fn create_self_hosted_did_web(handle: &str) -> Result<Did, ApiError> {
     if !tranquil_pds::util::is_self_hosted_did_web_enabled() {
@@ -233,12 +235,8 @@ pub async fn update_plc_handle(
 pub async fn publish_kem_key(
     state: &tranquil_pds::state::AppState,
     did: &tranquil_pds::types::Did,
-    kem_key: &tranquil_pds::types::DidKey,
+    kem_key: &KemDidKey,
 ) -> Result<(), ApiError> {
-    if !did.as_str().starts_with("did:plc") {
-        return Ok(());
-    }
-
     let user = state
         .repos
         .user
@@ -256,7 +254,6 @@ pub async fn publish_kem_key(
         })?;
 
     let signing_key = k256::ecdsa::SigningKey::from_slice(&key_bytes).map_err(|e| {
-        tracing::error!("Failed to create signing key for kem key publish: {:?}", e);
         tracing::error!("Failed to create signing key for kem key publish: {:?}", e);
         ApiError::InternalError(None)
     })?;
@@ -303,4 +300,41 @@ pub async fn publish_kem_key(
     }
 
     Ok(())
+}
+
+pub async fn add_missing_kem_key(
+    state: &tranquil_pds::state::AppState,
+    user_id: uuid::Uuid,
+    did: &Did,
+) -> Result<(), ApiError> {
+    let user_repo = &state.repos.user;
+    if user_repo
+        .is_account_migrated(did)
+        .await
+        .log_db_err("failed to read migration status")?
+    {
+        return Ok(());
+    }
+    if user_repo
+        .get_user_kem_key_by_id(user_id)
+        .await
+        .log_db_err("failed to read kem key")?
+        .is_some()
+    {
+        return Ok(());
+    }
+    let kem_key = generate_kem_key()?;
+
+    // yoohoo! jola dev! ova here!
+    if did.is_plc() {
+        publish_kem_key(state, did, &kem_key.public_key).await?;
+    }
+    user_repo
+        .insert_user_kem_key(
+            user_id,
+            &kem_key.key.key_bytes,
+            kem_key.key.encryption_version,
+        )
+        .await
+        .log_db_err("failed to store kem key")
 }
