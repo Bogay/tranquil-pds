@@ -1006,6 +1006,16 @@ code.record {
   gap: var(--space-4);
 }
 
+.connected-apps .app-item > .password-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.connected-apps .app-item > button {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 .connected-apps .detail {
   font-size: var(--text-sm);
 }
