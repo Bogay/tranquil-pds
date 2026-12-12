@@ -17,7 +17,7 @@ pub use formats::{
     is_valid_tid, is_valid_uri,
 };
 pub use registry::LexiconRegistry;
-pub use schema::{LexiconDoc, ParsedRef, parse_ref};
+pub use schema::{LexDef, LexSpace, LexSpaceKey, LexiconDoc, ParsedRef, parse_ref};
 pub use validate::{LexValidationError, validate_record};
 
 #[cfg(feature = "resolve")]
