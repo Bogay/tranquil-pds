@@ -19,18 +19,9 @@ This guide covers installing Tranquil PDS on Alpine Linux with OpenRC via the up
 
 ## Installation
 
-First, ensure you have the [testing repository](https://wiki.alpinelinux.org/wiki/Repositories#Using_testing_repository) enabled in your `/etc/apk/repositories`, with:
-```
-@testing https://dl-cdn.alpinelinux.org/alpine/edge/testing
-```
-
-> 🍂 June
->
-> There's a MR open to move the package to the community repository ([!108614](https://gitlab.alpinelinux.org/alpine/aports/-/merge_requests/108614))
-
-Install the upstream package with:
+Ensure you have the [community repository](https://wiki.alpinelinux.org/wiki/Repositories#Community) enabled and install the upstream package with:
 ```sh
-apk add tranquil-pds@testing
+apk add tranquil-pds
 ```
 
 This, by default, will:
