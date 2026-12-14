@@ -20,7 +20,7 @@ steps:
       crane export --platform linux/amd64 "$KANIKO_IMAGE" - | tar -xf - -C /tmp kaniko/executor
       export DOCKER_CONFIG=/tmp/docker-config
       mkdir -p "$DOCKER_CONFIG"
-      echo "{\"auths\":{\"https://atcr.io/v1\":{\"auth\":\"$ATCR_CREDENTIALS\"}}}" > "$DOCKER_CONFIG/config.json"
+      echo "{\"auths\":{\"registry.cove.town\":{\"auth\":\"$COVE_TOWN_CREDENTIALS\"}}}" > "$DOCKER_CONFIG/config.json"
       /tmp/kaniko/executor \
         --context "$(pwd)" \
         --dockerfile "$(pwd)/Dockerfile" \
@@ -28,7 +28,7 @@ steps:
         --ignore-path /tangled \
         --ignore-path /nix \
         --ignore-path /tmp/docker-config \
-        --destination "atcr.io/tranquil.farm/tranquil-pds:$TANGLED_COMMIT_SHA" \
-        --destination "atcr.io/tranquil.farm/tranquil-pds:$TANGLED_REF_NAME" \
+        --destination "registry.cove.town/tranquil.farm/tranquil-pds:$TANGLED_COMMIT_SHA" \
+        --destination "registry.cove.town/tranquil.farm/tranquil-pds:$TANGLED_REF_NAME" \
         --push-retry=3 \
         --build-arg CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16

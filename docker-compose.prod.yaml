@@ -1,6 +1,6 @@
 services:
   tranquil-pds:
-    image: atcr.io/tranquil.farm/tranquil-pds:latest
+    image: registry.cove.town/tranquil.farm/tranquil-pds:latest
     restart: unless-stopped
     environment:
       SERVER_HOST: "[::]"

@@ -3,7 +3,7 @@
 name="tranquil-pds-app"
 description="Tranquil PDS app"
 
-: "${TRANQUIL_IMAGE:=atcr.io/tranquil.farm/tranquil-pds:latest}"
+: "${TRANQUIL_IMAGE:=registry.cove.town/tranquil.farm/tranquil-pds:latest}"
 : "${TRANQUIL_DATA:=/srv/tranquil-pds}"
 : "${TRANQUIL_CONFIG:=/srv/tranquil-pds/config/config.toml}"
 

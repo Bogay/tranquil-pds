@@ -44,7 +44,7 @@ cp example.toml config.toml
 
 Edit `config.toml` with your values. Generate secrets with `openssl rand -base64 48`.
 
-`docker-compose.prod.yaml` pulls the prebuilt image from atcr.io. Sign in to the registry first with `podman login atcr.io`.
+`docker-compose.prod.yaml` pulls the prebuilt image from our self-hosted registry.
 
 nginx will not start without a certificate, so create a temporary self-signed one, bring the stack up, then swap in a real wildcard cert:
 ```sh
@@ -55,7 +55,7 @@ openssl req -x509 -nodes -days 1 -newkey rsa:2048 \
 podman-compose -f docker-compose.prod.yaml up -d
 ```
 
-To build the image from source instead, run `podman build -t atcr.io/tranquil.farm/tranquil-pds:latest .` before bringing the stack up.
+To build the image from source instead, run `podman build -t registry.cove.town/tranquil.farm/tranquil-pds:latest .` before bringing the stack up.
 
 User handles are subdomains, so the real certificate must be a wildcard for `*.pds.example.com`, which requires DNS-01 validation. Follow the DNS cert steps in the Wildcard TLS certificate section below, then:
 ```sh
@@ -66,10 +66,9 @@ podman-compose -f docker-compose.prod.yaml restart nginx
 
 If you already have postgres running on the host, you can run just the app container.
 
-Pull the image. atcr.io requires authentication, so sign in first:
+Pull the image.
 ```sh
-podman login atcr.io
-podman pull atcr.io/tranquil.farm/tranquil-pds:latest
+podman pull registry.cove.town/tranquil.farm/tranquil-pds:latest
 ```
 
 Run with host networking so it can reach postgres on localhost, and mount config + storage:
@@ -78,10 +77,10 @@ podman run -d --name tranquil-pds \
   --network=host \
   -v /etc/tranquil-pds/config.toml:/etc/tranquil-pds/config.toml:ro,Z \
   -v /var/lib/tranquil-pds:/var/lib/tranquil-pds:Z \
-  atcr.io/tranquil.farm/tranquil-pds:latest
+  registry.cove.town/tranquil.farm/tranquil-pds:latest
 ```
 
-To build from source instead, run `podman build -t atcr.io/tranquil.farm/tranquil-pds:latest .` and use that tag.
+To build from source instead, run `podman build -t registry.cove.town/tranquil.farm/tranquil-pds:latest .` and use that tag.
 
 Then point your reverse proxy at the app on port 3000 for every route. With nginx that looks like:
 
@@ -137,17 +136,16 @@ mkdir -p /srv/tranquil-pds/{postgres,blobs,store,certs,acme,config}
 
 ## Clone the repo and pull the image
 
-The repo provides the quadlet, OpenRC, and nginx files. The image comes prebuilt from atcr.io. Sign in before pulling:
+The repo provides the quadlet, OpenRC, and nginx files. The image comes prebuilt from our self-hosted registry:
 ```sh
 cd /opt
 git clone https://tangled.org/tranquil.farm/tranquil-pds tranquil-pds
-podman login atcr.io
-podman pull atcr.io/tranquil.farm/tranquil-pds:latest
+podman pull registry.cove.town/tranquil.farm/tranquil-pds:latest
 ```
 
 To build from source instead, tag it with the same name so the service uses it:
 ```sh
-cd tranquil-pds && podman build -t atcr.io/tranquil.farm/tranquil-pds:latest .
+cd tranquil-pds && podman build -t registry.cove.town/tranquil.farm/tranquil-pds:latest .
 ```
 
 ## Create a configuration file
@@ -377,8 +375,7 @@ podman logs -f tranquil-pds-app
 
 Pull the latest image:
 ```sh
-podman login atcr.io
-podman pull atcr.io/tranquil.farm/tranquil-pds:latest
+podman pull registry.cove.town/tranquil.farm/tranquil-pds:latest
 ```
 
 Debian:
@@ -391,7 +388,7 @@ Alpine:
 rc-service tranquil-pds-app restart
 ```
 
-To update a source-built deployment, `git pull` in the repo and rebuild with `podman build -t atcr.io/tranquil.farm/tranquil-pds:latest .` before restarting.
+To update a source-built deployment, `git pull` in the repo and rebuild with `podman build -t registry.cove.town/tranquil.farm/tranquil-pds:latest .` before restarting.
 
 ## Backup database
 

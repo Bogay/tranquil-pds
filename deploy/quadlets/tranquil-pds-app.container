@@ -3,7 +3,7 @@ Description=Tranquil PDS AT Protocol PDS
 After=tranquil-pds-db.service
 [Container]
 ContainerName=tranquil-pds-app
-Image=atcr.io/tranquil.farm/tranquil-pds:latest
+Image=registry.cove.town/tranquil.farm/tranquil-pds:latest
 Pod=tranquil-pds.pod
 Environment=SERVER_HOST=[::]
 Environment=SERVER_PORT=3000

@@ -66,7 +66,7 @@ Let us know if you'd like to work on any of these things!
 
 ### Quick Deploy (Docker/Podman Compose)
 
-`docker-compose.prod.yaml` pulls the prebuilt image `atcr.io/tranquil.farm/tranquil-pds:latest`. Sign in to the registry first with `podman login atcr.io`. The Containers guide covers building from source.
+`docker-compose.prod.yaml` pulls the prebuilt image `registry.cove.town/tranquil.farm/tranquil-pds:latest`. The Containers guide covers building from source.
 
 ```bash
 cp example.toml config.toml

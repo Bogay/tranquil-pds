@@ -185,9 +185,9 @@ podman-down:
 podman-logs:
     podman compose logs -f
 container-build:
-    podman build -t atcr.io/tranquil.farm/tranquil-pds:latest .
+    podman build -t registry.cove.town/tranquil.farm/tranquil-pds:latest .
 container-pull:
-    podman pull atcr.io/tranquil.farm/tranquil-pds:latest
+    podman pull registry.cove.town/tranquil.farm/tranquil-pds:latest
 
 frontend-dev:
     cd frontend && pnpm run dev
