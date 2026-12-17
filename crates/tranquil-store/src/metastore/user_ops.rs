@@ -1097,6 +1097,13 @@ impl UserOps {
                         Some(v) => v,
                         None => return Ok(None),
                     };
+                    let claimed = val
+                        .telegram_username
+                        .as_deref()
+                        .is_some_and(|u| u.eq_ignore_ascii_case(telegram_username.as_str()));
+                    if !claimed {
+                        return Ok(None);
+                    }
                     let user_hash = UserHash::from_did(&val.did);
                     self.mutate_user(user_hash, |u| {
                         u.telegram_chat_id = Some(chat_id);
@@ -1175,6 +1182,13 @@ impl UserOps {
                         Some(v) => v,
                         None => return Ok(None),
                     };
+                    let claimed = val
+                        .discord_username
+                        .as_deref()
+                        .is_some_and(|u| u.eq_ignore_ascii_case(discord_username.as_str()));
+                    if !claimed {
+                        return Ok(None);
+                    }
                     let user_hash = UserHash::from_did(&val.did);
                     self.mutate_user(user_hash, |u| {
                         u.discord_id = Some(discord_id.as_str().to_owned());

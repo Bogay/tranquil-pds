@@ -323,3 +323,55 @@ async fn account_has_kem_key() {
     let kem_key = repos.user.get_user_kem_key_by_id(user_id).await.unwrap();
     assert!(kem_key.is_some());
 }
+
+#[tokio::test]
+async fn test_bot_start_with_handle_cannot_bind_unclaimed_username() {
+    let client = client();
+    let repos = get_test_repos().await;
+    let (_token, did) = create_account_and_login(&client).await;
+    let did = Did::new(did).unwrap();
+    let user_id = user_id_of(repos, &did).await;
+    let handle = repos
+        .user
+        .get_handle_by_did(&did)
+        .await
+        .expect("DB error")
+        .expect("The account has no handle");
+
+    let bound = repos
+        .user
+        .store_telegram_chat_id(
+            &tranquil_types::TelegramUsername::new("somebody_else").unwrap(),
+            424242,
+            Some(&handle),
+        )
+        .await
+        .expect("DB error");
+    assert_eq!(
+        bound, None,
+        "A Telegram user the account never named shouldn't get bound to it"
+    );
+
+    let bound = repos
+        .user
+        .store_discord_user_id(
+            &tranquil_types::DiscordUsername::new("somebody_else").unwrap(),
+            &tranquil_types::DiscordUserId::new("123456789012345678").unwrap(),
+            Some(&handle),
+        )
+        .await
+        .expect("DB error");
+    assert_eq!(
+        bound, None,
+        "A Discord user the account never named shouldn't get bound to it"
+    );
+
+    let prefs = repos
+        .user
+        .get_comms_prefs(user_id)
+        .await
+        .expect("DB error")
+        .expect("The account has no comms prefs");
+    assert_eq!(prefs.telegram_chat_id, None);
+    assert_eq!(prefs.discord_id, None);
+}
