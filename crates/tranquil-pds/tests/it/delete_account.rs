@@ -405,3 +405,40 @@ async fn test_delete_account_nonexistent_user() {
     let body: Value = delete_res.json().await.unwrap();
     assert_eq!(body["error"], "InvalidRequest");
 }
+
+#[tokio::test]
+async fn test_delete_account_does_not_confirm_password_without_token() {
+    let client = client();
+    let base_url = base_url().await;
+    let ts = Utc::now().timestamp_millis();
+    let handle = format!("delete-oracle-{}.test", ts);
+    let email = format!("delete-oracle-{}@test.com", ts);
+    let password = "Oraclepass123!";
+    let (did, _) = create_verified_account(&client, base_url, &handle, &email, password).await;
+    let attempt = |password: &'static str| {
+        let client = client.clone();
+        let did = did.clone();
+        async move {
+            let res = client
+                .post(format!(
+                    "{}/xrpc/com.atproto.server.deleteAccount",
+                    base_url
+                ))
+                .json(&json!({
+                    "did": did,
+                    "password": password,
+                    "token": "not-a-real-token"
+                }))
+                .send()
+                .await
+                .expect("Failed to send delete request");
+            let status = res.status();
+            let body: Value = res.json().await.unwrap();
+            (status, body)
+        }
+    };
+    let right = attempt(password).await;
+    let wrong = attempt("Wrongpass123!").await;
+    assert_eq!(right, wrong);
+    assert_eq!(right.1["error"], "InvalidToken");
+}

@@ -650,19 +650,6 @@ pub async fn delete_account(
         })?
         .ok_or(ApiError::InvalidRequest("account not found".into()))?;
     let (user_id, password_hash, handle) = (user.id, user.password_hash, user.handle);
-    if tranquil_accounts::credentials::verify_credential(
-        state.repos.session.as_ref(),
-        user_id,
-        password,
-        password_hash.as_ref(),
-    )
-    .await?
-    .is_none()
-    {
-        return Err(ApiError::AuthenticationFailed(Some(
-            "Invalid password".into(),
-        )));
-    }
     let deletion_request = state
         .repos
         .infra
@@ -683,6 +670,19 @@ pub async fn delete_account(
     if Utc::now() > deletion_request.expires_at {
         let _ = state.repos.infra.delete_deletion_request(token).await;
         return Err(ApiError::ExpiredToken(None));
+    }
+    if tranquil_accounts::credentials::verify_credential(
+        state.repos.session.as_ref(),
+        user_id,
+        password,
+        password_hash.as_ref(),
+    )
+    .await?
+    .is_none()
+    {
+        return Err(ApiError::AuthenticationFailed(Some(
+            "Invalid password".into(),
+        )));
     }
     state
         .repos
