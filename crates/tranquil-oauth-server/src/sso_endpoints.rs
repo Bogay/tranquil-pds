@@ -513,6 +513,7 @@ async fn handle_sso_login(
         ),
     };
 
+    crate::browser_binding::bind_request_to_browser(state, &request_id).await;
     if let Err(e) = state
         .repos
         .oauth
@@ -1256,6 +1257,7 @@ pub async fn complete_registration(
 
     if !is_standalone {
         let request_id = RequestId::new(pending_preview.request_uri.clone());
+        crate::browser_binding::bind_request_to_browser(&state, &request_id).await;
         if let Err(e) = state
             .repos
             .oauth

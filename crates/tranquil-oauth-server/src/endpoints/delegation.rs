@@ -98,6 +98,7 @@ async fn bind_delegation(
     stage: AuthStage,
 ) -> Result<(), Response> {
     let request_id = RequestId::from(request_uri.to_string());
+    crate::browser_binding::bind_request_to_browser(state, &request_id).await;
     state
         .repos
         .oauth
@@ -439,6 +440,11 @@ pub async fn delegation_totp_verify(
     if !totp_valid {
         return DelegationAuthResponse::totp_error("Invalid TOTP code");
     }
+    crate::browser_binding::bind_request_to_browser(
+        &state,
+        &RequestId::from(form.request_uri.clone()),
+    )
+    .await;
     match state
         .repos
         .oauth

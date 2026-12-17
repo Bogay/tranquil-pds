@@ -119,6 +119,13 @@ pub async fn consent_get(
             );
         }
     };
+    if matches!(
+        request_data.auth_stage,
+        AuthStage::FirstFactor | AuthStage::Complete
+    ) && !crate::browser_binding::is_bound_to_this_browser(&state, &consent_request_id).await
+    {
+        return other_browser_error();
+    }
     let flow_with_user = match AuthFlow::from_request_data(request_data.clone()) {
         Ok(flow) => match flow.require_user() {
             Ok(u) => u,
@@ -382,6 +389,14 @@ pub async fn consent_post(
             );
         }
     };
+    if matches!(
+        request_data.auth_stage,
+        AuthStage::FirstFactor | AuthStage::Complete
+    ) && !crate::browser_binding::is_bound_to_this_browser(&state, &consent_post_request_id)
+        .await
+    {
+        return other_browser_error();
+    }
     let flow_with_user = match AuthFlow::from_request_data(request_data.clone()) {
         Ok(flow) => match flow.require_user() {
             Ok(u) => u,
@@ -551,6 +566,13 @@ pub async fn authorize_renew(
             );
         }
     };
+    if matches!(
+        request_data.auth_stage,
+        AuthStage::FirstFactor | AuthStage::Complete
+    ) && !crate::browser_binding::is_bound_to_this_browser(&state, &request_id).await
+    {
+        return other_browser_error();
+    }
 
     if request_data.auth_stage != AuthStage::Complete {
         return json_error(

@@ -54,6 +54,14 @@ fn redirect_to_frontend_error(error: &str, description: &str) -> Response {
     ))
 }
 
+fn other_browser_error() -> Response {
+    json_error(
+        StatusCode::FORBIDDEN,
+        "access_denied",
+        "This authorization request was signed in to from a different browser.",
+    )
+}
+
 fn json_error(status: StatusCode, error: &str, description: &str) -> Response {
     (
         status,
@@ -429,6 +437,13 @@ pub async fn authorize_deny(
                 .into_response();
         }
     };
+    if matches!(
+        request_data.auth_stage,
+        AuthStage::FirstFactor | AuthStage::Complete
+    ) && !crate::browser_binding::is_bound_to_this_browser(&state, &deny_request_id).await
+    {
+        return other_browser_error();
+    }
     let _ = state
         .repos
         .oauth

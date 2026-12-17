@@ -1,3 +1,4 @@
+pub mod browser_binding;
 pub mod endpoints;
 pub mod jwks;
 pub mod sso_endpoints;
@@ -80,6 +81,9 @@ pub fn oauth_routes() -> axum::Router<AppState> {
         )
         .layer(middleware::from_fn(
             tranquil_pds::oauth::verify::dpop_nonce_middleware,
+        ))
+        .layer(middleware::from_fn(
+            browser_binding::browser_cookie_middleware,
         ))
 }
 

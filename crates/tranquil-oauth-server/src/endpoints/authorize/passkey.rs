@@ -675,12 +675,16 @@ pub async fn passkey_finish(
             )
             .await
         }
-        None => state
-            .repos
-            .oauth
-            .set_authorization_did(&passkey_finish_request_id, &did, None, passkey_stage)
-            .await
-            .map_err(|_| OAuthError::ServerError("An error occurred.".into()).into_response()),
+        None => {
+            crate::browser_binding::bind_request_to_browser(&state, &passkey_finish_request_id)
+                .await;
+            state
+                .repos
+                .oauth
+                .set_authorization_did(&passkey_finish_request_id, &did, None, passkey_stage)
+                .await
+                .map_err(|_| OAuthError::ServerError("An error occurred.".into()).into_response())
+        }
     };
     if let Err(response) = completed {
         return response;
@@ -760,6 +764,7 @@ async fn advance_passkey_stage(
     passkey_owner_did: &tranquil_types::Did,
     to: AuthStage,
 ) -> Result<(), Response> {
+    crate::browser_binding::bind_request_to_browser(state, request_id).await;
     match state
         .repos
         .oauth

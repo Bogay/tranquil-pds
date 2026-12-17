@@ -501,6 +501,7 @@ async fn complete_second_factor(
     request_id: &RequestId,
     did: &tranquil_types::Did,
 ) -> Result<(), Response> {
+    crate::browser_binding::bind_request_to_browser(state, request_id).await;
     match state
         .repos
         .oauth

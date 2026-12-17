@@ -207,6 +207,7 @@ pub async fn register_complete(
             .into_response();
     }
 
+    crate::browser_binding::bind_request_to_browser(&state, &request_id).await;
     match state
         .repos
         .oauth

@@ -657,6 +657,7 @@ pub async fn authorize_post(
             return show_login_error("An error occurred. Please try again.", json_response);
         }
     };
+    crate::browser_binding::bind_request_to_browser(&state, &form_request_id).await;
     if !matches!(requirement, SecondFactorRequirement::None)
         && state
             .repos
@@ -966,6 +967,7 @@ pub async fn authorize_select(
             );
         }
     };
+    crate::browser_binding::bind_request_to_browser(&state, &select_request_id).await;
     if !matches!(requirement, SecondFactorRequirement::None)
         && state
             .repos
