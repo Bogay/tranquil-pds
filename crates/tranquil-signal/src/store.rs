@@ -1,5 +1,6 @@
 use std::ops::RangeBounds;
 
+use crate::registration::{RegistrationStateStore, SignalRegistration};
 use async_trait::async_trait;
 use presage::{
     AvatarBytes,
@@ -37,10 +38,18 @@ impl PgSignalStore {
     }
 
     pub async fn is_linked(&self) -> Result<bool, PgStoreError> {
-        let row = sqlx::query!("SELECT value FROM signal_kv WHERE key = 'registration'")
-            .fetch_optional(&self.db)
-            .await?;
-        Ok(row.is_some())
+        Ok(self.load_registration().await?.is_some())
+    }
+
+    async fn save_registration_bytes(&self, value: &[u8]) -> Result<(), PgStoreError> {
+        sqlx::query!(
+            "INSERT INTO signal_kv (key, value) VALUES ('registration', $1)
+             ON CONFLICT (key) DO UPDATE SET value = $1",
+            value,
+        )
+        .execute(&self.db)
+        .await?;
+        Ok(())
     }
 
     async fn set_identity_key_pair(
@@ -216,10 +225,8 @@ impl Store for PgSignalStore {
     }
 }
 
-impl StateStore for PgSignalStore {
-    type StateStoreError = PgStoreError;
-
-    async fn load_registration_data(&self) -> Result<Option<RegistrationData>, PgStoreError> {
+impl RegistrationStateStore for PgSignalStore {
+    async fn load_registration(&self) -> Result<Option<SignalRegistration>, PgStoreError> {
         sqlx::query_scalar!("SELECT value FROM signal_kv WHERE key = 'registration'")
             .fetch_optional(&self.db)
             .await?
@@ -228,28 +235,40 @@ impl StateStore for PgSignalStore {
             .map_err(From::from)
     }
 
+    async fn save_registration(
+        &mut self,
+        registration: &SignalRegistration,
+    ) -> Result<(), PgStoreError> {
+        self.save_registration_bytes(&serde_json::to_vec(registration)?)
+            .await
+    }
+}
+
+impl StateStore for PgSignalStore {
+    type StateStoreError = PgStoreError;
+
+    async fn load_registration_data(&self) -> Result<Option<RegistrationData>, PgStoreError> {
+        Ok(match self.load_registration().await? {
+            Some(reg) => reg.presage_registration()?,
+            None => None,
+        })
+    }
+
     async fn save_registration_data(
         &mut self,
         state: &RegistrationData,
     ) -> Result<(), PgStoreError> {
-        let value = serde_json::to_vec(state)?;
-        sqlx::query!(
-            "INSERT INTO signal_kv (key, value) VALUES ('registration', $1)
-             ON CONFLICT (key) DO UPDATE SET value = $1",
-            &value,
-        )
-        .execute(&self.db)
-        .await?;
-        Ok(())
+        self.save_registration_bytes(&serde_json::to_vec(state)?)
+            .await
     }
 
     async fn is_registered(&self) -> bool {
-        self.load_registration_data().await.ok().flatten().is_some()
+        self.load_registration().await.ok().flatten().is_some()
     }
 
     async fn clear_registration(&mut self) -> Result<(), PgStoreError> {
         let mut tx = self.db.begin().await?;
-        sqlx::query!("DELETE FROM signal_kv WHERE key = 'registration'")
+        sqlx::query!("DELETE FROM signal_kv")
             .execute(&mut *tx)
             .await?;
         Self::clear_protocol_tables(&mut tx).await?;
@@ -895,7 +914,7 @@ impl IdentityKeyStore for PgProtocolStore {
     async fn get_local_registration_id(&self) -> Result<u32, SignalProtocolError> {
         let data = self
             .store
-            .load_registration_data()
+            .load_registration()
             .await
             .into_protocol_error()?
             .ok_or_else(|| {
@@ -904,7 +923,10 @@ impl IdentityKeyStore for PgProtocolStore {
                     "no registration data".into(),
                 )
             })?;
-        Ok(data.registration_id)
+        match self.identity {
+            IdentityType::Aci => Ok(u32::from(data.registration_id)),
+            IdentityType::Pni => data.pni_registration_id(),
+        }
     }
 
     async fn save_identity(

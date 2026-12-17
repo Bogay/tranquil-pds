@@ -1,4 +1,7 @@
 mod client;
+mod provisioning;
+mod registration;
+
 pub mod store;
 
 #[cfg(feature = "fjall-store")]
@@ -6,7 +9,7 @@ pub mod fjall_store;
 
 #[cfg(test)]
 mod tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "fjall-store"))]
 mod tests_fjall;
 
 use tranquil_comms::signal::{

@@ -12,6 +12,7 @@ use presage::store::{ContentsStore, StateStore, Store};
 use uuid::Uuid;
 
 use crate::fjall_store::FjallSignalStore;
+use crate::registration::assert_store_registration_lifecycle;
 
 fn test_store() -> (FjallSignalStore, tempfile::TempDir) {
     let dir = tempfile::TempDir::new().unwrap();
@@ -20,13 +21,6 @@ fn test_store() -> (FjallSignalStore, tempfile::TempDir) {
         .keyspace("signal", fjall::KeyspaceCreateOptions::default)
         .unwrap();
     (FjallSignalStore::new(db, ks), dir)
-}
-
-#[tokio::test]
-async fn state_store_registration_empty() {
-    let (store, _dir) = test_store();
-    assert!(store.load_registration_data().await.unwrap().is_none());
-    assert!(!store.is_registered().await);
 }
 
 #[tokio::test]
@@ -46,34 +40,6 @@ async fn state_store_identity_keypairs() {
 
     assert_eq!(loaded_aci.serialize(), aci_pair.serialize());
     assert_eq!(loaded_pni.serialize(), pni_pair.serialize());
-}
-
-#[tokio::test]
-async fn state_store_sender_certificate_roundtrip() {
-    let (store, _dir) = test_store();
-    assert!(store.sender_certificate().await.unwrap().is_none());
-}
-
-#[tokio::test]
-async fn state_store_clear_registration() {
-    let (mut store, _dir) = test_store();
-
-    store
-        .set_aci_identity_key_pair(IdentityKeyPair::generate(&mut rand::rng()))
-        .await
-        .unwrap();
-
-    let mut ps = store.aci_protocol_store();
-    let keypair = KeyPair::generate(&mut rand::rng());
-    let record = PreKeyRecord::new(PreKeyId::from(1u32), &keypair);
-    ps.save_pre_key(PreKeyId::from(1u32), &record)
-        .await
-        .unwrap();
-
-    store.clear_registration().await.unwrap();
-
-    assert!(store.load_registration_data().await.unwrap().is_none());
-    assert!(ps.get_pre_key(PreKeyId::from(1u32)).await.is_err());
 }
 
 #[tokio::test]
@@ -202,63 +168,7 @@ async fn kyber_pre_key_one_time_mark_used_deletes() {
 }
 
 #[tokio::test]
-async fn kyber_pre_key_last_resort_survives_mark_used() {
-    let (store, _dir) = test_store();
-    let mut ps = store.aci_protocol_store();
-
-    let keypair = KeyPair::generate(&mut rand::rng());
-    let id = KyberPreKeyId::from(1u32);
-    let record = KyberPreKeyRecord::generate(
-        presage::libsignal_service::protocol::kem::KeyType::Kyber1024,
-        id,
-        &keypair.private_key,
-    )
-    .unwrap();
-
-    ps.store_last_resort_kyber_pre_key(id, &record)
-        .await
-        .unwrap();
-    assert!(ps.get_kyber_pre_key(id).await.is_ok());
-
-    let ec_prekey_id = SignedPreKeyId::from(1u32);
-    ps.mark_kyber_pre_key_used(id, ec_prekey_id, &keypair.public_key)
-        .await
-        .unwrap();
-
-    assert!(ps.get_kyber_pre_key(id).await.is_ok());
-}
-
-#[tokio::test]
-async fn kyber_pre_key_last_resort_rejects_replayed_base_key() {
-    let (store, _dir) = test_store();
-    let mut ps = store.aci_protocol_store();
-
-    let keypair = KeyPair::generate(&mut rand::rng());
-    let id = KyberPreKeyId::from(1u32);
-    let record = KyberPreKeyRecord::generate(
-        presage::libsignal_service::protocol::kem::KeyType::Kyber1024,
-        id,
-        &keypair.private_key,
-    )
-    .unwrap();
-
-    ps.store_last_resort_kyber_pre_key(id, &record)
-        .await
-        .unwrap();
-
-    let ec_prekey_id = SignedPreKeyId::from(1u32);
-    ps.mark_kyber_pre_key_used(id, ec_prekey_id, &keypair.public_key)
-        .await
-        .unwrap();
-
-    let replay_result = ps
-        .mark_kyber_pre_key_used(id, ec_prekey_id, &keypair.public_key)
-        .await;
-    assert!(replay_result.is_err());
-}
-
-#[tokio::test]
-async fn kyber_pre_key_last_resort_list() {
+async fn last_resort_kyber_pre_key_should_survive_use_and_block_replay() {
     let (store, _dir) = test_store();
     let mut ps = store.aci_protocol_store();
 
@@ -277,13 +187,22 @@ async fn kyber_pre_key_last_resort_list() {
             .unwrap()
             .is_empty()
     );
-
     ps.store_last_resort_kyber_pre_key(id, &record)
         .await
         .unwrap();
+    assert_eq!(ps.load_last_resort_kyber_pre_keys().await.unwrap().len(), 1);
+    assert!(ps.get_kyber_pre_key(id).await.is_ok());
 
-    let last_resorts = ps.load_last_resort_kyber_pre_keys().await.unwrap();
-    assert_eq!(last_resorts.len(), 1);
+    let ec_prekey_id = SignedPreKeyId::from(1u32);
+    ps.mark_kyber_pre_key_used(id, ec_prekey_id, &keypair.public_key)
+        .await
+        .unwrap();
+    assert!(ps.get_kyber_pre_key(id).await.is_ok());
+    assert!(
+        ps.mark_kyber_pre_key_used(id, ec_prekey_id, &keypair.public_key)
+            .await
+            .is_err()
+    );
 }
 
 #[tokio::test]
@@ -359,15 +278,7 @@ async fn profile_key_store_roundtrip() {
 }
 
 #[tokio::test]
-async fn store_clear_removes_all() {
+async fn store_should_save_classic_and_numberless_registrations_and_clear() {
     let (mut store, _dir) = test_store();
-
-    store
-        .set_aci_identity_key_pair(IdentityKeyPair::generate(&mut rand::rng()))
-        .await
-        .unwrap();
-
-    store.clear().await.unwrap();
-
-    assert!(store.load_registration_data().await.unwrap().is_none());
+    assert_store_registration_lifecycle(&mut store).await;
 }

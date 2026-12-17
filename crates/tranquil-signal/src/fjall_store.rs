@@ -1,6 +1,7 @@
 use std::ops::RangeBounds;
 use std::sync::Arc;
 
+use crate::registration::{RegistrationStateStore, SignalRegistration};
 use async_trait::async_trait;
 use fjall::{Database, Keyspace};
 use presage::{
@@ -238,7 +239,15 @@ impl FjallSignalStore {
     }
 
     pub fn is_linked(&self) -> Result<bool, FjallStoreError> {
-        Ok(self.ks.get(kv_key(b"registration"))?.is_some())
+        Ok(self.load_registration_sync()?.is_some())
+    }
+
+    fn load_registration_sync(&self) -> Result<Option<SignalRegistration>, FjallStoreError> {
+        self.ks
+            .get(kv_key(b"registration"))?
+            .map(|v| serde_json::from_slice(&v))
+            .transpose()
+            .map_err(From::from)
     }
 
     pub fn clear_all(&self) -> Result<(), FjallStoreError> {
@@ -291,15 +300,29 @@ impl Store for FjallSignalStore {
     }
 }
 
+impl RegistrationStateStore for FjallSignalStore {
+    async fn load_registration(&self) -> Result<Option<SignalRegistration>, FjallStoreError> {
+        self.load_registration_sync()
+    }
+
+    async fn save_registration(
+        &mut self,
+        registration: &SignalRegistration,
+    ) -> Result<(), FjallStoreError> {
+        let value = serde_json::to_vec(registration)?;
+        self.ks.insert(kv_key(b"registration"), &value)?;
+        Ok(())
+    }
+}
+
 impl StateStore for FjallSignalStore {
     type StateStoreError = FjallStoreError;
 
     async fn load_registration_data(&self) -> Result<Option<RegistrationData>, FjallStoreError> {
-        self.ks
-            .get(kv_key(b"registration"))?
-            .map(|v| serde_json::from_slice(&v))
-            .transpose()
-            .map_err(From::from)
+        Ok(match self.load_registration_sync()? {
+            Some(reg) => reg.presage_registration()?,
+            None => None,
+        })
     }
 
     async fn save_registration_data(
@@ -312,20 +335,15 @@ impl StateStore for FjallSignalStore {
     }
 
     async fn is_registered(&self) -> bool {
-        self.ks
-            .get(kv_key(b"registration"))
-            .ok()
-            .flatten()
-            .is_some()
+        self.load_registration().await.ok().flatten().is_some()
     }
 
     async fn clear_registration(&mut self) -> Result<(), FjallStoreError> {
-        let protocol_tags: &[u8] = b"SIPGQNB";
+        let tags: &[u8] = b"KSIPGQNB";
         let mut batch = self.db.batch();
-        batch.remove(&self.ks, kv_key(b"registration"));
         self.ks.prefix([]).try_for_each(|guard| {
             let (key, _) = guard.into_inner()?;
-            if key.first().is_some_and(|b| protocol_tags.contains(b)) {
+            if key.first().is_some_and(|b| tags.contains(b)) {
                 batch.remove(&self.ks, key.as_ref());
             }
             Ok::<(), fjall::Error>(())
@@ -833,7 +851,7 @@ impl IdentityKeyStore for FjallProtocolStore {
     async fn get_local_registration_id(&self) -> Result<u32, SignalProtocolError> {
         let data = self
             .store
-            .load_registration_data()
+            .load_registration()
             .await
             .map_err(into_protocol_err)?
             .ok_or_else(|| {
@@ -842,7 +860,10 @@ impl IdentityKeyStore for FjallProtocolStore {
                     "no registration data".into(),
                 )
             })?;
-        Ok(data.registration_id)
+        match self.identity {
+            IdentityType::Aci => Ok(u32::from(data.registration_id)),
+            IdentityType::Pni => data.pni_registration_id(),
+        }
     }
 
     async fn save_identity(

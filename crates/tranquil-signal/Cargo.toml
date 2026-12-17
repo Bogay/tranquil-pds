@@ -11,6 +11,10 @@ fjall-store = ["dep:fjall"]
 presage = { workspace = true }
 tranquil-comms = { workspace = true }
 tranquil-types = { workspace = true }
+serde = { workspace = true }
+base64 = { workspace = true }
+http = { workspace = true }
+rand = "0.9"
 async-trait = { workspace = true }
 chrono = { workspace = true }
 fjall = { version = "3", optional = true }
@@ -25,5 +29,4 @@ uuid = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]
-rand = "0.9"
 tempfile = "3"

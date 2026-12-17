@@ -8,11 +8,13 @@ use presage::libsignal_service::{
         SignedPreKeyRecord, SignedPreKeyStore, Timestamp,
     },
 };
-use presage::store::{ContentsStore, StateStore, Store};
+use presage::store::{ContentsStore, StateStore};
 use sqlx::postgres::PgPoolOptions;
 use uuid::Uuid;
 
 use crate::store::{IdentityType, PgProtocolStore, PgSignalStore};
+
+use crate::registration::assert_store_registration_lifecycle;
 
 async fn test_store() -> Option<PgSignalStore> {
     let url = std::env::var("DATABASE_URL")
@@ -75,36 +77,6 @@ fn protocol_store(store: &PgSignalStore, identity: IdentityType) -> PgProtocolSt
 }
 
 #[tokio::test]
-async fn state_store_registration_empty() {
-    let Some(store) = test_store().await else {
-        return;
-    };
-
-    assert!(store.load_registration_data().await.unwrap().is_none());
-    assert!(!store.is_registered().await);
-}
-
-#[tokio::test]
-async fn state_store_kv_roundtrip() {
-    let Some(store) = test_store().await else {
-        return;
-    };
-
-    let value = b"test-data".to_vec();
-    sqlx::query("INSERT INTO signal_kv (key, value) VALUES ('test_key', $1)")
-        .bind(&value)
-        .execute(&store.db)
-        .await
-        .unwrap();
-
-    let loaded: Vec<u8> = sqlx::query_scalar("SELECT value FROM signal_kv WHERE key = 'test_key'")
-        .fetch_one(&store.db)
-        .await
-        .unwrap();
-    assert_eq!(loaded, value);
-}
-
-#[tokio::test]
 async fn state_store_identity_keypairs() {
     let Some(store) = test_store().await else {
         return;
@@ -124,45 +96,6 @@ async fn state_store_identity_keypairs() {
 
     assert_eq!(loaded_aci.serialize(), aci_pair.serialize());
     assert_eq!(loaded_pni.serialize(), pni_pair.serialize());
-}
-
-#[tokio::test]
-async fn state_store_sender_certificate_roundtrip() {
-    let Some(store) = test_store().await else {
-        return;
-    };
-    assert!(store.sender_certificate().await.unwrap().is_none());
-}
-
-#[tokio::test]
-async fn state_store_clear_registration() {
-    let Some(mut store) = test_store().await else {
-        return;
-    };
-
-    sqlx::query("INSERT INTO signal_kv (key, value) VALUES ('registration', $1)")
-        .bind(b"dummy-data".as_slice())
-        .execute(&store.db)
-        .await
-        .unwrap();
-
-    let mut ps = protocol_store(&store, IdentityType::Aci);
-    let keypair = KeyPair::generate(&mut rand::rng());
-    let record = PreKeyRecord::new(PreKeyId::from(1u32), &keypair);
-    ps.save_pre_key(PreKeyId::from(1u32), &record)
-        .await
-        .unwrap();
-
-    store.clear_registration().await.unwrap();
-
-    let remaining: Option<Vec<u8>> =
-        sqlx::query_scalar("SELECT value FROM signal_kv WHERE key = 'registration'")
-            .fetch_optional(&store.db)
-            .await
-            .unwrap();
-    assert!(remaining.is_none());
-
-    assert!(ps.get_pre_key(PreKeyId::from(1u32)).await.is_err());
 }
 
 #[tokio::test]
@@ -303,67 +236,7 @@ async fn kyber_pre_key_one_time_mark_used_deletes() {
 }
 
 #[tokio::test]
-async fn kyber_pre_key_last_resort_survives_mark_used() {
-    let Some(store) = test_store().await else {
-        return;
-    };
-    let mut ps = protocol_store(&store, IdentityType::Aci);
-
-    let keypair = KeyPair::generate(&mut rand::rng());
-    let id = KyberPreKeyId::from(1u32);
-    let record = KyberPreKeyRecord::generate(
-        presage::libsignal_service::protocol::kem::KeyType::Kyber1024,
-        id,
-        &keypair.private_key,
-    )
-    .unwrap();
-
-    ps.store_last_resort_kyber_pre_key(id, &record)
-        .await
-        .unwrap();
-    assert!(ps.get_kyber_pre_key(id).await.is_ok());
-
-    let ec_prekey_id = SignedPreKeyId::from(1u32);
-    ps.mark_kyber_pre_key_used(id, ec_prekey_id, &keypair.public_key)
-        .await
-        .unwrap();
-
-    assert!(ps.get_kyber_pre_key(id).await.is_ok());
-}
-
-#[tokio::test]
-async fn kyber_pre_key_last_resort_rejects_replayed_base_key() {
-    let Some(store) = test_store().await else {
-        return;
-    };
-    let mut ps = protocol_store(&store, IdentityType::Aci);
-
-    let keypair = KeyPair::generate(&mut rand::rng());
-    let id = KyberPreKeyId::from(1u32);
-    let record = KyberPreKeyRecord::generate(
-        presage::libsignal_service::protocol::kem::KeyType::Kyber1024,
-        id,
-        &keypair.private_key,
-    )
-    .unwrap();
-
-    ps.store_last_resort_kyber_pre_key(id, &record)
-        .await
-        .unwrap();
-
-    let ec_prekey_id = SignedPreKeyId::from(1u32);
-    ps.mark_kyber_pre_key_used(id, ec_prekey_id, &keypair.public_key)
-        .await
-        .unwrap();
-
-    let replay_result = ps
-        .mark_kyber_pre_key_used(id, ec_prekey_id, &keypair.public_key)
-        .await;
-    assert!(replay_result.is_err());
-}
-
-#[tokio::test]
-async fn kyber_pre_key_last_resort_list() {
+async fn last_resort_kyber_pre_key_should_survive_use_and_block_replay() {
     let Some(store) = test_store().await else {
         return;
     };
@@ -384,13 +257,22 @@ async fn kyber_pre_key_last_resort_list() {
             .unwrap()
             .is_empty()
     );
-
     ps.store_last_resort_kyber_pre_key(id, &record)
         .await
         .unwrap();
+    assert_eq!(ps.load_last_resort_kyber_pre_keys().await.unwrap().len(), 1);
+    assert!(ps.get_kyber_pre_key(id).await.is_ok());
 
-    let last_resorts = ps.load_last_resort_kyber_pre_keys().await.unwrap();
-    assert_eq!(last_resorts.len(), 1);
+    let ec_prekey_id = SignedPreKeyId::from(1u32);
+    ps.mark_kyber_pre_key_used(id, ec_prekey_id, &keypair.public_key)
+        .await
+        .unwrap();
+    assert!(ps.get_kyber_pre_key(id).await.is_ok());
+    assert!(
+        ps.mark_kyber_pre_key_used(id, ec_prekey_id, &keypair.public_key)
+            .await
+            .is_err()
+    );
 }
 
 #[tokio::test]
@@ -485,27 +367,9 @@ async fn client_from_pool_returns_none_without_registration() {
 }
 
 #[tokio::test]
-async fn store_clear_removes_kv() {
+async fn store_should_save_classic_and_numberless_registrations_and_clear() {
     let Some(mut store) = test_store().await else {
         return;
     };
-
-    store
-        .set_aci_identity_key_pair(IdentityKeyPair::generate(&mut rand::rng()))
-        .await
-        .unwrap();
-
-    sqlx::query("INSERT INTO signal_kv (key, value) VALUES ('registration', $1)")
-        .bind(b"dummy".as_slice())
-        .execute(&store.db)
-        .await
-        .unwrap();
-
-    store.clear().await.unwrap();
-
-    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM signal_kv")
-        .fetch_one(&store.db)
-        .await
-        .unwrap();
-    assert_eq!(count, 0);
+    assert_store_registration_lifecycle(&mut store).await;
 }
