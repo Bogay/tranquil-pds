@@ -1333,4 +1333,11 @@ async fn test_consent_is_bound_to_the_browser_that_signed_in() {
     assert_eq!(same_browser.status(), StatusCode::OK);
     let body: Value = same_browser.json().await.unwrap();
     assert!(body["redirect_uri"].as_str().unwrap().contains("code="));
+
+    let replay = consent(http_client.clone()).await;
+    assert_eq!(
+        replay.status(),
+        StatusCode::FORBIDDEN,
+        "A request that already has a code shouldn't hand out another"
+    );
 }

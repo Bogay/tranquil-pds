@@ -397,6 +397,13 @@ pub async fn consent_post(
     {
         return other_browser_error();
     }
+    if request_data.code.is_some() {
+        return json_error(
+            StatusCode::FORBIDDEN,
+            "access_denied",
+            "This request was already authorized",
+        );
+    }
     let flow_with_user = match AuthFlow::from_request_data(request_data.clone()) {
         Ok(flow) => match flow.require_user() {
             Ok(u) => u,
@@ -579,6 +586,13 @@ pub async fn authorize_renew(
             StatusCode::BAD_REQUEST,
             "invalid_request",
             "Authorization request not yet authenticated",
+        );
+    }
+    if request_data.code.is_some() {
+        return json_error(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            "This request was already authorized",
         );
     }
 
