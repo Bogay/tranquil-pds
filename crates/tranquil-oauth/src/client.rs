@@ -322,7 +322,7 @@ impl ClientMetadataCache {
         metadata
             .redirect_uris
             .iter()
-            .try_for_each(|uri| self.validate_redirect_uri_format(uri))?;
+            .try_for_each(|uri| self.validate_redirect_uri_format(metadata, uri))?;
         if !metadata.grant_types.is_empty()
             && !metadata
                 .grant_types
@@ -359,7 +359,11 @@ impl ClientMetadataCache {
         ))
     }
 
-    fn validate_redirect_uri_format(&self, uri: &str) -> Result<(), OAuthError> {
+    fn validate_redirect_uri_format(
+        &self,
+        metadata: &ClientMetadata,
+        uri: &str,
+    ) -> Result<(), OAuthError> {
         if uri.contains('#') {
             return Err(OAuthError::InvalidClient(
                 "redirect_uri must not contain a fragment".to_string(),
@@ -374,25 +378,8 @@ impl ClientMetadataCache {
                     "http redirect_uri only allowed for localhost".to_string(),
                 ));
             }
-        } else if scheme == "https" {
-        } else if scheme.chars().all(|c| {
-            c.is_ascii_lowercase() || c.is_ascii_digit() || c == '+' || c == '.' || c == '-'
-        }) {
-            if !scheme
-                .chars()
-                .next()
-                .is_some_and(|c| c.is_ascii_lowercase())
-            {
-                return Err(OAuthError::InvalidClient(format!(
-                    "Invalid redirect_uri scheme: {}",
-                    scheme
-                )));
-            }
-        } else {
-            return Err(OAuthError::InvalidClient(format!(
-                "Invalid redirect_uri scheme: {}",
-                scheme
-            )));
+        } else if scheme != "https" {
+            validate_private_use_redirect_uri(metadata, &parsed)?;
         }
         Ok(())
     }
@@ -418,6 +405,48 @@ fn redirect_uri_matches(registered: &str, requested: &str) -> bool {
         && registered.port().is_none()
         && requested.set_port(None).is_ok()
         && registered == requested
+}
+
+// RFC 8252 section 7.1 wants private-use schemes to be a domain name the app controls, in
+// reverse order, followed by a single slash. The atproto OAuth spec narrows that to the
+// client_id hostname, and only native clients redirect to anything but a web URL. A scheme
+// without a dot is never one of these, which also keeps out the schemes a browser would act
+// on, like `javascript` or `data`.
+fn validate_private_use_redirect_uri(
+    metadata: &ClientMetadata,
+    uri: &reqwest::Url,
+) -> Result<(), OAuthError> {
+    let scheme = uri.scheme();
+    if !scheme.contains('.') {
+        return Err(OAuthError::InvalidClient(format!(
+            "Invalid redirect_uri scheme: {}",
+            scheme
+        )));
+    }
+    if metadata.application_type.as_deref() != Some("native") {
+        return Err(OAuthError::InvalidClient(
+            "private-use redirect_uri schemes are only allowed for native clients".to_string(),
+        ));
+    }
+    let expected_scheme = reqwest::Url::parse(&metadata.client_id)
+        .ok()
+        .and_then(|client_id| client_id.host_str().map(reverse_domain));
+    if expected_scheme.as_deref() != Some(scheme) {
+        return Err(OAuthError::InvalidClient(
+            "private-use redirect_uri scheme must be the client_id hostname in reverse-domain order"
+                .to_string(),
+        ));
+    }
+    if uri.has_authority() || !uri.path().starts_with('/') {
+        return Err(OAuthError::InvalidClient(
+            "private-use redirect_uri must have a single slash after the scheme".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn reverse_domain(domain: &str) -> String {
+    domain.split('.').rev().collect::<Vec<_>>().join(".")
 }
 
 impl ClientMetadata {
@@ -805,6 +834,48 @@ fn jwks_has_key(jwks: &serde_json::Value, jkt: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn private_use_redirect(application_type: Option<&str>, uri: &str) -> Result<(), OAuthError> {
+        let metadata = ClientMetadata {
+            client_id: ClientId::new("https://app.example.com/client-metadata.json"),
+            application_type: application_type.map(str::to_owned),
+            ..ClientMetadata::default()
+        };
+        validate_private_use_redirect_uri(&metadata, &reqwest::Url::parse(uri).unwrap())
+    }
+
+    #[test]
+    fn private_use_redirect_matches_the_client_id_hostname_reversed() {
+        assert!(private_use_redirect(Some("native"), "com.example.app:/callback").is_ok());
+        assert!(private_use_redirect(Some("native"), "COM.example.app:/callback").is_ok());
+        assert!(private_use_redirect(Some("native"), "com.example.other:/callback").is_err());
+        assert!(private_use_redirect(Some("native"), "app.example.com:/callback").is_err());
+    }
+
+    #[test]
+    fn private_use_redirect_is_for_native_clients_only() {
+        assert!(private_use_redirect(Some("web"), "com.example.app:/callback").is_err());
+        assert!(private_use_redirect(None, "com.example.app:/callback").is_err());
+    }
+
+    #[test]
+    fn private_use_redirect_has_a_single_slash_after_the_scheme() {
+        assert!(private_use_redirect(Some("native"), "com.example.app://callback").is_err());
+        assert!(private_use_redirect(Some("native"), "com.example.app:///callback").is_err());
+        assert!(private_use_redirect(Some("native"), "com.example.app:callback").is_err());
+    }
+
+    #[test]
+    fn dotless_schemes_are_never_private_use_redirects() {
+        [
+            "javascript:alert(1)//",
+            "data:text/html,x",
+            "vbscript:x",
+            "myapp:/callback",
+        ]
+        .iter()
+        .for_each(|uri| assert!(private_use_redirect(Some("native"), uri).is_err(), "{uri}"));
+    }
 
     #[test]
     fn loopback_redirect_matches_any_port() {
