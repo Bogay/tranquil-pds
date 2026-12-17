@@ -74,24 +74,9 @@ pub async fn reauth_password(
         .log_db_err("fetching password hash")?
         .ok_or(ApiError::AccountNotFound)?;
 
-    let password_valid = tranquil_pds::auth::verify_password(&input.password, &password_hash);
-
-    if !password_valid {
-        let app_password_hashes = state
-            .repos
-            .session
-            .get_app_password_hashes_by_did(&auth.did)
-            .await
-            .unwrap_or_default();
-
-        let app_password_valid = app_password_hashes.iter().fold(false, |acc, h| {
-            acc | tranquil_pds::auth::verify_password(&input.password, h)
-        });
-
-        if !app_password_valid {
-            warn!(did = %&auth.did, "Re-auth failed: invalid password");
-            return Err(ApiError::InvalidPassword("Password is incorrect".into()));
-        }
+    if !tranquil_pds::auth::verify_password(&input.password, &password_hash) {
+        warn!(did = %&auth.did, "Re-auth failed: invalid password");
+        return Err(ApiError::InvalidPassword("Password is incorrect".into()));
     }
 
     let reauthed_at = update_last_reauth_cached(&*state.repos.session, &state.cache, &auth.did)

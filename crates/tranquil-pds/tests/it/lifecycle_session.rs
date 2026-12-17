@@ -944,3 +944,44 @@ async fn test_confirm_signup_rejects_already_verified_account() {
     let replay_body: Value = replay.json().await.unwrap();
     assert!(replay_body.get("accessJwt").is_none());
 }
+
+#[tokio::test]
+async fn test_reauth_password_rejects_app_password() {
+    let client = client();
+    let base = base_url().await;
+    let (jwt, _did) = create_account_and_login(&client).await;
+    let create_res = client
+        .post(format!(
+            "{}/xrpc/com.atproto.server.createAppPassword",
+            base
+        ))
+        .bearer_auth(&jwt)
+        .json(&json!({ "name": "Reauth App" }))
+        .send()
+        .await
+        .expect("Failed to create app password");
+    assert_eq!(create_res.status(), StatusCode::OK);
+    let app_pass: Value = create_res.json().await.unwrap();
+    let app_password = app_pass["password"].as_str().unwrap().to_string();
+
+    let reauth = |password: String| {
+        let client = client.clone();
+        let jwt = jwt.clone();
+        async move {
+            client
+                .post(format!("{}/xrpc/_account.reauthPassword", base))
+                .bearer_auth(&jwt)
+                .json(&json!({ "password": password }))
+                .send()
+                .await
+                .expect("Failed to send reauth request")
+                .status()
+        }
+    };
+    assert_eq!(
+        reauth(app_password).await,
+        StatusCode::UNAUTHORIZED,
+        "An app password shouldn't be accepted for re-auth"
+    );
+    assert_eq!(reauth("Testpass123!".to_string()).await, StatusCode::OK);
+}
