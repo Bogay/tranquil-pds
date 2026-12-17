@@ -896,3 +896,51 @@ async fn test_app_password_default_can_still_write() {
         .unwrap();
     assert_eq!(put_preferences.status(), StatusCode::OK);
 }
+
+#[tokio::test]
+async fn test_confirm_signup_rejects_already_verified_account() {
+    let client = client();
+    let base = base_url().await;
+    let ts = chrono::Utc::now().timestamp_millis();
+    let res = client
+        .post(format!("{}/xrpc/com.atproto.server.createAccount", base))
+        .json(&json!({
+            "handle": format!("confirm-replay-{}.test", ts),
+            "email": format!("confirm-replay-{}@test.com", ts),
+            "password": "Testpass123!"
+        }))
+        .send()
+        .await
+        .expect("Failed to create account");
+    assert_eq!(res.status(), StatusCode::OK);
+    let body: Value = res.json().await.unwrap();
+    let did = body["did"].as_str().unwrap().to_string();
+
+    let code = newest_comms_token(
+        &did,
+        tranquil_db_traits::CommsMessageType::EmailVerification,
+    )
+    .await;
+    let confirm = || {
+        let client = client.clone();
+        let payload = json!({ "did": did, "verificationCode": code });
+        async move {
+            client
+                .post(format!("{}/xrpc/com.atproto.server.confirmSignup", base))
+                .json(&payload)
+                .send()
+                .await
+                .expect("confirmSignup request failed")
+        }
+    };
+    assert_eq!(confirm().await.status(), StatusCode::OK);
+
+    let replay = confirm().await;
+    assert_eq!(
+        replay.status(),
+        StatusCode::BAD_REQUEST,
+        "A signup code shouldn't issue sessions for an account that's already verified"
+    );
+    let replay_body: Value = replay.json().await.unwrap();
+    assert!(replay_body.get("accessJwt").is_none());
+}

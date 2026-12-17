@@ -12,7 +12,7 @@ use tranquil_accounts::verification::{
     auto_resend_verification, resend_signup_verification, verification_blocks_login,
 };
 use tranquil_db_traits::SessionId;
-use tranquil_pds::api::error::ApiError;
+use tranquil_pds::api::error::{ApiError, DbResultExt};
 use tranquil_pds::api::{EmptyResponse, SuccessResponse};
 use tranquil_pds::auth::{Active, Auth, NormalizedLoginIdentifier, Permissive};
 use tranquil_pds::oauth::scopes::{AccountAction, AccountAttr, Scope};
@@ -873,6 +873,20 @@ pub async fn confirm_signup(
             return Err(ApiError::InternalError(None));
         }
     };
+
+    let already_verified = state
+        .repos
+        .user
+        .get_resend_verification_by_did(&input.did)
+        .await
+        .log_db_err("checking verification status for confirm_signup")?
+        .is_none_or(|status| status.channel_verification.has_any_verified());
+    if already_verified {
+        warn!(did = %input.did, "confirm_signup called for an already verified account");
+        return Err(ApiError::InvalidRequest(
+            "Account is already verified".into(),
+        ));
+    }
 
     let Some(id) = row.channel_identifier() else {
         warn!(
