@@ -94,6 +94,7 @@ pub struct OAuthSessionListItem {
     pub created_at: DateTime<Utc>,
     pub expires_at: DateTime<Utc>,
     pub client_id: ClientId,
+    pub scope: Option<ScopeSet>,
 }
 
 #[derive(Debug, Clone)]

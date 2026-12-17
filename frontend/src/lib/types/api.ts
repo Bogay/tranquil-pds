@@ -285,6 +285,7 @@ export interface SessionInfo {
   createdAt: ISODateString;
   expiresAt: ISODateString;
   isCurrent: boolean;
+  scopes: string[] | null;
 }
 
 export interface ListSessionsResponse {

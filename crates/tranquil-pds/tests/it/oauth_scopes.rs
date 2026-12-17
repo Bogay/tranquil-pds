@@ -1198,3 +1198,35 @@ async fn test_rpc_scope_with_bare_did_is_refused_for_proxied_call() {
         res.text().await
     );
 }
+
+#[tokio::test]
+async fn test_list_sessions_returns_the_scopes_an_oauth_session_was_granted() {
+    let url = base_url().await;
+    let http_client = client();
+    let (session, _mock) = create_user_and_oauth_session_with_scope(
+        "scope-list",
+        "https://example.com/callback",
+        "atproto account:session?action=manage",
+    )
+    .await;
+
+    let res = http_client
+        .get(format!("{}/xrpc/_account.listSessions", url))
+        .bearer_auth(&session.access_token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body: Value = res.json().await.unwrap();
+    let oauth_session = body["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["sessionType"] == json!("oauth"))
+        .expect("the OAuth session should be listed");
+
+    assert_eq!(
+        oauth_session["scopes"],
+        json!(["atproto", "account:session?action=manage"])
+    );
+}

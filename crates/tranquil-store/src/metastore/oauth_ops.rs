@@ -132,15 +132,7 @@ impl OAuthOps {
             details: None,
             code: None,
             current_refresh_token: refresh_token,
-            scope: (!v.scope.is_empty())
-                .then(|| {
-                    tranquil_scopes::ScopeSet::parse(&v.scope)
-                        .map(|(scopes, _)| scopes)
-                        .map_err(|_| {
-                            MetastoreError::CorruptData("oauth token scopes without atproto")
-                        })
-                })
-                .transpose()?,
+            scope: parse_stored_token_scope(&v.scope)?,
             controller_did: v
                 .controller_did
                 .as_ref()
@@ -1581,17 +1573,22 @@ impl OAuthOps {
         let now_ms = Utc::now().timestamp_millis();
         let tokens = self.collect_tokens_for_did(user_hash)?;
 
-        Ok(tokens
+        tokens
             .iter()
             .filter(|t| t.expires_at_ms > now_ms)
-            .map(|t| OAuthSessionListItem {
-                id: TokenFamilyId::new(t.family_id),
-                token_id: TokenId::new(t.token_id.clone()),
-                created_at: DateTime::from_timestamp_millis(t.created_at_ms).unwrap_or_default(),
-                expires_at: DateTime::from_timestamp_millis(t.expires_at_ms).unwrap_or_default(),
-                client_id: ClientId::new(t.client_id.clone()),
+            .map(|t| {
+                Ok(OAuthSessionListItem {
+                    id: TokenFamilyId::new(t.family_id),
+                    token_id: TokenId::new(t.token_id.clone()),
+                    created_at: DateTime::from_timestamp_millis(t.created_at_ms)
+                        .unwrap_or_default(),
+                    expires_at: DateTime::from_timestamp_millis(t.expires_at_ms)
+                        .unwrap_or_default(),
+                    client_id: ClientId::new(t.client_id.clone()),
+                    scope: parse_stored_token_scope(&t.scope)?,
+                })
             })
-            .collect())
+            .collect()
     }
 
     pub fn delete_session_by_id(
@@ -1679,6 +1676,18 @@ fn default_parameters(client_id: &str) -> tranquil_oauth::AuthorizationRequestPa
         prompt: None,
         extra: None,
     }
+}
+
+fn parse_stored_token_scope(
+    scope: &str,
+) -> Result<Option<tranquil_scopes::ScopeSet>, MetastoreError> {
+    (!scope.is_empty())
+        .then(|| {
+            tranquil_scopes::ScopeSet::parse(scope)
+                .map(|(scopes, _)| scopes)
+                .map_err(|_| MetastoreError::CorruptData("oauth token scopes without atproto"))
+        })
+        .transpose()
 }
 
 fn parse_stored_scope_preferences(

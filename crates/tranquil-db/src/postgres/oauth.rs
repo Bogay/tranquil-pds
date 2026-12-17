@@ -1267,7 +1267,7 @@ impl OAuthRepository for PostgresOAuthRepository {
     async fn list_sessions_by_did(&self, did: &Did) -> Result<Vec<OAuthSessionListItem>, DbError> {
         let rows = sqlx::query!(
             r#"
-            SELECT id, token_id, created_at, expires_at, client_id
+            SELECT id, token_id, created_at, expires_at, client_id, scope
             FROM oauth_token
             WHERE did = $1 AND expires_at > NOW()
             ORDER BY created_at DESC
@@ -1278,16 +1278,18 @@ impl OAuthRepository for PostgresOAuthRepository {
         .await
         .map_err(map_sqlx_error)?;
 
-        Ok(rows
-            .into_iter()
-            .map(|r| OAuthSessionListItem {
-                id: TokenFamilyId::new(r.id),
-                token_id: TokenId::from(r.token_id),
-                created_at: r.created_at,
-                expires_at: r.expires_at,
-                client_id: ClientId::from(r.client_id),
+        rows.into_iter()
+            .map(|r| {
+                Ok(OAuthSessionListItem {
+                    id: TokenFamilyId::new(r.id),
+                    token_id: TokenId::from(r.token_id),
+                    created_at: r.created_at,
+                    expires_at: r.expires_at,
+                    client_id: ClientId::from(r.client_id),
+                    scope: scope_set(r.scope, col::OAUTH_TOKEN_SCOPE)?,
+                })
             })
-            .collect())
+            .collect()
     }
 
     async fn delete_session_by_id(

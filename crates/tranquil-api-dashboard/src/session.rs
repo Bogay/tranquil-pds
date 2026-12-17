@@ -27,6 +27,7 @@ pub struct SessionInfo {
     pub created_at: String,
     pub expires_at: String,
     pub is_current: bool,
+    pub scopes: Option<Vec<String>>,
 }
 
 #[derive(Serialize)]
@@ -63,6 +64,7 @@ pub async fn list_sessions(
         created_at: row.created_at.to_rfc3339(),
         expires_at: row.refresh_expires_at.to_rfc3339(),
         is_current: current_jti.as_ref() == Some(&row.access_jti),
+        scopes: None,
     });
 
     let current_oauth_jti = current_jti.as_deref().filter(|_| auth.is_oauth());
@@ -87,6 +89,9 @@ pub(crate) fn oauth_session_info(
         created_at: row.created_at.to_rfc3339(),
         expires_at: row.expires_at.to_rfc3339(),
         is_current: current_oauth_jti == Some(row.token_id.as_str()),
+        scopes: row
+            .scope
+            .map(|scope| scope.iter().map(ToString::to_string).collect()),
     }
 }
 
