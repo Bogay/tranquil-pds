@@ -1230,3 +1230,107 @@ async fn test_list_sessions_returns_the_scopes_an_oauth_session_was_granted() {
         json!(["atproto", "account:session?action=manage"])
     );
 }
+
+#[tokio::test]
+async fn test_consent_is_bound_to_the_browser_that_signed_in() {
+    let url = base_url().await;
+    let http_client = client();
+
+    let suffix = &uuid::Uuid::new_v4().simple().to_string()[..8];
+    let handle = format!("cb{}", suffix);
+    let email = format!("cb{}@example.com", suffix);
+    let password = "ConsentBound123!";
+    let redirect_uri = "https://consent-bound.example.com/callback";
+
+    let create_res = http_client
+        .post(format!("{}/xrpc/com.atproto.server.createAccount", url))
+        .json(&json!({
+            "handle": handle,
+            "email": email,
+            "password": password
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(create_res.status(), StatusCode::OK);
+    let account: Value = create_res.json().await.unwrap();
+    let _ = verify_new_account(&http_client, account["did"].as_str().unwrap()).await;
+
+    let mock_client = setup_mock_client_metadata(redirect_uri).await;
+    let client_id = mock_client.uri();
+    let (_, code_challenge) = generate_pkce();
+
+    let par_res = http_client
+        .post(format!("{}/oauth/par", url))
+        .form(&[
+            ("response_type", "code"),
+            ("client_id", &client_id),
+            ("redirect_uri", redirect_uri),
+            ("code_challenge", &code_challenge),
+            ("code_challenge_method", "S256"),
+            ("scope", "atproto"),
+        ])
+        .send()
+        .await
+        .unwrap();
+    let par_body: Value = par_res.json().await.unwrap();
+    let request_uri = par_body["request_uri"].as_str().unwrap();
+
+    let auth_res = http_client
+        .post(format!("{}/oauth/authorize", url))
+        .header("Accept", "application/json")
+        .json(&json!({
+            "request_uri": request_uri,
+            "username": &handle,
+            "password": password,
+            "remember_device": false
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(auth_res.status(), StatusCode::OK, "Auth should succeed");
+
+    let consent = |browser: reqwest::Client| async move {
+        browser
+            .post(format!("{}/oauth/authorize/consent", url))
+            .json(&json!({
+                "request_uri": request_uri,
+                "approved_scopes": ["atproto"],
+                "remember": false
+            }))
+            .send()
+            .await
+            .unwrap()
+    };
+
+    let no_cookie = consent(reqwest::Client::new()).await;
+    assert_eq!(
+        no_cookie.status(),
+        StatusCode::FORBIDDEN,
+        "Knowing the request_uri shouldn't be enough to approve someone else's sign-in"
+    );
+    assert!(
+        no_cookie
+            .headers()
+            .get_all("set-cookie")
+            .iter()
+            .filter_map(|value| value.to_str().ok())
+            .any(|cookie| cookie.starts_with("oauth_browser=")),
+        "A browser without a cookie should be handed one"
+    );
+    let other_browser = consent(crate::common::other_browser_client()).await;
+    assert_eq!(other_browser.status(), StatusCode::FORBIDDEN);
+
+    let consent_get = crate::common::other_browser_client()
+        .get(format!("{}/oauth/authorize/consent", url))
+        .query(&[("request_uri", request_uri)])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(consent_get.status(), StatusCode::FORBIDDEN);
+
+    let same_browser = consent(http_client.clone()).await;
+    assert_eq!(same_browser.status(), StatusCode::OK);
+    let body: Value = same_browser.json().await.unwrap();
+    assert!(body["redirect_uri"].as_str().unwrap().contains("code="));
+}

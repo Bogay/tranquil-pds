@@ -7,7 +7,7 @@ use sqlx::postgres::PgPoolOptions;
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::{Arc, LazyLock, OnceLock, RwLock};
 #[allow(unused_imports)]
 use std::time::Duration;
 use tokio::net::TcpListener;
@@ -121,10 +121,58 @@ fn cleanup() {
         .output();
 }
 
+// The authorization pages tie a sign-in to the browser that performed it. Every client a test
+// builds stands for the same browser unless it asks to be a different one.
+static BROWSER_COOKIE: LazyLock<String> = LazyLock::new(new_browser_cookie);
+
+fn new_browser_cookie() -> String {
+    format!("oauth_browser={}", uuid::Uuid::new_v4().simple())
+}
+
+fn cookie_headers(cookie: &str) -> reqwest::header::HeaderMap {
+    [(
+        reqwest::header::COOKIE,
+        reqwest::header::HeaderValue::from_str(cookie)
+            .expect("A browser cookie is a valid header value"),
+    )]
+    .into_iter()
+    .collect()
+}
+
+#[allow(dead_code)]
+pub fn browser_cookie() -> &'static str {
+    BROWSER_COOKIE.as_str()
+}
+
+#[allow(dead_code)]
+pub fn browser_headers() -> reqwest::header::HeaderMap {
+    cookie_headers(browser_cookie())
+}
+
+// A browser only sends that cookie to the authorization pages, so tests of anything that
+// looks at cookies elsewhere shouldn't carry it.
+#[allow(dead_code)]
+pub fn cookieless_client() -> Client {
+    Client::builder()
+        .timeout(Duration::from_secs(120))
+        .build()
+        .expect("Failed to build HTTP client")
+}
+
+#[allow(dead_code)]
+pub fn other_browser_client() -> Client {
+    Client::builder()
+        .timeout(Duration::from_secs(120))
+        .default_headers(cookie_headers(&new_browser_cookie()))
+        .build()
+        .expect("Failed to build HTTP client")
+}
+
 #[allow(dead_code)]
 pub fn client() -> Client {
     Client::builder()
         .timeout(Duration::from_secs(120))
+        .default_headers(browser_headers())
         .build()
         .expect("Failed to build HTTP client")
 }

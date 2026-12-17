@@ -1676,6 +1676,7 @@ async fn sso_login_follow(request_uri: &str, subject: &str) -> reqwest::Response
     let no_redirect = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .danger_accept_invalid_certs(true)
+        .default_headers(crate::common::browser_headers())
         .build()
         .unwrap();
     let authorize_res = no_redirect.get(&authorize_url).send().await.unwrap();
@@ -1927,7 +1928,10 @@ async fn select_account(
         .post(format!("{}/oauth/authorize/select", base_url().await))
         .json(&json!({ "request_uri": request_uri, "did": did }));
     let req = match device_cookie {
-        Some(cookie) => req.header("cookie", cookie),
+        Some(cookie) => req.header(
+            "cookie",
+            format!("{}; {}", cookie, crate::common::browser_cookie()),
+        ),
         None => req,
     };
     req.send().await.unwrap()

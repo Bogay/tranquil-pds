@@ -5,6 +5,10 @@ use serde_json::json;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
+fn client() -> reqwest::Client {
+    cookieless_client()
+}
+
 fn header_of(res: &Response, name: header::HeaderName) -> Option<&str> {
     res.headers().get(name).and_then(|v| v.to_str().ok())
 }

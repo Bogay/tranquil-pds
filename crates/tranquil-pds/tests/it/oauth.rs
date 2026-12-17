@@ -10,6 +10,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 fn no_redirect_client() -> reqwest::Client {
     reqwest::Client::builder()
         .redirect(redirect::Policy::none())
+        .default_headers(crate::common::browser_headers())
         .build()
         .unwrap()
 }
