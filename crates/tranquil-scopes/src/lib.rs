@@ -18,7 +18,8 @@ pub use error::{InsufficientScope, MissingAtproto, ParseFailure, ScopeParseError
 pub use scope::{
     Accept, AccountAction, AccountAttr, AccountScope, Audience, BlobScope, Collection,
     IdentityAttr, IdentityScope, IncludeScope, Lxm, RepoAction, RepoScope, RpcScope, Scope,
-    ScopeDisplay, ScopeLine, Transition,
+    ScopeDisplay, ScopeLine, ScopeSkey, ScopeSpaceType, SpaceAction, SpaceAuthority,
+    SpaceManageAction, SpaceScope, Transition,
 };
 pub use scope_set::{Authority, ResolvedScopeSet, ScopeSet};
 pub use set::NonEmptySet;

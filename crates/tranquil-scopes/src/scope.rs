@@ -2,7 +2,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
-use tranquil_types::{DidRef, Nsid};
+use tranquil_types::{Did, DidRef, Nsid, Skey, SpaceType};
 
 use crate::error::{ParseFailure, ScopeParseError};
 use crate::set::NonEmptySet;
@@ -440,6 +440,183 @@ impl IncludeScope {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ScopeSpaceType {
+    Any,
+    Type(SpaceType),
+}
+
+impl ScopeSpaceType {
+    fn parse_str(s: &str) -> Option<Self> {
+        match s {
+            "*" => Some(Self::Any),
+            stype => SpaceType::new(stype).ok().map(Self::Type),
+        }
+    }
+
+    fn as_str(&self) -> &str {
+        match self {
+            Self::Any => "*",
+            Self::Type(stype) => stype.as_str(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SpaceAuthority {
+    Any,
+    GrantingUser,
+    Did(Did),
+}
+
+impl SpaceAuthority {
+    fn parse_str(s: &str) -> Option<Self> {
+        match s {
+            "*" => Some(Self::Any),
+            "self" => Some(Self::GrantingUser),
+            did => Did::new(did).ok().map(Self::Did),
+        }
+    }
+
+    fn as_str(&self) -> &str {
+        match self {
+            Self::Any => "*",
+            Self::GrantingUser => "self",
+            Self::Did(did) => did.as_str(),
+        }
+    }
+
+    fn defaults() -> Self {
+        Self::GrantingUser
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ScopeSkey {
+    Any,
+    Skey(Skey),
+}
+
+impl ScopeSkey {
+    fn parse_str(s: &str) -> Option<Self> {
+        match s {
+            "*" => Some(Self::Any),
+            skey => Skey::new(skey).ok().map(Self::Skey),
+        }
+    }
+
+    fn as_str(&self) -> &str {
+        match self {
+            Self::Any => "*",
+            Self::Skey(skey) => skey.as_str(),
+        }
+    }
+
+    fn defaults() -> Self {
+        Self::Any
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SpaceAction {
+    ReadSelf,
+    Read,
+    Create,
+    Update,
+    Delete,
+}
+
+impl SpaceAction {
+    fn parse_str(s: &str) -> Option<Self> {
+        match s {
+            "read_self" => Some(Self::ReadSelf),
+            "read" => Some(Self::Read),
+            "create" => Some(Self::Create),
+            "update" => Some(Self::Update),
+            "delete" => Some(Self::Delete),
+            _ => None,
+        }
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            Self::ReadSelf => "read_self",
+            Self::Read => "read",
+            Self::Create => "create",
+            Self::Update => "update",
+            Self::Delete => "delete",
+        }
+    }
+
+    fn defaults() -> NonEmptySet<Self> {
+        NonEmptySet::of(Self::Read)
+            .with(Self::Create)
+            .with(Self::Update)
+            .with(Self::Delete)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SpaceManageAction {
+    Create,
+    Update,
+    Delete,
+}
+
+impl SpaceManageAction {
+    fn parse_str(s: &str) -> Option<Self> {
+        match s {
+            "create" => Some(Self::Create),
+            "update" => Some(Self::Update),
+            "delete" => Some(Self::Delete),
+            _ => None,
+        }
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            Self::Create => "create",
+            Self::Update => "update",
+            Self::Delete => "delete",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SpaceScope {
+    space_type: ScopeSpaceType,
+    authority: SpaceAuthority,
+    skey: ScopeSkey,
+    collections: Option<NonEmptySet<Collection>>,
+    actions: NonEmptySet<SpaceAction>,
+    manage_actions: Option<NonEmptySet<SpaceManageAction>>,
+}
+
+impl SpaceScope {
+    pub fn new(
+        space_type: ScopeSpaceType,
+        authority: SpaceAuthority,
+        skey: ScopeSkey,
+        collections: Option<NonEmptySet<Collection>>,
+        actions: NonEmptySet<SpaceAction>,
+        manage_actions: Option<NonEmptySet<SpaceManageAction>>,
+    ) -> Self {
+        let collections =
+            collections.map(|collections| match collections.contains(&Collection::Any) {
+                true => NonEmptySet::of(Collection::Any),
+                false => collections,
+            });
+        Self {
+            space_type,
+            authority,
+            skey,
+            collections,
+            actions,
+            manage_actions,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Scope {
     Atproto,
     Transition(Transition),
@@ -449,6 +626,7 @@ pub enum Scope {
     Account(AccountScope),
     Identity(IdentityScope),
     Include(IncludeScope),
+    Space(Box<SpaceScope>),
 }
 
 impl Scope {
@@ -578,6 +756,44 @@ fn parse_scope(text: &str) -> Result<Scope, ParseFailure> {
                 .transpose()?;
             Scope::Include(IncludeScope::new(nsid, aud))
         }
+        "space" => {
+            let space_type = parse_value(
+                syntax.single("spaceType")?,
+                "spaceType",
+                ScopeSpaceType::parse_str,
+            )?;
+            let authority = match syntax.named_single("authority")? {
+                Some(raw) => {
+                    SpaceAuthority::parse_str(&raw).ok_or_else(|| invalid("authority", &raw))?
+                }
+                None => SpaceAuthority::defaults(),
+            };
+            let skey = match syntax.named_single("skey")? {
+                Some(raw) => ScopeSkey::parse_str(&raw).ok_or_else(|| invalid("skey", &raw))?,
+                None => ScopeSkey::defaults(),
+            };
+            let collections = syntax
+                .named_multi("collection")
+                .map(|raw| parse_values(raw, "collection", Collection::parse_str))
+                .transpose()?;
+            let actions = match syntax.named_multi("action") {
+                Some(raw) => parse_values(raw, "action", SpaceAction::parse_str)?,
+                None => SpaceAction::defaults(),
+            };
+            let manage_actions = syntax
+                .named_multi("manage")
+                .map(|raw| parse_values(raw, "manage", SpaceManageAction::parse_str))
+                .transpose()?;
+
+            Scope::Space(Box::new(SpaceScope::new(
+                space_type,
+                authority,
+                skey,
+                collections,
+                actions,
+                manage_actions,
+            )))
+        }
         _ => return Err(ParseFailure::UnknownResource),
     };
     syntax.finish()?;
@@ -658,6 +874,34 @@ impl fmt::Display for Scope {
                     .collect();
                 write_scope(f, "include", Some(include.nsid.as_str()), &params)
             }
+            Self::Space(space) => {
+                let mut params = Vec::new();
+                if space.authority != SpaceAuthority::GrantingUser {
+                    params.push(("authority", space.authority.as_str()));
+                }
+                if space.skey != ScopeSkey::Any {
+                    params.push(("skey", space.skey.as_str()));
+                }
+                if let Some(collections) = &space.collections {
+                    params.extend(
+                        collections
+                            .iter()
+                            .map(|collection| ("collection", collection.as_str())),
+                    );
+                }
+                if space.actions != SpaceAction::defaults() {
+                    params.extend(
+                        space
+                            .actions
+                            .iter()
+                            .map(|action| ("action", action.as_str())),
+                    );
+                }
+                if let Some(actions) = &space.manage_actions {
+                    params.extend(actions.iter().map(|action| ("manage", action.as_str())));
+                }
+                write_scope(f, "space", Some(space.space_type.as_str()), &params)
+            }
         }
     }
 }
@@ -689,6 +933,13 @@ fn nsid_label(nsid: &Nsid) -> (Option<String>, String) {
     }
 }
 
+fn stype_label(stype: &SpaceType) -> (Option<String>, String) {
+    match stype.as_str().rsplit_once('.') {
+        Some((authority, name)) => (Some(authority.to_string()), name.to_string()),
+        None => (None, stype.as_str().to_string()),
+    }
+}
+
 impl Scope {
     fn resource(&self) -> &'static str {
         match self {
@@ -700,6 +951,7 @@ impl Scope {
             Self::Account(_) => "account",
             Self::Identity(_) => "identity",
             Self::Include(_) => "include",
+            Self::Space(_) => "space",
         }
     }
 
@@ -838,6 +1090,57 @@ impl Scope {
                         }],
                     )
                 }
+                Self::Space(space) => {
+                    let (prefix, name) = match &space.space_type {
+                        ScopeSpaceType::Any => (None, "*".to_string()),
+                        ScopeSpaceType::Type(stype) => stype_label(stype),
+                    };
+                    let mut tags = vec![format!(
+                        "action={}",
+                        space
+                            .actions
+                            .iter()
+                            .map(SpaceAction::as_str)
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )];
+                    if space.authority != SpaceAuthority::GrantingUser {
+                        tags.push(format!("authority={}", space.authority.as_str()));
+                    }
+                    if space.skey != ScopeSkey::Any {
+                        tags.push(format!("skey={}", space.skey.as_str()));
+                    }
+                    if let Some(collections) = &space.collections {
+                        tags.push(format!(
+                            "collection={}",
+                            collections
+                                .iter()
+                                .map(Collection::as_str)
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        ));
+                    }
+                    if let Some(actions) = &space.manage_actions {
+                        tags.push(format!(
+                            "manage={}",
+                            actions
+                                .iter()
+                                .map(SpaceManageAction::as_str)
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        ));
+                    }
+                    let tag = Some(tags.join("; "));
+                    (
+                        name,
+                        prefix,
+                        tag.clone(),
+                        vec![ScopeLine {
+                            name: format!("space:{}", space.space_type.as_str()),
+                            tag,
+                        }],
+                    )
+                }
             };
         ScopeDisplay {
             resource: self.resource(),
@@ -865,6 +1168,18 @@ impl<'de> Deserialize<'de> for Scope {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn space_scope_uses_proposal_defaults() {
+        let Scope::Space(space) = "space:com.example.forum".parse().unwrap() else {
+            panic!("expected a space scope");
+        };
+        assert_eq!(space.authority, SpaceAuthority::GrantingUser);
+        assert_eq!(space.skey, ScopeSkey::Any);
+        assert_eq!(space.collections, None);
+        assert_eq!(space.actions, SpaceAction::defaults());
+        assert_eq!(space.manage_actions, None);
+    }
 
     #[test]
     fn displaying_will_prep_consent_rows() {
@@ -1024,6 +1339,25 @@ mod tests {
             "include:app.example.authFull?aud=did:web:api.example.com%23svc_chat",
             Some("include:app.example.authFull?aud=did:web:api.example.com%23svc_chat"),
         ),
+        ("space:com.example.forum", Some("space:com.example.forum")),
+        (
+            "space:com.example.forum?authority=self&skey=*",
+            Some("space:com.example.forum"),
+        ),
+        (
+            "space:com.example.forum?authority=did:plc:abc&skey=main&collection=com.example.post&action=create&manage=update",
+            Some(
+                "space:com.example.forum?authority=did:plc:abc&skey=main&collection=com.example.post&action=create&manage=update",
+            ),
+        ),
+        (
+            "space:com.example.forum?action=delete&action=read&action=create&action=update",
+            Some("space:com.example.forum"),
+        ),
+        (
+            "space:*?authority=*&action=read_self",
+            Some("space:*?authority=*&action=read_self"),
+        ),
         ("repo", None),
         ("repo:", None),
         ("repo:?", None),
@@ -1073,6 +1407,16 @@ mod tests {
             "include:app.bsky.authFullApp?aud=did:web:a.example&aud=did:web:b.example",
             None,
         ),
+        ("space", None),
+        ("space:", None),
+        ("space:invalid", None),
+        ("space:*?authority=not-a-did", None),
+        ("space:com.example.forum?authority=self&authority=*", None),
+        ("space:com.example.forum?skey=..", None),
+        ("space:com.example.forum?skey=main&skey=other", None),
+        ("space:com.example.forum?action=unknown", None),
+        ("space:com.example.forum?manage=read", None),
+        ("space:com.example.forum?collection=not-a-nsid", None),
         ("atproto:extra", None),
         ("atproto?x=y", None),
         ("transition", None),
