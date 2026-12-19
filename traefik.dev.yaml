@@ -53,4 +53,4 @@ http:
     garage-webadmin:
       loadBalancer:
         servers:
-          - url: "http://webadmin:8080"
+          - url: "http://garage:3903"
