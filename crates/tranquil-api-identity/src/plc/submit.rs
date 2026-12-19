@@ -42,8 +42,7 @@ pub async fn submit_plc_operation(
         .map_err(|e| ApiError::InvalidRequest(format!("Invalid operation: {}", e)))?;
 
     let op = &input.operation;
-    let hostname = &tranquil_config::get().server.hostname;
-    let public_url = format!("https://{}", hostname);
+    let public_url = tranquil_config::get().server.public_url();
     let user = state
         .repos
         .user

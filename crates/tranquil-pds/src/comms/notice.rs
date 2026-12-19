@@ -269,6 +269,7 @@ impl AccountNotice<'_> {
         locale: Locale,
         handle: &Handle,
         hostname: &Hostname,
+        public_url: &str,
     ) -> Result<RenderedTemplate, NotifyError> {
         let valid_for = |span: Duration| localized_duration(locale, span);
         let hostname = hostname.to_string();
@@ -352,7 +353,7 @@ impl AccountNotice<'_> {
                 valid_for: span,
             } => {
                 let url = format!(
-                    "https://{hostname}/app/recover-passkey?did={}&token={}",
+                    "{public_url}/app/recover-passkey?did={}&token={}",
                     urlencoding::encode(did.as_str()),
                     urlencoding::encode(token.as_str())
                 );
@@ -372,7 +373,7 @@ impl AccountNotice<'_> {
                 code,
                 valid_for: span,
             } => {
-                let verify_page = format!("https://{hostname}/app/settings");
+                let verify_page = format!("{public_url}/app/settings");
                 let v = EmailUpdateApprovalBody {
                     handle,
                     code: code.as_str(),
@@ -406,8 +407,8 @@ impl AccountNotice<'_> {
                 code,
                 valid_for: span,
             } => {
-                let verify_page = verify_page(hostname);
-                let verify_link = verify_link(hostname, code.as_str(), address.as_str());
+                let verify_page = verify_page(public_url);
+                let verify_link = verify_link(public_url, code.as_str(), address.as_str());
                 let v = EmailUpdateConfirmationBody {
                     handle,
                     code: code.as_str(),
@@ -462,6 +463,7 @@ impl VerificationNotice<'_> {
         strings: &NotificationStrings,
         locale: Locale,
         hostname: &Hostname,
+        public_url: &str,
     ) -> Result<RenderedTemplate, NotifyError> {
         let valid_for = |span: Duration| localized_duration(locale, span);
         let hostname = hostname.to_string();
@@ -472,8 +474,8 @@ impl VerificationNotice<'_> {
                 code,
                 valid_for: span,
             } => {
-                let verify_page = verify_page(hostname);
-                let verify_link = verify_link(hostname, code.as_str(), target.identifier_str());
+                let verify_page = verify_page(public_url);
+                let verify_link = verify_link(public_url, code.as_str(), target.identifier_str());
                 let v = SignupVerificationBody {
                     code: code.as_str(),
                     hostname,
@@ -495,8 +497,8 @@ impl VerificationNotice<'_> {
                 code,
                 valid_for: span,
             } => {
-                let verify_page = verify_page(hostname);
-                let verify_link = verify_link(hostname, code.as_str(), target.identifier_str());
+                let verify_page = verify_page(public_url);
+                let verify_link = verify_link(public_url, code.as_str(), target.identifier_str());
                 let v = MigrationVerificationBody {
                     code: code.as_str(),
                     hostname,
@@ -518,7 +520,7 @@ impl VerificationNotice<'_> {
                 })
             }
             Self::ChannelVerification { username, code } => {
-                let verify_link = verify_link(hostname, code.as_str(), username.as_str());
+                let verify_link = verify_link(public_url, code.as_str(), username.as_str());
                 let v = ChannelVerificationBody {
                     code: code.as_str(),
                     verify_link: &verify_link,
@@ -681,14 +683,14 @@ fn hostname() -> &'static Hostname {
     &CONFIGURED
 }
 
-fn verify_page(hostname: &str) -> String {
-    format!("https://{hostname}/app/verify")
+fn verify_page(public_url: &str) -> String {
+    format!("{public_url}/app/verify")
 }
 
-fn verify_link(hostname: &str, code: &str, identifier: &str) -> String {
+fn verify_link(public_url: &str, code: &str, identifier: &str) -> String {
     let encoded_token = urlencoding::encode(code);
     let encoded_id = urlencoding::encode(identifier);
-    format!("https://{hostname}/app/verify?token={encoded_token}&identifier={encoded_id}")
+    format!("{public_url}/app/verify?token={encoded_token}&identifier={encoded_id}")
 }
 
 pub async fn notify_account(
@@ -709,7 +711,13 @@ pub async fn notify_account(
         return Ok(None);
     };
     let locale = prefs.preferred_locale;
-    let rendered = notice.rendered(get_strings(locale), locale, &prefs.handle, hostname())?;
+    let rendered = notice.rendered(
+        get_strings(locale),
+        locale,
+        &prefs.handle,
+        hostname(),
+        &tranquil_config::get().server.public_url(),
+    )?;
     infra_repo
         .enqueue_comms(OutboundMessage {
             user_id,
@@ -741,7 +749,12 @@ pub async fn notify_verification(
             Locale::default()
         }
     };
-    let rendered = notice.rendered(get_strings(locale), locale, hostname())?;
+    let rendered = notice.rendered(
+        get_strings(locale),
+        locale,
+        hostname(),
+        &tranquil_config::get().server.public_url(),
+    )?;
     infra_repo
         .enqueue_comms(OutboundMessage {
             user_id,

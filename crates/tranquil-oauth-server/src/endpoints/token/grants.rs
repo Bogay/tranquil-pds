@@ -86,8 +86,7 @@ pub async fn handle_authorization_code_grant(
     let dpop_jkt = if let Some(proof) = &dpop_proof {
         let config = AuthConfig::get();
         let verifier = DPoPVerifier::new(config.dpop_secret().as_bytes());
-        let pds_hostname = &tranquil_config::get().server.hostname;
-        let token_endpoint = format!("https://{}/oauth/token", pds_hostname);
+        let token_endpoint = format!("{}/oauth/token", tranquil_config::get().server.public_url());
         let result = verifier.verify_proof(proof, Method::POST.as_str(), &token_endpoint, None)?;
         if !state
             .repos
@@ -388,8 +387,7 @@ pub async fn handle_refresh_token_grant(
     let dpop_jkt = if let Some(proof) = &dpop_proof {
         let config = AuthConfig::get();
         let verifier = DPoPVerifier::new(config.dpop_secret().as_bytes());
-        let pds_hostname = &tranquil_config::get().server.hostname;
-        let token_endpoint = format!("https://{}/oauth/token", pds_hostname);
+        let token_endpoint = format!("{}/oauth/token", tranquil_config::get().server.public_url());
         let result = verifier.verify_proof(proof, Method::POST.as_str(), &token_endpoint, None)?;
         if !state
             .repos

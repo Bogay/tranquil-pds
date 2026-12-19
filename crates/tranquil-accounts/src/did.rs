@@ -152,7 +152,7 @@ pub async fn verify_did_web(
         .ok_or(DidWebVerifyError::InvalidDocument(
             "No services found".to_string(),
         ))?;
-    let pds_endpoint = format!("https://{}", hostname);
+    let pds_endpoint = tranquil_config::get().server.public_url();
     let has_valid_service = services.iter().any(|s| {
         s["type"] == tranquil_pds::plc::ServiceType::Pds.as_str()
             && s["serviceEndpoint"] == pds_endpoint

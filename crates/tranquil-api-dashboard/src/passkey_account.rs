@@ -142,7 +142,7 @@ pub async fn create_passkey_account(
             Err(e) => return Err(e),
         };
 
-    let pds_endpoint = format!("https://{}", hostname);
+    let pds_endpoint = tranquil_config::get().server.public_url();
     let did_type = input.did_type.as_deref().unwrap_or("plc");
 
     let key_result =

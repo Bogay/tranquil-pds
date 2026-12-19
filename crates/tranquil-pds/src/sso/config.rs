@@ -92,7 +92,10 @@ impl SsoConfig {
                     );
                 }
                 SSO_REDIRECT_URI
-                    .set(format!("https://{}/oauth/sso/callback", hostname))
+                    .set(format!(
+                        "{}/oauth/sso/callback",
+                        tranquil_config::get().server.public_url()
+                    ))
                     .expect("SSO_REDIRECT_URI already set");
                 tracing::info!(
                     hostname = %hostname,

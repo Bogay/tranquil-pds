@@ -91,7 +91,7 @@ pub async fn well_known_did(State(state): State<AppState>, headers: HeaderMap) -
             .split_handle(host_without_port)
             .is_some();
         if is_subdomain {
-            return serve_handle_did_doc(&state, host_without_port, hostname).await;
+            return serve_handle_did_doc(&state, host_without_port).await;
         }
     }
     let did = if hostname.contains(':') {
@@ -105,13 +105,13 @@ pub async fn well_known_did(State(state): State<AppState>, headers: HeaderMap) -
         "service": [{
             "id": "#atproto_pds",
             "type": tranquil_pds::plc::ServiceType::Pds.as_str(),
-            "serviceEndpoint": format!("https://{}", hostname)
+            "serviceEndpoint": cfg.server.public_url()
         }]
     }))
     .into_response()
 }
 
-async fn serve_handle_did_doc(state: &AppState, handle: &str, hostname: &str) -> Response {
+async fn serve_handle_did_doc(state: &AppState, handle: &str) -> Response {
     let encoded_handle = handle.replace(':', "%3A");
     let expected_did: tranquil_pds::types::Did = match format!("did:web:{}", encoded_handle).parse()
     {
@@ -144,7 +144,8 @@ async fn serve_handle_did_doc(state: &AppState, handle: &str, hostname: &str) ->
         .ok()
         .flatten();
 
-    let service_endpoint = migrated_to_pds.unwrap_or_else(|| format!("https://{}", hostname));
+    let service_endpoint =
+        migrated_to_pds.unwrap_or_else(|| tranquil_config::get().server.public_url());
 
     let verification_methods =
         build_override_or_key_verification_methods(state, user_id, &did, overrides.as_ref()).await;
@@ -209,7 +210,8 @@ pub async fn user_did_doc(State(state): State<AppState>, Path(handle): Path<Stri
         .ok()
         .flatten();
 
-    let service_endpoint = migrated_to_pds.unwrap_or_else(|| format!("https://{}", hostname));
+    let service_endpoint =
+        migrated_to_pds.unwrap_or_else(|| tranquil_config::get().server.public_url());
 
     let verification_methods =
         build_override_or_key_verification_methods(&state, user_id, &did, overrides.as_ref()).await;
@@ -328,8 +330,7 @@ pub async fn get_recommended_did_credentials(
         ApiError::AuthenticationFailed(Some("OAuth tokens cannot get DID credentials".into()))
     })?;
 
-    let hostname = &tranquil_config::get().server.hostname;
-    let pds_endpoint = format!("https://{}", hostname);
+    let pds_endpoint = tranquil_config::get().server.public_url();
     let signing_key = k256::ecdsa::SigningKey::from_slice(&key_bytes)
         .map_err(|_| ApiError::InternalError(None))?;
     let did_key = signing_key_to_did_key(&signing_key);

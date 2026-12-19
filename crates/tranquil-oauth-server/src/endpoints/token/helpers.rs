@@ -40,8 +40,7 @@ pub fn create_access_token_with_delegation(
 ) -> Result<String, OAuthError> {
     use serde_json::json;
     let jti = uuid::Uuid::new_v4().to_string();
-    let pds_hostname = &tranquil_config::get().server.hostname;
-    let issuer = format!("https://{}", pds_hostname);
+    let issuer = tranquil_config::get().server.public_url();
     let now = Utc::now().timestamp();
     let exp = now + ACCESS_TOKEN_EXPIRY_SECONDS;
     let actual_scope = tranquil_pds::auth::encode_scope(&scope.to_string())

@@ -598,9 +598,12 @@ impl TlsConfig {
 }
 
 impl ServerConfig {
-    /// The public HTTPS URL for this PDS.
+    /// The public URL for this PDS: `http://` when the hostname is `localhost`, `https://` otherwise.
     pub fn public_url(&self) -> String {
-        format!("https://{}", self.hostname)
+        match self.hostname_without_port() {
+            "localhost" => format!("http://{}", self.hostname),
+            _ => format!("https://{}", self.hostname),
+        }
     }
 
     /// Hostname without port suffix. Returns `pds.example.com` from `pds.example.com:443`.
@@ -1905,6 +1908,36 @@ port = 587
         let _ = std::fs::remove_dir(&dir);
 
         result.expect("known keys must load successfully");
+    }
+
+    #[test]
+    fn public_url_uses_http_only_for_localhost() {
+        let dir =
+            std::env::temp_dir().join(format!("tranquil-config-public-url-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("mkdir tempdir");
+        let path = dir.join("config.toml");
+        for (hostname, expected) in [
+            ("localhost:3000", "http://localhost:3000"),
+            ("pds.example.com", "https://pds.example.com"),
+        ] {
+            std::fs::write(
+                &path,
+                format!(
+                    r#"
+[server]
+hostname = "{hostname}"
+
+[database]
+url = "postgres://localhost/test"
+"#
+                ),
+            )
+            .expect("write tempfile");
+            let config = TranquilConfig::builder().file(&path).load().expect("load");
+            assert_eq!(config.server.public_url(), expected);
+        }
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir(&dir);
     }
 
     use serial_test::serial;

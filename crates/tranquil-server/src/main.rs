@@ -320,8 +320,10 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                     Some(public_key) => {
                         tranquil_pds::util::set_discord_public_key(public_key);
                         info!("Discord Ed25519 public key loaded");
-                        let hostname = &tranquil_config::get().server.hostname;
-                        let webhook_url = format!("https://{}/webhook/discord", hostname);
+                        let webhook_url = format!(
+                            "{}/webhook/discord",
+                            tranquil_config::get().server.public_url()
+                        );
                         match discord_sender.register_slash_command(&app_id).await {
                             Ok(()) => info!("Discord /start slash command registered"),
                             Err(e) => warn!("Failed to register Discord slash command: {}", e),
@@ -352,8 +354,10 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             Ok(username) => {
                 info!(bot_username = %username, "Resolved Telegram bot username");
                 tranquil_pds::util::set_telegram_bot_username(username);
-                let hostname = tranquil_config::get().server.hostname.clone();
-                let webhook_url = format!("https://{}/webhook/telegram", hostname);
+                let webhook_url = format!(
+                    "{}/webhook/telegram",
+                    tranquil_config::get().server.public_url()
+                );
                 match telegram_sender
                     .set_webhook(&webhook_url, Some(&secret_token))
                     .await

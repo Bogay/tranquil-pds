@@ -21,12 +21,11 @@ pub struct WebAuthnConfig {
 }
 
 impl WebAuthnConfig {
-    pub fn new(hostname: &str) -> Result<Self, WebauthnError> {
-        let rp_id = hostname.split(':').next().unwrap_or(hostname).to_string();
-        let rp_origin = Url::parse(&format!("https://{}", hostname))
-            .map_err(|e| WebauthnError::InvalidOrigin(e.to_string()))?;
+    pub fn new(rp_id: &str, origin: &str) -> Result<Self, WebauthnError> {
+        let rp_origin =
+            Url::parse(origin).map_err(|e| WebauthnError::InvalidOrigin(e.to_string()))?;
 
-        let builder = WebauthnBuilder::new(&rp_id, &rp_origin)
+        let builder = WebauthnBuilder::new(rp_id, &rp_origin)
             .map_err(|e| WebauthnError::BuilderFailed(e.to_string()))?
             .rp_name("Tranquil PDS")
             .danger_set_user_presence_only_security_keys(true);

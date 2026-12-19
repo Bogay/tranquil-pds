@@ -334,10 +334,9 @@ fn build_success_redirect(
         '?'
     };
     redirect_url.push(separator);
-    let pds_host = &tranquil_config::get().server.hostname;
     redirect_url.push_str(&format!(
         "iss={}",
-        url_encode(&format!("https://{}", pds_host))
+        url_encode(&tranquil_config::get().server.public_url())
     ));
     if let Some(req_state) = state {
         redirect_url.push_str(&format!("&state={}", url_encode(req_state)));
@@ -352,10 +351,9 @@ fn build_intermediate_redirect_url(
     state: Option<&str>,
     response_mode: Option<&str>,
 ) -> String {
-    let pds_host = &tranquil_config::get().server.hostname;
     let mut url = format!(
-        "https://{}/oauth/authorize/redirect?redirect_uri={}&code={}",
-        pds_host,
+        "{}/oauth/authorize/redirect?redirect_uri={}&code={}",
+        tranquil_config::get().server.public_url(),
         url_encode(redirect_uri),
         url_encode(code)
     );

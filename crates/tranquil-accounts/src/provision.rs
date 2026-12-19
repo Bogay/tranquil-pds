@@ -50,8 +50,7 @@ pub async fn submit_plc_genesis(
     handle: &Handle,
     kem_key: KemDidKey,
 ) -> Result<Did, ApiError> {
-    let hostname = &tranquil_config::get().server.hostname;
-    let pds_endpoint = format!("https://{}", hostname);
+    let pds_endpoint = tranquil_config::get().server.public_url();
 
     let genesis_result = tranquil_pds::plc::create_genesis_operation(
         signing_key,

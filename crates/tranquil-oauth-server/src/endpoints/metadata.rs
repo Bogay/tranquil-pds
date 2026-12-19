@@ -60,8 +60,7 @@ pub struct AuthorizationServerMetadata {
 pub async fn oauth_protected_resource(
     State(_state): State<AppState>,
 ) -> Json<ProtectedResourceMetadata> {
-    let pds_hostname = &tranquil_config::get().server.hostname;
-    let public_url = format!("https://{}", pds_hostname);
+    let public_url = tranquil_config::get().server.public_url();
     Json(ProtectedResourceMetadata {
         resource: public_url.clone(),
         authorization_servers: vec![public_url],
@@ -74,8 +73,7 @@ pub async fn oauth_protected_resource(
 pub async fn oauth_authorization_server(
     State(_state): State<AppState>,
 ) -> Json<AuthorizationServerMetadata> {
-    let pds_hostname = &tranquil_config::get().server.hostname;
-    let issuer = format!("https://{}", pds_hostname);
+    let issuer = tranquil_config::get().server.public_url();
     Json(AuthorizationServerMetadata {
         issuer: issuer.clone(),
         authorization_endpoint: format!("{}/oauth/authorize", issuer),

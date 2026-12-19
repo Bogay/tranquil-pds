@@ -275,8 +275,7 @@ pub async fn delegation_auth(
             }
         };
 
-        let hostname = &tranquil_config::get().server.hostname;
-        let urls = delegation_oauth_urls(hostname);
+        let urls = delegation_oauth_urls(&tranquil_config::get().server.public_url());
         let login_hint = extract_handle(&did_doc);
         let (par_result, auth_state, oauth_state) = match state
             .cross_pds_oauth
@@ -591,8 +590,7 @@ pub async fn delegation_callback(
         }
     }
 
-    let hostname = &tranquil_config::get().server.hostname;
-    let urls = delegation_oauth_urls(hostname);
+    let urls = delegation_oauth_urls(&tranquil_config::get().server.public_url());
 
     let returned_sub = match state
         .cross_pds_oauth
@@ -676,7 +674,7 @@ pub async fn delegation_callback(
 }
 
 pub async fn delegation_client_metadata(State(_state): State<AppState>) -> Response {
-    let hostname = &tranquil_config::get().server.hostname;
-    let metadata = build_client_metadata(hostname);
+    let server = &tranquil_config::get().server;
+    let metadata = build_client_metadata(&server.hostname, &server.public_url());
     Json(metadata).into_response()
 }

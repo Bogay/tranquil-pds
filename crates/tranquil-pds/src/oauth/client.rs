@@ -54,13 +54,10 @@ pub struct DelegationOAuthUrls {
     pub redirect_uri: String,
 }
 
-pub fn delegation_oauth_urls(hostname: &str) -> DelegationOAuthUrls {
+pub fn delegation_oauth_urls(public_url: &str) -> DelegationOAuthUrls {
     DelegationOAuthUrls {
-        client_id: ClientId::new(format!(
-            "https://{}/oauth/delegation/client-metadata",
-            hostname
-        )),
-        redirect_uri: format!("https://{}/oauth/delegation/callback", hostname),
+        client_id: ClientId::new(format!("{public_url}/oauth/delegation/client-metadata")),
+        redirect_uri: format!("{public_url}/oauth/delegation/callback"),
     }
 }
 
@@ -417,12 +414,12 @@ impl CrossPdsOAuthClient {
     }
 }
 
-pub fn build_client_metadata(hostname: &str) -> ClientMetadata {
-    let urls = delegation_oauth_urls(hostname);
+pub fn build_client_metadata(hostname: &str, public_url: &str) -> ClientMetadata {
+    let urls = delegation_oauth_urls(public_url);
     ClientMetadata {
         client_id: urls.client_id,
         client_name: Some(hostname.to_string()),
-        client_uri: Some(format!("https://{}", hostname)),
+        client_uri: Some(public_url.to_string()),
         redirect_uris: vec![urls.redirect_uri],
         grant_types: vec!["authorization_code".to_string()],
         response_types: vec!["code".to_string()],

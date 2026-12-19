@@ -140,8 +140,6 @@ pub async fn get_did_document(
 }
 
 async fn build_did_document(state: &AppState, did: &tranquil_pds::types::Did) -> serde_json::Value {
-    let hostname = &tranquil_config::get().server.hostname;
-
     let user = match state.repos.user.get_user_for_did_doc_build(did).await {
         Ok(Some(row)) => row,
         _ => {
@@ -161,7 +159,7 @@ async fn build_did_document(state: &AppState, did: &tranquil_pds::types::Did) ->
 
     let service_endpoint = user
         .migrated_to_pds
-        .unwrap_or_else(|| format!("https://{}", hostname));
+        .unwrap_or_else(|| tranquil_config::get().server.public_url());
 
     if let Some((ovr, parsed)) = overrides.as_ref().and_then(|ovr| {
         serde_json::from_value::<Vec<VerificationMethod>>(ovr.verification_methods.clone())

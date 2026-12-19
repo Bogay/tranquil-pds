@@ -942,8 +942,6 @@ pub async fn complete_registration(
         .await?
         .ok_or(ApiError::SsoSessionExpired)?;
 
-    let cfg = tranquil_config::get();
-    let hostname = &cfg.server.hostname;
     let handle: tranquil_pds::types::Handle =
         tranquil_pds::api::validation::resolve_handle_input(&input.handle)
             .map_err(ApiError::from)?;
@@ -1016,7 +1014,7 @@ pub async fn complete_registration(
 
     let kem_key = generate_kem_key()?;
 
-    let pds_endpoint = format!("https://{}", hostname);
+    let pds_endpoint = tranquil_config::get().server.public_url();
     let did_type = input.did_type.as_deref().unwrap_or("plc");
 
     let did: tranquil_pds::types::Did = match did_type {

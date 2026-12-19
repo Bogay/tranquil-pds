@@ -120,10 +120,9 @@ pub async fn authorize_email_update(
 
     info!(did = %did, "Email update authorized via link click");
 
-    let hostname = &tranquil_config::get().server.hostname;
     let redirect_url = format!(
-        "https://{}/app/verify?type=email-authorize-success",
-        hostname
+        "{}/app/verify?type=email-authorize-success",
+        tranquil_config::get().server.public_url()
     );
 
     axum::response::Redirect::to(&redirect_url).into_response()

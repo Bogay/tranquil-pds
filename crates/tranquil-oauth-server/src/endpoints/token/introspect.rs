@@ -118,8 +118,7 @@ pub async fn introspect_token(
     if token_data.expires_at < Utc::now() {
         return Ok(Json(inactive_response));
     }
-    let pds_hostname = &tranquil_config::get().server.hostname;
-    let issuer = format!("https://{}", pds_hostname);
+    let issuer = tranquil_config::get().server.public_url();
     Ok(Json(IntrospectResponse {
         active: true,
         scope: Some(jwt_info.scope.to_string()),

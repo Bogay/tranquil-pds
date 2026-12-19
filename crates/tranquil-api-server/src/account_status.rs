@@ -134,8 +134,7 @@ async fn assert_valid_did_document_for_service(
     did: &tranquil_pds::types::Did,
     with_retry: bool,
 ) -> Result<(), ApiError> {
-    let hostname = &tranquil_config::get().server.hostname;
-    let expected_endpoint = format!("https://{}", hostname);
+    let expected_endpoint = tranquil_config::get().server.public_url();
 
     if did.as_str().starts_with("did:plc:") {
         let max_attempts = if with_retry { 5 } else { 1 };

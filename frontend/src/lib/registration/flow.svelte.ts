@@ -76,7 +76,7 @@ export function createRegistrationFlow(
   });
 
   function getPdsEndpoint(): string {
-    return `https://${state.pdsHostname}`;
+    return globalThis.location.origin;
   }
 
   function getPdsDid(): string {

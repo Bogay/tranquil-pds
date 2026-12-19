@@ -292,7 +292,7 @@ impl AppState {
             .expect("Failed to initialize cache and distributed rate limiter at startup");
         let bound = CacheBound::new(&cache, SsoConfig::init());
         let webauthn_config = Arc::new(
-            WebAuthnConfig::new(&cfg.server.hostname)
+            WebAuthnConfig::new(cfg.server.hostname_without_port(), &cfg.server.public_url())
                 .expect("Failed to create WebAuthn config at startup"),
         );
 
