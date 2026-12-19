@@ -347,18 +347,12 @@ impl ClientMetadataCache {
         metadata: &ClientMetadata,
         redirect_uri: &str,
     ) -> Result<(), OAuthError> {
-        if metadata.redirect_uris.contains(&redirect_uri.to_string()) {
-            return Ok(());
-        }
-        if Self::is_loopback_client(&metadata.client_id)
-            && let Ok(req_url) = reqwest::Url::parse(redirect_uri)
+        if metadata
+            .redirect_uris
+            .iter()
+            .any(|registered| redirect_uri_matches(registered, redirect_uri))
         {
-            let req_host = req_url.host_str().unwrap_or("");
-            let is_loopback_redirect = req_url.scheme() == "http"
-                && (req_host == "localhost" || req_host == "127.0.0.1" || req_host == "[::1]");
-            if is_loopback_redirect {
-                return Ok(());
-            }
+            return Ok(());
         }
         Err(OAuthError::InvalidRequest(
             "redirect_uri not registered for client".to_string(),
@@ -375,8 +369,7 @@ impl ClientMetadataCache {
             .map_err(|_| OAuthError::InvalidClient(format!("Invalid redirect_uri: {}", uri)))?;
         let scheme = parsed.scheme();
         if scheme == "http" {
-            let host = parsed.host_str().unwrap_or("");
-            if host != "localhost" && host != "127.0.0.1" && host != "[::1]" {
+            if !parsed.host_str().is_some_and(is_loopback_host) {
                 return Err(OAuthError::InvalidClient(
                     "http redirect_uri only allowed for localhost".to_string(),
                 ));
@@ -403,6 +396,28 @@ impl ClientMetadataCache {
         }
         Ok(())
     }
+}
+
+fn is_loopback_host(host: &str) -> bool {
+    matches!(host, "localhost" | "127.0.0.1" | "[::1]")
+}
+
+fn redirect_uri_matches(registered: &str, requested: &str) -> bool {
+    if registered == requested {
+        return true;
+    }
+    let (Ok(registered), Ok(mut requested)) = (
+        reqwest::Url::parse(registered),
+        reqwest::Url::parse(requested),
+    ) else {
+        return false;
+    };
+    // For loopback the comparison is done without port, since the port might not be
+    // known ahead of time, as specified in https://datatracker.ietf.org/doc/html/rfc8252#section-7.3.
+    registered.host_str().is_some_and(is_loopback_host)
+        && registered.port().is_none()
+        && requested.set_port(None).is_ok()
+        && registered == requested
 }
 
 impl ClientMetadata {
@@ -790,6 +805,39 @@ fn jwks_has_key(jwks: &serde_json::Value, jkt: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn loopback_redirect_matches_any_port() {
+        assert!(redirect_uri_matches(
+            "http://127.0.0.1/oauth/callback",
+            "http://127.0.0.1:54321/oauth/callback"
+        ));
+        assert!(redirect_uri_matches("http://[::1]/", "http://[::1]:54321/"));
+    }
+
+    #[test]
+    fn loopback_redirect_requires_same_path() {
+        assert!(!redirect_uri_matches(
+            "http://127.0.0.1/oauth/callback",
+            "http://127.0.0.1:54321/other"
+        ));
+    }
+
+    #[test]
+    fn loopback_redirect_with_registered_port_requires_that_port() {
+        assert!(!redirect_uri_matches(
+            "http://127.0.0.1:8080/cb",
+            "http://127.0.0.1:9090/cb"
+        ));
+    }
+
+    #[test]
+    fn non_loopback_redirect_requires_exact_match() {
+        assert!(!redirect_uri_matches(
+            "https://app.example.com/cb",
+            "https://app.example.com:8443/cb"
+        ));
+    }
 
     #[test]
     fn jwk_thumbprint_matches_rfc7638_example() {
