@@ -36,6 +36,27 @@ async fn test_server_basics() {
 }
 
 #[tokio::test]
+async fn test_describe_server_has_blob_upload_limit() {
+    let client = client();
+    let base = base_url().await;
+    let describe = client
+        .get(format!("{}/xrpc/com.atproto.server.describeServer", base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(describe.status(), StatusCode::OK);
+    let body: Value = describe.json().await.unwrap();
+    let blob_upload_limit = body["blobUploadLimit"]
+        .as_u64()
+        .expect("blobUploadLimit should be an integer");
+    assert_eq!(
+        blob_upload_limit,
+        tranquil_config::get().server.max_blob_size,
+        "blobUploadLimit should return the configured max_blob_size"
+    );
+}
+
+#[tokio::test]
 async fn test_account_and_session_lifecycle() {
     let client = client();
     let base = base_url().await;

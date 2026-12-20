@@ -47,6 +47,7 @@ pub struct DescribeServerContact {
 pub struct DescribeServerOutput {
     pub available_user_domains: Vec<String>,
     pub invite_code_required: bool,
+    pub blob_upload_limit: u64,
     pub did: String,
     pub links: DescribeServerLinks,
     pub contact: DescribeServerContact,
@@ -74,6 +75,7 @@ pub async fn describe_server(State(state): State<AppState>) -> Json<DescribeServ
             _ => vec![format!(".{}", cfg.server.hostname_without_port())],
         },
         invite_code_required: cfg.server.invite_code_required,
+        blob_upload_limit: cfg.server.max_blob_size,
         did: format!("did:web:{}", pds_hostname),
         links: DescribeServerLinks {
             privacy_policy: cfg.server.privacy_policy_url.clone(),
