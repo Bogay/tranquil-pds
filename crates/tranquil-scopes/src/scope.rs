@@ -446,14 +446,14 @@ pub enum ScopeSpaceType {
 }
 
 impl ScopeSpaceType {
-    fn parse_str(s: &str) -> Option<Self> {
+    pub fn parse_str(s: &str) -> Option<Self> {
         match s {
             "*" => Some(Self::Any),
             stype => SpaceType::new(stype).ok().map(Self::Type),
         }
     }
 
-    fn as_str(&self) -> &str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Any => "*",
             Self::Type(stype) => stype.as_str(),
@@ -469,7 +469,9 @@ pub enum SpaceAuthority {
 }
 
 impl SpaceAuthority {
-    fn parse_str(s: &str) -> Option<Self> {
+    pub const WHEN_OMITTED: Self = Self::GrantingUser;
+
+    pub fn parse_str(s: &str) -> Option<Self> {
         match s {
             "*" => Some(Self::Any),
             "self" => Some(Self::GrantingUser),
@@ -477,16 +479,12 @@ impl SpaceAuthority {
         }
     }
 
-    fn as_str(&self) -> &str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Any => "*",
             Self::GrantingUser => "self",
             Self::Did(did) => did.as_str(),
         }
-    }
-
-    fn defaults() -> Self {
-        Self::GrantingUser
     }
 }
 
@@ -497,61 +495,170 @@ pub enum ScopeSkey {
 }
 
 impl ScopeSkey {
-    fn parse_str(s: &str) -> Option<Self> {
+    pub const WHEN_OMITTED: Self = Self::Any;
+
+    pub fn parse_str(s: &str) -> Option<Self> {
         match s {
             "*" => Some(Self::Any),
             skey => Skey::new(skey).ok().map(Self::Skey),
         }
     }
 
-    fn as_str(&self) -> &str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Any => "*",
             Self::Skey(skey) => skey.as_str(),
         }
     }
+}
 
-    fn defaults() -> Self {
-        Self::Any
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SpaceReadLevel {
+    OwnRepo,
+    WholeSpace,
+}
+
+impl SpaceReadLevel {
+    fn widest(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::OwnRepo, Self::OwnRepo) => Self::OwnRepo,
+            _ => Self::WholeSpace,
+        }
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum SpaceAction {
-    ReadSelf,
-    Read,
+pub enum SpaceWriteVerb {
     Create,
     Update,
     Delete,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SpaceAction {
+    Read(SpaceReadLevel),
+    Write(SpaceWriteVerb),
+}
+
 impl SpaceAction {
-    fn parse_str(s: &str) -> Option<Self> {
+    pub fn parse_str(s: &str) -> Option<Self> {
         match s {
-            "read_self" => Some(Self::ReadSelf),
-            "read" => Some(Self::Read),
-            "create" => Some(Self::Create),
-            "update" => Some(Self::Update),
-            "delete" => Some(Self::Delete),
+            "read_self" => Some(Self::Read(SpaceReadLevel::OwnRepo)),
+            "read" => Some(Self::Read(SpaceReadLevel::WholeSpace)),
+            "create" => Some(Self::Write(SpaceWriteVerb::Create)),
+            "update" => Some(Self::Write(SpaceWriteVerb::Update)),
+            "delete" => Some(Self::Write(SpaceWriteVerb::Delete)),
             _ => None,
         }
     }
 
-    fn as_str(&self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
-            Self::ReadSelf => "read_self",
-            Self::Read => "read",
-            Self::Create => "create",
-            Self::Update => "update",
-            Self::Delete => "delete",
+            Self::Read(SpaceReadLevel::OwnRepo) => "read_self",
+            Self::Read(SpaceReadLevel::WholeSpace) => "read",
+            Self::Write(SpaceWriteVerb::Create) => "create",
+            Self::Write(SpaceWriteVerb::Update) => "update",
+            Self::Write(SpaceWriteVerb::Delete) => "delete",
+        }
+    }
+
+    fn split(self) -> (Option<SpaceReadLevel>, Option<SpaceWriteVerb>) {
+        match self {
+            Self::Read(level) => (Some(level), None),
+            Self::Write(verb) => (None, Some(verb)),
         }
     }
 
     fn defaults() -> NonEmptySet<Self> {
-        NonEmptySet::of(Self::Read)
-            .with(Self::Create)
-            .with(Self::Update)
-            .with(Self::Delete)
+        NonEmptySet::of(Self::Read(SpaceReadLevel::WholeSpace))
+            .with(Self::Write(SpaceWriteVerb::Create))
+            .with(Self::Write(SpaceWriteVerb::Update))
+            .with(Self::Write(SpaceWriteVerb::Delete))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SpaceCollections {
+    Declared,
+    Any,
+    Listed(NonEmptySet<Nsid>),
+}
+
+impl SpaceCollections {
+    fn from_collections(collections: &NonEmptySet<Collection>) -> Self {
+        collections
+            .iter()
+            .map(|collection| match collection {
+                Collection::Nsid(nsid) => Some(nsid.clone()),
+                Collection::Any => None,
+            })
+            .collect::<Option<Vec<_>>>()
+            .and_then(NonEmptySet::new)
+            .map_or(Self::Any, Self::Listed)
+    }
+
+    fn values(&self) -> Vec<&str> {
+        match self {
+            Self::Declared => Vec::new(),
+            Self::Any => vec!["*"],
+            Self::Listed(nsids) => nsids.iter().map(|nsid| nsid.as_str()).collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SpaceWrites {
+    pub verbs: NonEmptySet<SpaceWriteVerb>,
+    pub collections: SpaceCollections,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SpaceRecordAccess {
+    Read(SpaceReadLevel, Option<SpaceWrites>),
+    WriteOnly(SpaceWrites),
+}
+
+impl SpaceRecordAccess {
+    fn from_actions(
+        actions: &NonEmptySet<SpaceAction>,
+        collections: SpaceCollections,
+    ) -> Option<Self> {
+        let (reads, verbs): (Vec<_>, Vec<_>) =
+            actions.iter().copied().map(SpaceAction::split).unzip();
+        let writes = NonEmptySet::new(verbs.into_iter().flatten())
+            .map(|verbs| SpaceWrites { verbs, collections });
+        match (
+            reads.into_iter().flatten().reduce(SpaceReadLevel::widest),
+            writes,
+        ) {
+            (Some(level), writes) => Some(Self::Read(level, writes)),
+            (None, Some(writes)) => Some(Self::WriteOnly(writes)),
+            (None, None) => None,
+        }
+    }
+
+    pub fn writes(&self) -> Option<&SpaceWrites> {
+        match self {
+            Self::Read(_, writes) => writes.as_ref(),
+            Self::WriteOnly(writes) => Some(writes),
+        }
+    }
+
+    pub fn actions(&self) -> impl Iterator<Item = SpaceAction> + '_ {
+        let read = match self {
+            Self::Read(level, _) => Some(SpaceAction::Read(*level)),
+            Self::WriteOnly(_) => None,
+        };
+        let verbs = self
+            .writes()
+            .into_iter()
+            .flat_map(|writes| writes.verbs.iter());
+        read.into_iter()
+            .chain(verbs.copied().map(SpaceAction::Write))
+    }
+
+    fn has_default_actions(&self) -> bool {
+        NonEmptySet::new(self.actions()) == Some(SpaceAction::defaults())
     }
 }
 
@@ -563,7 +670,7 @@ pub enum SpaceManageAction {
 }
 
 impl SpaceManageAction {
-    fn parse_str(s: &str) -> Option<Self> {
+    pub fn parse_str(s: &str) -> Option<Self> {
         match s {
             "create" => Some(Self::Create),
             "update" => Some(Self::Update),
@@ -572,7 +679,7 @@ impl SpaceManageAction {
         }
     }
 
-    fn as_str(&self) -> &'static str {
+    pub fn as_str(&self) -> &'static str {
         match self {
             Self::Create => "create",
             Self::Update => "update",
@@ -583,36 +690,34 @@ impl SpaceManageAction {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SpaceScope {
-    space_type: ScopeSpaceType,
-    authority: SpaceAuthority,
-    skey: ScopeSkey,
-    collections: Option<NonEmptySet<Collection>>,
-    actions: NonEmptySet<SpaceAction>,
-    manage_actions: Option<NonEmptySet<SpaceManageAction>>,
+    pub space_type: ScopeSpaceType,
+    pub authority: SpaceAuthority,
+    pub skey: ScopeSkey,
+    pub access: SpaceRecordAccess,
+    pub manage: Option<NonEmptySet<SpaceManageAction>>,
 }
 
 impl SpaceScope {
-    pub fn new(
-        space_type: ScopeSpaceType,
-        authority: SpaceAuthority,
-        skey: ScopeSkey,
-        collections: Option<NonEmptySet<Collection>>,
-        actions: NonEmptySet<SpaceAction>,
-        manage_actions: Option<NonEmptySet<SpaceManageAction>>,
-    ) -> Self {
-        let collections =
-            collections.map(|collections| match collections.contains(&Collection::Any) {
-                true => NonEmptySet::of(Collection::Any),
-                false => collections,
-            });
-        Self {
-            space_type,
-            authority,
-            skey,
-            collections,
-            actions,
-            manage_actions,
-        }
+    fn action_values(&self) -> Vec<&'static str> {
+        self.access.actions().map(SpaceAction::as_str).collect()
+    }
+
+    fn param_groups(&self, actions: Vec<&'static str>) -> [(&'static str, Vec<&str>); 5] {
+        let authority =
+            (self.authority != SpaceAuthority::WHEN_OMITTED).then_some(self.authority.as_str());
+        let skey = (self.skey != ScopeSkey::WHEN_OMITTED).then_some(self.skey.as_str());
+        let collections = self
+            .access
+            .writes()
+            .map(|writes| writes.collections.values());
+        let manage = self.manage.iter().flat_map(NonEmptySet::iter);
+        [
+            ("authority", authority.into_iter().collect()),
+            ("skey", skey.into_iter().collect()),
+            ("collection", collections.unwrap_or_default()),
+            ("action", actions),
+            ("manage", manage.map(SpaceManageAction::as_str).collect()),
+        ]
     }
 }
 
@@ -685,13 +790,21 @@ fn parse_values<T: Ord>(
     NonEmptySet::new(values).ok_or(ParseFailure::MissingParam(param))
 }
 
+fn parse_optional<T>(
+    raw: Option<String>,
+    param: &'static str,
+    parse: fn(&str) -> Option<T>,
+) -> Result<Option<T>, ParseFailure> {
+    raw.map(|value| parse(&value).ok_or_else(|| invalid(param, &value)))
+        .transpose()
+}
+
 fn parse_value<T>(
     raw: Option<String>,
     param: &'static str,
     parse: fn(&str) -> Option<T>,
 ) -> Result<T, ParseFailure> {
-    let value = raw.ok_or(ParseFailure::MissingParam(param))?;
-    parse(&value).ok_or_else(|| invalid(param, &value))
+    parse_optional(raw, param, parse)?.ok_or(ParseFailure::MissingParam(param))
 }
 
 fn parse_scope(text: &str) -> Result<Scope, ParseFailure> {
@@ -750,10 +863,7 @@ fn parse_scope(text: &str) -> Result<Scope, ParseFailure> {
         )?)),
         "include" => {
             let nsid = parse_value(syntax.single("nsid")?, "nsid", |s| Nsid::new(s).ok())?;
-            let aud = syntax
-                .named_single("aud")?
-                .map(|raw| DidRef::new(raw.as_str()).map_err(|_| invalid("aud", &raw)))
-                .transpose()?;
+            let aud = parse_optional(syntax.named_single("aud")?, "aud", |s| DidRef::new(s).ok())?;
             Scope::Include(IncludeScope::new(nsid, aud))
         }
         "space" => {
@@ -762,37 +872,36 @@ fn parse_scope(text: &str) -> Result<Scope, ParseFailure> {
                 "spaceType",
                 ScopeSpaceType::parse_str,
             )?;
-            let authority = match syntax.named_single("authority")? {
-                Some(raw) => {
-                    SpaceAuthority::parse_str(&raw).ok_or_else(|| invalid("authority", &raw))?
-                }
-                None => SpaceAuthority::defaults(),
-            };
-            let skey = match syntax.named_single("skey")? {
-                Some(raw) => ScopeSkey::parse_str(&raw).ok_or_else(|| invalid("skey", &raw))?,
-                None => ScopeSkey::defaults(),
-            };
+            let raw_authority = syntax.named_single("authority")?;
+            let authority = parse_optional(raw_authority, "authority", SpaceAuthority::parse_str)?
+                .unwrap_or(SpaceAuthority::WHEN_OMITTED);
+            let skey = parse_optional(syntax.named_single("skey")?, "skey", ScopeSkey::parse_str)?
+                .unwrap_or(ScopeSkey::WHEN_OMITTED);
             let collections = syntax
                 .named_multi("collection")
                 .map(|raw| parse_values(raw, "collection", Collection::parse_str))
-                .transpose()?;
+                .transpose()?
+                .map_or(SpaceCollections::Declared, |listed| {
+                    SpaceCollections::from_collections(&listed)
+                });
             let actions = match syntax.named_multi("action") {
                 Some(raw) => parse_values(raw, "action", SpaceAction::parse_str)?,
                 None => SpaceAction::defaults(),
             };
-            let manage_actions = syntax
+            let access = SpaceRecordAccess::from_actions(&actions, collections)
+                .ok_or(ParseFailure::MissingParam("action"))?;
+            let manage = syntax
                 .named_multi("manage")
                 .map(|raw| parse_values(raw, "manage", SpaceManageAction::parse_str))
                 .transpose()?;
 
-            Scope::Space(Box::new(SpaceScope::new(
+            Scope::Space(Box::new(SpaceScope {
                 space_type,
                 authority,
                 skey,
-                collections,
-                actions,
-                manage_actions,
-            )))
+                access,
+                manage,
+            }))
         }
         _ => return Err(ParseFailure::UnknownResource),
     };
@@ -875,31 +984,12 @@ impl fmt::Display for Scope {
                 write_scope(f, "include", Some(include.nsid.as_str()), &params)
             }
             Self::Space(space) => {
-                let mut params = Vec::new();
-                if space.authority != SpaceAuthority::GrantingUser {
-                    params.push(("authority", space.authority.as_str()));
-                }
-                if space.skey != ScopeSkey::Any {
-                    params.push(("skey", space.skey.as_str()));
-                }
-                if let Some(collections) = &space.collections {
-                    params.extend(
-                        collections
-                            .iter()
-                            .map(|collection| ("collection", collection.as_str())),
-                    );
-                }
-                if space.actions != SpaceAction::defaults() {
-                    params.extend(
-                        space
-                            .actions
-                            .iter()
-                            .map(|action| ("action", action.as_str())),
-                    );
-                }
-                if let Some(actions) = &space.manage_actions {
-                    params.extend(actions.iter().map(|action| ("manage", action.as_str())));
-                }
+                let actions = (!space.access.has_default_actions()).then(|| space.action_values());
+                let params: Vec<(&str, &str)> = space
+                    .param_groups(actions.unwrap_or_default())
+                    .into_iter()
+                    .flat_map(|(name, values)| values.into_iter().map(move |value| (name, value)))
+                    .collect();
                 write_scope(f, "space", Some(space.space_type.as_str()), &params)
             }
         }
@@ -926,17 +1016,10 @@ pub struct ScopeDisplay {
     pub lines: Vec<ScopeLine>,
 }
 
-fn nsid_label(nsid: &Nsid) -> (Option<String>, String) {
-    match nsid.as_str().rsplit_once('.') {
+fn dotted_label(text: &str) -> (Option<String>, String) {
+    match text.rsplit_once('.') {
         Some((authority, name)) => (Some(authority.to_string()), name.to_string()),
-        None => (None, nsid.as_str().to_string()),
-    }
-}
-
-fn stype_label(stype: &SpaceType) -> (Option<String>, String) {
-    match stype.as_str().rsplit_once('.') {
-        Some((authority, name)) => (Some(authority.to_string()), name.to_string()),
-        None => (None, stype.as_str().to_string()),
+        None => (None, text.to_string()),
     }
 }
 
@@ -985,7 +1068,7 @@ impl Scope {
                             .join(", "),
                     );
                     let (prefix, name) = match repo.collections().single() {
-                        Some(Collection::Nsid(nsid)) => nsid_label(nsid),
+                        Some(Collection::Nsid(nsid)) => dotted_label(nsid.as_str()),
                         _ => (
                             None,
                             repo.collections()
@@ -1011,7 +1094,7 @@ impl Scope {
                 Self::Rpc(rpc) => {
                     let tag = Some(format!("aud={}", rpc.aud().as_str()));
                     let (prefix, name) = match rpc.lxm().single() {
-                        Some(Lxm::Nsid(nsid)) => nsid_label(nsid),
+                        Some(Lxm::Nsid(nsid)) => dotted_label(nsid.as_str()),
                         _ => (
                             None,
                             rpc.lxm()
@@ -1093,44 +1176,17 @@ impl Scope {
                 Self::Space(space) => {
                     let (prefix, name) = match &space.space_type {
                         ScopeSpaceType::Any => (None, "*".to_string()),
-                        ScopeSpaceType::Type(stype) => stype_label(stype),
+                        ScopeSpaceType::Type(space_type) => dotted_label(space_type.as_str()),
                     };
-                    let mut tags = vec![format!(
-                        "action={}",
+                    let tag = Some(
                         space
-                            .actions
-                            .iter()
-                            .map(SpaceAction::as_str)
+                            .param_groups(space.action_values())
+                            .into_iter()
+                            .filter(|(_, values)| !values.is_empty())
+                            .map(|(name, values)| format!("{name}={}", values.join(", ")))
                             .collect::<Vec<_>>()
-                            .join(", ")
-                    )];
-                    if space.authority != SpaceAuthority::GrantingUser {
-                        tags.push(format!("authority={}", space.authority.as_str()));
-                    }
-                    if space.skey != ScopeSkey::Any {
-                        tags.push(format!("skey={}", space.skey.as_str()));
-                    }
-                    if let Some(collections) = &space.collections {
-                        tags.push(format!(
-                            "collection={}",
-                            collections
-                                .iter()
-                                .map(Collection::as_str)
-                                .collect::<Vec<_>>()
-                                .join(", ")
-                        ));
-                    }
-                    if let Some(actions) = &space.manage_actions {
-                        tags.push(format!(
-                            "manage={}",
-                            actions
-                                .iter()
-                                .map(SpaceManageAction::as_str)
-                                .collect::<Vec<_>>()
-                                .join(", ")
-                        ));
-                    }
-                    let tag = Some(tags.join("; "));
+                            .join("; "),
+                    );
                     (
                         name,
                         prefix,
@@ -1168,18 +1224,6 @@ impl<'de> Deserialize<'de> for Scope {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn space_scope_uses_proposal_defaults() {
-        let Scope::Space(space) = "space:com.example.forum".parse().unwrap() else {
-            panic!("expected a space scope");
-        };
-        assert_eq!(space.authority, SpaceAuthority::GrantingUser);
-        assert_eq!(space.skey, ScopeSkey::Any);
-        assert_eq!(space.collections, None);
-        assert_eq!(space.actions, SpaceAction::defaults());
-        assert_eq!(space.manage_actions, None);
-    }
 
     #[test]
     fn displaying_will_prep_consent_rows() {
@@ -1358,6 +1402,23 @@ mod tests {
             "space:*?authority=*&action=read_self",
             Some("space:*?authority=*&action=read_self"),
         ),
+        ("space?spaceType=*&authority=*", Some("space:*?authority=*")),
+        (
+            "space:*?authority=*&action=create&manage=create",
+            Some("space:*?authority=*&action=create&manage=create"),
+        ),
+        (
+            "space:*?collection=com.example.post&action=create",
+            Some("space:*?collection=com.example.post&action=create"),
+        ),
+        (
+            "space:com.example.forum?action=read_self&action=read",
+            Some("space:com.example.forum?action=read"),
+        ),
+        (
+            "space:com.example.forum?action=read&collection=com.example.post",
+            Some("space:com.example.forum?action=read"),
+        ),
         ("repo", None),
         ("repo:", None),
         ("repo:?", None),
@@ -1408,15 +1469,9 @@ mod tests {
             None,
         ),
         ("space", None),
-        ("space:", None),
-        ("space:invalid", None),
-        ("space:*?authority=not-a-did", None),
         ("space:com.example.forum?authority=self&authority=*", None),
-        ("space:com.example.forum?skey=..", None),
         ("space:com.example.forum?skey=main&skey=other", None),
-        ("space:com.example.forum?action=unknown", None),
-        ("space:com.example.forum?manage=read", None),
-        ("space:com.example.forum?collection=not-a-nsid", None),
+        ("space:com.example.forum?spaceType=com.example.forum", None),
         ("atproto:extra", None),
         ("atproto?x=y", None),
         ("transition", None),

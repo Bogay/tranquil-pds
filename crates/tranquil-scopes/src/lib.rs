@@ -19,7 +19,8 @@ pub use scope::{
     Accept, AccountAction, AccountAttr, AccountScope, Audience, BlobScope, Collection,
     IdentityAttr, IdentityScope, IncludeScope, Lxm, RepoAction, RepoScope, RpcScope, Scope,
     ScopeDisplay, ScopeLine, ScopeSkey, ScopeSpaceType, SpaceAction, SpaceAuthority,
-    SpaceManageAction, SpaceScope, Transition,
+    SpaceCollections, SpaceManageAction, SpaceReadLevel, SpaceRecordAccess, SpaceScope,
+    SpaceWriteVerb, SpaceWrites, Transition,
 };
 pub use scope_set::{Authority, ResolvedScopeSet, ScopeSet};
 pub use set::NonEmptySet;
