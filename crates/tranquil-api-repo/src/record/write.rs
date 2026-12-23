@@ -1,8 +1,7 @@
-use super::validation::{validate_record_size, validate_record_with_status};
+use super::validation::validate_record_with_status;
 use super::validation_mode::{ValidationMode, deserialize_validation_mode};
 use axum::{Json, extract::State};
 use cid::Cid;
-use jacquard_repo::storage::BlockStore;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::borrow::Cow;
@@ -13,9 +12,10 @@ use tranquil_pds::auth::{
     Active, Auth, AuthSource, RepoScopeAction, ScopeVerified, VerifyScope, require_not_migrated,
     require_verified_or_delegated,
 };
+use tranquil_pds::cid_types::RecordCid;
 use tranquil_pds::oauth::scopes::ScopeSet;
 use tranquil_pds::repo_ops::{
-    FinalizeParams, RecordOp, begin_repo_write, extract_backlinks, extract_blob_cids,
+    EncodedRecord, FinalizeParams, RecordOp, begin_repo_write, extract_backlinks,
     finalize_repo_write, with_repair_retry,
 };
 use tranquil_pds::state::AppState;
@@ -163,7 +163,6 @@ async fn create_record_inner(
 
     let rkey = input.rkey.clone().unwrap_or_else(Rkey::generate);
     let mut ops: Vec<RecordOp> = Vec::new();
-    let mut conflict_uris_to_cleanup: Vec<AtUri> = Vec::new();
 
     if !input.validate.should_skip() {
         let record_uri = AtUri::from_parts(did, &input.collection, &rkey);
@@ -215,9 +214,8 @@ async fn create_record_inner(
                 ops.push(RecordOp::Delete {
                     collection: conflict_collection,
                     rkey: conflict_rkey,
-                    prev: tranquil_pds::cid_types::RecordCid::from(prev_cid),
+                    prev: RecordCid::new(prev_cid),
                 });
-                conflict_uris_to_cleanup.push(conflict_uri);
             }
         }
     }
@@ -234,32 +232,20 @@ async fn create_record_inner(
         )));
     }
 
-    let record_ipld = tranquil_pds::util::json_to_ipld(&input.record);
-    let record_bytes = serde_ipld_dagcbor::to_vec(&record_ipld)
-        .map_err(|_| ApiError::InvalidRecord("Failed to serialize record".into()))?;
-
-    validate_record_size(&record_bytes)?;
-
-    let record_cid = ctx
-        .tracking_store
-        .put(&record_bytes)
-        .await
-        .map_err(|_| ApiError::InternalError(Some("Failed to save record block".into())))?;
+    let encoded = EncodedRecord::encode(&input.record)?;
+    let record_cid = encoded.cid();
     mst = mst
-        .add(&key, record_cid)
+        .add(&key, record_cid.into_cid())
         .await
         .map_err(|e| ApiError::from_mst_error("add record to MST", &e))?;
 
     ops.push(RecordOp::Create {
         collection: input.collection.clone(),
         rkey: rkey.clone(),
-        cid: tranquil_pds::cid_types::RecordCid::from(record_cid),
+        record: encoded,
     });
 
-    let blob_cids = extract_blob_cids(&input.record);
-
     let created_uri = AtUri::from_parts(did, &input.collection, &rkey);
-    let backlinks_to_add = extract_backlinks(&created_uri, &input.record);
 
     let commit_result = finalize_repo_write(
         state,
@@ -277,9 +263,6 @@ async fn create_record_inner(
                 })
             }),
             ops,
-            blob_cids: &blob_cids,
-            backlinks_to_add,
-            backlinks_to_remove: conflict_uris_to_cleanup,
         },
     )
     .await?;
@@ -371,27 +354,21 @@ async fn put_record_inner(
         r.map_err(|e| ApiError::from_mst_error("read MST for put", &e))
     };
 
+    let existing_cid = read_cid(mst.get(&key).await)?;
     if let Some(swap_record_str) = &input.swap_record {
-        let expected_cid = Cid::from_str(swap_record_str).ok();
-        let actual_cid = read_cid(mst.get(&key).await)?;
-        if expected_cid != actual_cid {
+        let expected_cid = RecordCid::from_str(swap_record_str)
+            .map_err(|_| ApiError::InvalidSwap(Some("Invalid swap record CID".into())))?;
+        if existing_cid != Some(expected_cid.into_cid()) {
             return Err(ApiError::InvalidSwap(Some(
-                "Record has been modified or does not exist".into(),
+                "Record has been modified or doesn't exist".into(),
             )));
         }
     }
 
-    let existing_cid = read_cid(mst.get(&key).await)?;
-    let record_ipld = tranquil_pds::util::json_to_ipld(&input.record);
-    let record_bytes = serde_ipld_dagcbor::to_vec(&record_ipld)
-        .map_err(|_| ApiError::InvalidRecord("Failed to serialize record".into()))?;
+    let encoded = EncodedRecord::encode(&input.record)?;
+    let record_cid = encoded.cid();
 
-    validate_record_size(&record_bytes)?;
-
-    let record_cid = jacquard_repo::mst::util::compute_cid(&record_bytes)
-        .map_err(|_| ApiError::InvalidRecord("Failed to compute record CID".into()))?;
-
-    if existing_cid == Some(record_cid) {
+    if existing_cid == Some(record_cid.into_cid()) {
         return Ok(PutRecordOutput {
             uri: AtUri::from_parts(did, &input.collection, &input.rkey),
             cid: record_cid.to_string(),
@@ -400,42 +377,34 @@ async fn put_record_inner(
         });
     }
 
-    ctx.tracking_store
-        .put(&record_bytes)
-        .await
-        .map_err(|_| ApiError::InternalError(Some("Failed to save record block".into())))?;
-
     let record_uri = AtUri::from_parts(did, &input.collection, &input.rkey);
-    let (new_mst, op, is_update, backlinks_to_remove) = match existing_cid {
+    let (new_mst, op, is_update) = match existing_cid {
         Some(prev_cid) => {
             let new_mst = mst
-                .update(&key, record_cid)
+                .update(&key, record_cid.into_cid())
                 .await
                 .map_err(|e| ApiError::from_mst_error("update record in MST", &e))?;
             let op = RecordOp::Update {
                 collection: input.collection.clone(),
                 rkey: input.rkey.clone(),
-                cid: tranquil_pds::cid_types::RecordCid::from(record_cid),
-                prev: tranquil_pds::cid_types::RecordCid::from(prev_cid),
+                record: encoded,
+                prev: RecordCid::new(prev_cid),
             };
-            (new_mst, op, true, vec![record_uri.clone()])
+            (new_mst, op, true)
         }
         None => {
             let new_mst = mst
-                .add(&key, record_cid)
+                .add(&key, record_cid.into_cid())
                 .await
                 .map_err(|e| ApiError::from_mst_error("add record to MST", &e))?;
             let op = RecordOp::Create {
                 collection: input.collection.clone(),
                 rkey: input.rkey.clone(),
-                cid: tranquil_pds::cid_types::RecordCid::from(record_cid),
+                record: encoded,
             };
-            (new_mst, op, false, vec![])
+            (new_mst, op, false)
         }
     };
-
-    let blob_cids = extract_blob_cids(&input.record);
-    let backlinks_to_add = extract_backlinks(&record_uri, &input.record);
 
     let commit_result = finalize_repo_write(
         state,
@@ -453,9 +422,6 @@ async fn put_record_inner(
                 })
             }),
             ops: vec![op],
-            blob_cids: &blob_cids,
-            backlinks_to_add,
-            backlinks_to_remove,
         },
     )
     .await?;

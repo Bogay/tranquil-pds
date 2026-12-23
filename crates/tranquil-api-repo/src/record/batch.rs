@@ -1,16 +1,11 @@
-use super::validation::{validate_record_size, validate_record_with_status};
+use super::validation::validate_record_with_status;
 use super::validation_mode::{ValidationMode, deserialize_validation_mode};
 use crate::record::write::{CommitInfo, ensure_record_type};
 use axum::{Json, extract::State};
-use bytes::Bytes;
-use jacquard_repo::{
-    mst::{Mst, util::compute_cid},
-    storage::BlockStore,
-};
+use jacquard_repo::mst::Mst;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tracing::info;
-use tranquil_db_traits::Backlink;
 use tranquil_pds::api::error::{ApiError, DbResultExt};
 use tranquil_pds::auth::{
     Active, Auth, WriteOpKind, require_not_migrated, require_verified_or_delegated,
@@ -19,38 +14,19 @@ use tranquil_pds::auth::{
 use tranquil_pds::cid_types::RecordCid;
 use tranquil_pds::repo::TrackingBlockStore;
 use tranquil_pds::repo_ops::{
-    CommitResult, FinalizeParams, RecordOp, begin_repo_write, extract_backlinks, extract_blob_cids,
-    finalize_repo_write, with_repair_retry,
+    CommitResult, EncodedRecord, FinalizeParams, RecordOp, begin_repo_write, finalize_repo_write,
+    with_repair_retry,
 };
 use tranquil_pds::state::AppState;
-use tranquil_pds::types::{AtIdentifier, AtUri, CidLink, Did, Nsid, Rkey};
+use tranquil_pds::types::{AtIdentifier, AtUri, Did, Nsid, Rkey};
 use tranquil_pds::validation::ValidationStatus;
 
 const MAX_BATCH_WRITES: usize = 200;
 
 struct WriteAccumulator {
     mst: Mst<TrackingBlockStore>,
-    blocks: Vec<(RecordCid, Bytes)>,
     results: Vec<WriteResult>,
     ops: Vec<RecordOp>,
-    all_blob_cids: Vec<CidLink>,
-    backlinks_to_add: Vec<Backlink>,
-    backlinks_to_remove: Vec<AtUri>,
-}
-
-fn queue_record(
-    blocks: &mut Vec<(RecordCid, Bytes)>,
-    value: &serde_json::Value,
-) -> Result<RecordCid, ApiError> {
-    let record_ipld = tranquil_pds::util::json_to_ipld(value);
-    let record_bytes = serde_ipld_dagcbor::to_vec(&record_ipld)
-        .map_err(|_| ApiError::InvalidRecord("Failed to serialize record".into()))?;
-    validate_record_size(&record_bytes)?;
-    let cid = compute_cid(&record_bytes)
-        .map(RecordCid::from)
-        .map_err(|_| ApiError::InternalError(Some("Failed to compute record CID".into())))?;
-    blocks.push((cid, record_bytes.into()));
-    Ok(cid)
 }
 
 async fn process_single_write(
@@ -61,12 +37,8 @@ async fn process_single_write(
 ) -> Result<WriteAccumulator, ApiError> {
     let WriteAccumulator {
         mst,
-        mut blocks,
         mut results,
         mut ops,
-        mut all_blob_cids,
-        mut backlinks_to_add,
-        mut backlinks_to_remove,
     } = acc;
 
     match write {
@@ -102,14 +74,13 @@ async fn process_single_write(
                     "Record already exists at {key}"
                 )));
             }
-            all_blob_cids.extend(extract_blob_cids(value));
-            let record_cid = queue_record(&mut blocks, value)?;
+            let encoded = EncodedRecord::encode(value)?;
+            let record_cid = encoded.cid();
             let new_mst = mst
                 .add(&key, record_cid.into_cid())
                 .await
                 .map_err(|e| ApiError::from_mst_error("add record to MST", &e))?;
             let uri = AtUri::from_parts(did, collection, &rkey);
-            backlinks_to_add.extend(extract_backlinks(&uri, value));
             results.push(WriteResult::CreateResult {
                 uri,
                 cid: record_cid.to_string(),
@@ -117,17 +88,13 @@ async fn process_single_write(
             });
             ops.push(RecordOp::Create {
                 collection: collection.clone(),
-                rkey: rkey.clone(),
-                cid: record_cid,
+                rkey,
+                record: encoded,
             });
             Ok(WriteAccumulator {
                 mst: new_mst,
-                blocks,
                 results,
                 ops,
-                all_blob_cids,
-                backlinks_to_add,
-                backlinks_to_remove,
             })
         }
         WriteOp::Update {
@@ -158,15 +125,13 @@ async fn process_single_write(
                 .ok_or_else(|| {
                     ApiError::InvalidRequest("Update target record does not exist".into())
                 })?;
-            all_blob_cids.extend(extract_blob_cids(value));
-            let record_cid = queue_record(&mut blocks, value)?;
+            let encoded = EncodedRecord::encode(value)?;
+            let record_cid = encoded.cid();
             let new_mst = mst
                 .update(&key, record_cid.into_cid())
                 .await
                 .map_err(|e| ApiError::from_mst_error("update record in MST", &e))?;
             let uri = AtUri::from_parts(did, collection, rkey);
-            backlinks_to_remove.push(uri.clone());
-            backlinks_to_add.extend(extract_backlinks(&uri, value));
             results.push(WriteResult::UpdateResult {
                 uri,
                 cid: record_cid.to_string(),
@@ -175,17 +140,13 @@ async fn process_single_write(
             ops.push(RecordOp::Update {
                 collection: collection.clone(),
                 rkey: rkey.clone(),
-                cid: record_cid,
-                prev: RecordCid::from(prev_record_cid),
+                record: encoded,
+                prev: RecordCid::new(prev_record_cid),
             });
             Ok(WriteAccumulator {
                 mst: new_mst,
-                blocks,
                 results,
                 ops,
-                all_blob_cids,
-                backlinks_to_add,
-                backlinks_to_remove,
             })
         }
         WriteOp::Delete { collection, rkey } => {
@@ -201,21 +162,16 @@ async fn process_single_write(
                 .delete(&key)
                 .await
                 .map_err(|e| ApiError::from_mst_error("delete record from MST", &e))?;
-            backlinks_to_remove.push(AtUri::from_parts(did, collection, rkey));
             results.push(WriteResult::DeleteResult {});
             ops.push(RecordOp::Delete {
                 collection: collection.clone(),
                 rkey: rkey.clone(),
-                prev: RecordCid::from(prev_record_cid),
+                prev: RecordCid::new(prev_record_cid),
             });
             Ok(WriteAccumulator {
                 mst: new_mst,
-                blocks,
                 results,
                 ops,
-                all_blob_cids,
-                backlinks_to_add,
-                backlinks_to_remove,
             })
         }
     }
@@ -230,12 +186,8 @@ async fn process_writes(
     use futures::stream::{self, TryStreamExt};
     let initial_acc = WriteAccumulator {
         mst: initial_mst,
-        blocks: Vec::new(),
         results: Vec::new(),
         ops: Vec::new(),
-        all_blob_cids: Vec::new(),
-        backlinks_to_add: Vec::new(),
-        backlinks_to_remove: Vec::new(),
     };
     stream::iter(writes.iter().map(Ok::<_, ApiError>))
         .try_fold(initial_acc, |acc, write| {
@@ -256,21 +208,9 @@ async fn execute_apply_writes(
 
     let WriteAccumulator {
         mst: final_mst,
-        blocks,
         results,
         ops,
-        all_blob_cids,
-        backlinks_to_add,
-        backlinks_to_remove,
     } = process_writes(&input.writes, mst, did, input.validate).await?;
-
-    let blocks = blocks
-        .into_iter()
-        .map(|(cid, bytes)| (cid.into_cid(), bytes));
-    ctx.tracking_store
-        .put_many(blocks)
-        .await
-        .map_err(|_| ApiError::InternalError(Some("Failed to store record".into())))?;
 
     let commit_result = finalize_repo_write(
         state,
@@ -282,9 +222,6 @@ async fn execute_apply_writes(
             controller_did,
             delegation_detail: write_summary,
             ops,
-            blob_cids: &all_blob_cids,
-            backlinks_to_add,
-            backlinks_to_remove,
         },
     )
     .await?;

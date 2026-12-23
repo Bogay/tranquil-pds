@@ -921,12 +921,9 @@ pub async fn complete_registration(
     Json(input): Json<CompleteRegistrationInput>,
 ) -> Result<Json<CompleteRegistrationResponse>, ApiError> {
     let client_ip = rate_limit.client_ip();
-    use jacquard_common::types::{integer::LimitedU32, string::Tid};
-    use jacquard_repo::{mst::Mst, storage::BlockStore};
     use k256::ecdsa::SigningKey;
     use rand::rngs::OsRng;
     use serde_json::json;
-    use std::sync::Arc;
 
     if input.token.len() > 100 {
         return Err(ApiError::InvalidRequest("Invalid token".into()));
@@ -1083,47 +1080,13 @@ pub async fn complete_registration(
     };
     tracing::info!(did = %did, handle = %handle, provider = %pending_preview.provider.as_str(), "Created DID for SSO account");
 
-    let encrypted_key_bytes = match tranquil_pds::config::encrypt_key(&secret_key_bytes) {
-        Ok(bytes) => bytes,
-        Err(e) => {
-            tracing::error!("Error encrypting signing key: {:?}", e);
-            return Err(ApiError::InternalError(None));
-        }
-    };
-
-    let mst = Mst::new(Arc::new(state.block_store.clone()));
-    let mst_root = match mst.persist().await {
-        Ok(c) => c,
-        Err(e) => {
-            tracing::error!("Error persisting MST: {:?}", e);
-            return Err(ApiError::InternalError(None));
-        }
-    };
-
-    let rev = Tid::now(LimitedU32::MIN);
-    let (commit_bytes, _sig) = match tranquil_pds::repo_ops::create_signed_commit(
+    let genesis = tranquil_accounts::provision::init_genesis_repo(
+        &state,
         &did,
-        mst_root,
-        &rev,
-        None,
         &signing_key,
-    ) {
-        Ok(result) => result,
-        Err(e) => {
-            tracing::error!("Error creating genesis commit: {:?}", e);
-            return Err(ApiError::InternalError(None));
-        }
-    };
-
-    let commit_cid: cid::Cid = match state.block_store.put(&commit_bytes).await {
-        Ok(c) => c,
-        Err(e) => {
-            tracing::error!("Error saving genesis commit: {:?}", e);
-            return Err(ApiError::InternalError(None));
-        }
-    };
-
-    let genesis_block_cids = vec![mst_root.to_bytes(), commit_cid.to_bytes()];
+        &secret_key_bytes,
+    )
+    .await?;
 
     let birthdate_pref = if tranquil_config::get().server.age_assurance_override {
         Some(json!({
@@ -1154,11 +1117,11 @@ pub async fn complete_registration(
             .clone()
             .map(|s| s.trim().trim_start_matches('@').to_lowercase())
             .filter(|s| !s.is_empty()),
-        encrypted_key_bytes: encrypted_key_bytes.clone(),
+        encrypted_key_bytes: genesis.encrypted_key_bytes.clone(),
         encryption_version: tranquil_pds::config::ENCRYPTION_VERSION,
-        commit_cid: tranquil_types::CidLink::from_cid(&commit_cid),
-        repo_rev: tranquil_types::Tid::from(rev.clone()),
-        genesis_block_cids,
+        commit_cid: genesis.commit_cid.to_cid_link(),
+        repo_rev: genesis.repo_rev.clone(),
+        genesis_block_cids: genesis.genesis_block_cids.clone(),
         invite_code: invite_registration.into_invite_code(),
         birthdate_pref,
         sso_provider: pending_preview.provider,
@@ -1198,39 +1161,14 @@ pub async fn complete_registration(
 
     let _ = state.repos.user.release_handle_reservation(&handle).await;
 
-    if let Err(e) =
-        tranquil_pds::repo_ops::sequence_identity_event(&state, &did, Some(&handle)).await
-    {
-        tracing::warn!("Failed to sequence identity event for {}: {}", did, e);
-    }
-    if let Err(e) = tranquil_pds::repo_ops::sequence_account_event(
+    tranquil_accounts::provision::sequence_new_account(
         &state,
         &did,
-        tranquil_db_traits::AccountStatus::Active,
+        &handle,
+        &genesis,
+        handle.as_str(),
     )
-    .await
-    {
-        tracing::warn!("Failed to sequence account event for {}: {}", did, e);
-    }
-
-    #[cfg(feature = "bsky")]
-    {
-        let profile_record = json!({
-            "$type": "app.bsky.actor.profile",
-            "displayName": handle.as_str()
-        });
-        if let Err(e) = tranquil_pds::repo_ops::create_record_internal(
-            &state,
-            &did,
-            &tranquil_pds::types::PROFILE_COLLECTION,
-            &tranquil_pds::types::PROFILE_RKEY,
-            &profile_record,
-        )
-        .await
-        {
-            tracing::warn!("Failed to create default profile for {}: {}", did, e);
-        };
-    }
+    .await;
 
     let app_password = generate_app_password();
     let app_password_name = "bsky.app".to_string();
@@ -1294,7 +1232,7 @@ pub async fn complete_registration(
 
         if is_standalone {
             let key_bytes = match tranquil_pds::config::decrypt_key(
-                &encrypted_key_bytes,
+                &genesis.encrypted_key_bytes,
                 Some(tranquil_pds::config::ENCRYPTION_VERSION),
             ) {
                 Ok(k) => k,

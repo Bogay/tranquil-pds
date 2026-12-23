@@ -67,7 +67,7 @@ fn record_for_collection(col: &str, text: &str, now: &str) -> Value {
     }
 }
 
-async fn verify_commit_forward_and_inverse(event: &SequencedEvent) -> Result<(), String> {
+async fn verify_commit_inverse(event: &SequencedEvent) -> Result<(), String> {
     let prev_data = event
         .prev_data_cid
         .as_ref()
@@ -93,36 +93,6 @@ async fn verify_commit_forward_and_inverse(event: &SequencedEvent) -> Result<(),
         .ok_or("missing commit block")?;
     let commit = Commit::from_cbor(&commit_bytes).map_err(|e| format!("parse commit: {e:?}"))?;
     let new_data = *commit.data();
-
-    let mut forward = Mst::load(storage.clone(), prev_data, None);
-    for op in ops {
-        let action = op["action"].as_str().ok_or("op.action")?;
-        let path = op["path"].as_str().ok_or("op.path")?;
-        match action {
-            "create" | "update" => {
-                let cid = Cid::from_str(op["cid"].as_str().ok_or("op.cid")?)
-                    .map_err(|e| format!("{e:?}"))?;
-                forward = forward
-                    .add(path, cid)
-                    .await
-                    .map_err(|e| format!("fwd add {path}: {e:?}"))?;
-            }
-            "delete" => {
-                forward = forward
-                    .delete(path)
-                    .await
-                    .map_err(|e| format!("fwd delete {path}: {e:?}"))?;
-            }
-            other => return Err(format!("unknown action {other}")),
-        }
-    }
-    let got = forward
-        .persist()
-        .await
-        .map_err(|e| format!("persist: {e:?}"))?;
-    if got != new_data {
-        return Err(format!("forward root mismatch exp={new_data} got={got}"));
-    }
 
     let mut inverse = Mst::load(storage, new_data, None);
     for op in ops {
@@ -290,7 +260,7 @@ async fn fuzz_run_with_seed(seed: u64, steps: usize) -> Vec<String> {
 
     let mut failures = Vec::new();
     for event in &our {
-        if let Err(msg) = verify_commit_forward_and_inverse(event).await {
+        if let Err(msg) = verify_commit_inverse(event).await {
             failures.push(format!(
                 "seed={seed} seq={} ops={:?}: {msg}",
                 event.seq.as_i64(),

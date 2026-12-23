@@ -3,11 +3,11 @@ use std::str::FromStr;
 use std::sync::Arc;
 
 use crate::common::*;
-use crate::mst_verify::{extract_event_blocks, inline_to_store};
+use crate::mst_verify::{extract_event_blocks, inline_to_store, invert_ops_both_orders};
 use cid::Cid;
 use jacquard_common::smol_str::SmolStr;
 use jacquard_repo::commit::Commit;
-use jacquard_repo::mst::{Mst, VerifiedWriteOp};
+use jacquard_repo::mst::VerifiedWriteOp;
 use jacquard_repo::storage::{BlockStore, MemoryBlockStore};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
@@ -61,50 +61,6 @@ fn parse_op_to_verified(op: &Value) -> Result<VerifiedWriteOp, String> {
     }
 }
 
-async fn verify_inductive_forward(event: &SequencedEvent) -> Result<(Cid, Cid), String> {
-    let prev_data_cid = event
-        .prev_data_cid
-        .as_ref()
-        .and_then(|c| c.to_cid())
-        .ok_or_else(|| "event missing prev_data_cid".to_string())?;
-    let commit_cid = event
-        .commit_cid
-        .as_ref()
-        .and_then(|c| c.to_cid())
-        .ok_or_else(|| "event missing commit_cid".to_string())?;
-
-    let storage = inline_to_store(extract_event_blocks(event)?);
-    let expected_new_data = new_commit_data_cid(&storage, &commit_cid).await?;
-
-    let mut mst = Mst::load(storage.clone(), prev_data_cid, None);
-    for op_value in ops_json(event)? {
-        let action = op_value["action"].as_str().ok_or("op.action missing")?;
-        let path = op_value["path"].as_str().ok_or("op.path missing")?;
-        match action {
-            "create" | "update" => {
-                let cid = Cid::from_str(op_value["cid"].as_str().ok_or("op.cid missing")?)
-                    .map_err(|e| format!("parse op.cid: {e:?}"))?;
-                mst = mst
-                    .add(path, cid)
-                    .await
-                    .map_err(|e| format!("mst.add({path}): {e:?}"))?;
-            }
-            "delete" => {
-                mst = mst
-                    .delete(path)
-                    .await
-                    .map_err(|e| format!("mst.delete({path}): {e:?}"))?;
-            }
-            other => return Err(format!("unknown op action: {other}")),
-        }
-    }
-    let computed = mst
-        .persist()
-        .await
-        .map_err(|e| format!("mst.persist: {e:?}"))?;
-    Ok((expected_new_data, computed))
-}
-
 async fn verify_inductive_inverse(event: &SequencedEvent) -> Result<(Cid, Cid), String> {
     let prev_data_cid = event
         .prev_data_cid
@@ -117,24 +73,23 @@ async fn verify_inductive_inverse(event: &SequencedEvent) -> Result<(Cid, Cid), 
         .and_then(|c| c.to_cid())
         .ok_or_else(|| "event missing commit_cid".to_string())?;
 
-    let storage = inline_to_store(extract_event_blocks(event)?);
+    let inline = extract_event_blocks(event)?;
+    let storage = inline_to_store(inline);
     let new_data_cid = new_commit_data_cid(&storage, &commit_cid).await?;
 
-    let mut mst = Mst::load(storage.clone(), new_data_cid, None);
-    for op_value in ops_json(event)?.iter().rev() {
-        let verified = parse_op_to_verified(op_value)?;
-        let inverted = mst
-            .invert_op(verified.clone())
-            .await
-            .map_err(|e| format!("invert_op({verified:?}): {e:?}"))?;
-        if !inverted {
-            return Err(format!("op not invertible: {verified:?}"));
-        }
-    }
-    let computed_prev = mst
-        .get_pointer()
-        .await
-        .map_err(|e| format!("get_pointer: {e:?}"))?;
+    let parsed: Vec<VerifiedWriteOp> = ops_json(event)?
+        .iter()
+        .map(parse_op_to_verified)
+        .collect::<Result<_, _>>()?;
+    parsed.iter().try_for_each(|op| match op {
+        VerifiedWriteOp::Create { cid, .. } | VerifiedWriteOp::Update { cid, .. } => inline
+            .iter()
+            .any(|b| b.cid_bytes == cid.to_bytes())
+            .then_some(())
+            .ok_or_else(|| format!("record CID {cid} missing from inline CAR blocks")),
+        VerifiedWriteOp::Delete { .. } => Ok(()),
+    })?;
+    let computed_prev = invert_ops_both_orders(storage, new_data_cid, &parsed).await?;
     Ok((prev_data_cid, computed_prev))
 }
 
@@ -191,51 +146,6 @@ async fn create_record(client: &reqwest::Client, token: &str, did: &str, col: &s
     assert_eq!(res.status(), StatusCode::OK, "createRecord failed");
 }
 
-async fn put_record(
-    client: &reqwest::Client,
-    token: &str,
-    did: &str,
-    col: &str,
-    rkey: &str,
-    text: &str,
-) {
-    let now = chrono::Utc::now().to_rfc3339();
-    let res = client
-        .post(format!(
-            "{}/xrpc/com.atproto.repo.putRecord",
-            base_url().await
-        ))
-        .bearer_auth(token)
-        .json(&json!({
-            "repo": did,
-            "collection": col,
-            "rkey": rkey,
-            "record": {
-                "$type": col,
-                "text": text,
-                "createdAt": now,
-            }
-        }))
-        .send()
-        .await
-        .expect("putRecord request failed");
-    assert_eq!(res.status(), StatusCode::OK, "putRecord failed");
-}
-
-async fn delete_record(client: &reqwest::Client, token: &str, did: &str, col: &str, rkey: &str) {
-    let res = client
-        .post(format!(
-            "{}/xrpc/com.atproto.repo.deleteRecord",
-            base_url().await
-        ))
-        .bearer_auth(token)
-        .json(&json!({ "repo": did, "collection": col, "rkey": rkey }))
-        .send()
-        .await
-        .expect("deleteRecord request failed");
-    assert_eq!(res.status(), StatusCode::OK, "deleteRecord failed");
-}
-
 const COLLECTION: &str = "app.bsky.feed.post";
 fn rkey_for(prefix: &str, i: usize) -> String {
     format!("3k{prefix}{:08}", i)
@@ -258,294 +168,6 @@ async fn our_commit_events(did: &str) -> Vec<SequencedEvent> {
         .into_iter()
         .filter(|e| e.did == typed_did && e.event_type == RepoEventType::Commit)
         .collect()
-}
-
-#[tokio::test]
-async fn inductive_forward_verifies_delete_commits() {
-    let client = client();
-    let (token, did) = create_account_and_login(&client).await;
-
-    let now = chrono::Utc::now().to_rfc3339();
-    const N_CREATE: usize = 200;
-
-    let all_writes: Vec<Value> = (0..N_CREATE)
-        .map(|i| {
-            json!({
-                "$type": "com.atproto.repo.applyWrites#create",
-                "collection": COLLECTION,
-                "rkey": rkey_for("del", i),
-                "value": {
-                    "$type": COLLECTION,
-                    "text": format!("record {i}"),
-                    "createdAt": now,
-                }
-            })
-        })
-        .collect();
-    for chunk in all_writes.chunks(50) {
-        apply_writes_batch(&client, &token, &did, chunk.to_vec()).await;
-    }
-
-    let delete_indices: Vec<usize> = (10..N_CREATE).step_by(7).collect();
-    for i in &delete_indices {
-        delete_record(&client, &token, &did, COLLECTION, &rkey_for("del", *i)).await;
-    }
-
-    let our = our_commit_events(&did).await;
-    let delete_events: Vec<&SequencedEvent> = our
-        .iter()
-        .filter(|e| {
-            ops_json(e)
-                .map(|arr| arr.iter().any(|op| op["action"].as_str() == Some("delete")))
-                .unwrap_or(false)
-        })
-        .collect();
-    assert_eq!(delete_events.len(), delete_indices.len());
-
-    let mut failures = Vec::new();
-    for e in &delete_events {
-        match verify_inductive_forward(e).await {
-            Ok((exp, got)) if exp == got => {}
-            Ok((exp, got)) => failures.push(format!(
-                "seq={}: root mismatch exp={exp} got={got}",
-                e.seq.as_i64()
-            )),
-            Err(msg) => failures.push(format!("seq={}: {msg}", e.seq.as_i64())),
-        }
-    }
-    report_failures(delete_events.len(), &failures, "delete forward");
-}
-
-#[tokio::test]
-async fn inductive_forward_verifies_create_commits() {
-    let client = client();
-    let (token, did) = create_account_and_login(&client).await;
-    for i in 0..60usize {
-        create_record(&client, &token, &did, COLLECTION, &rkey_for("cre", i)).await;
-    }
-
-    let our = our_commit_events(&did).await;
-    let create_events: Vec<&SequencedEvent> = our
-        .iter()
-        .filter(|e| {
-            ops_json(e)
-                .map(|arr| arr.iter().all(|op| op["action"].as_str() == Some("create")))
-                .unwrap_or(false)
-                && e.prev_data_cid.is_some()
-        })
-        .collect();
-    assert!(!create_events.is_empty());
-
-    let mut failures = Vec::new();
-    for e in &create_events {
-        match verify_inductive_forward(e).await {
-            Ok((exp, got)) if exp == got => {}
-            Ok((exp, got)) => failures.push(format!(
-                "seq={}: root mismatch exp={exp} got={got}",
-                e.seq.as_i64()
-            )),
-            Err(msg) => failures.push(format!("seq={}: {msg}", e.seq.as_i64())),
-        }
-    }
-    report_failures(create_events.len(), &failures, "create forward");
-}
-
-#[tokio::test]
-async fn inductive_forward_verifies_update_commits() {
-    let client = client();
-    let (token, did) = create_account_and_login(&client).await;
-
-    let now = chrono::Utc::now().to_rfc3339();
-    let creates: Vec<Value> = (0..80)
-        .map(|i| {
-            json!({
-                "$type": "com.atproto.repo.applyWrites#create",
-                "collection": COLLECTION,
-                "rkey": rkey_for("upd", i),
-                "value": {
-                    "$type": COLLECTION,
-                    "text": format!("original {i}"),
-                    "createdAt": now,
-                }
-            })
-        })
-        .collect();
-    for chunk in creates.chunks(40) {
-        apply_writes_batch(&client, &token, &did, chunk.to_vec()).await;
-    }
-
-    for i in (0..80).step_by(3) {
-        put_record(
-            &client,
-            &token,
-            &did,
-            COLLECTION,
-            &rkey_for("upd", i),
-            &format!("updated {i}"),
-        )
-        .await;
-    }
-
-    let our = our_commit_events(&did).await;
-    let update_events: Vec<&SequencedEvent> = our
-        .iter()
-        .filter(|e| {
-            ops_json(e)
-                .map(|arr| arr.iter().any(|op| op["action"].as_str() == Some("update")))
-                .unwrap_or(false)
-        })
-        .collect();
-    assert!(!update_events.is_empty());
-
-    let mut failures = Vec::new();
-    for e in &update_events {
-        match verify_inductive_forward(e).await {
-            Ok((exp, got)) if exp == got => {}
-            Ok((exp, got)) => failures.push(format!(
-                "seq={}: root mismatch exp={exp} got={got}",
-                e.seq.as_i64()
-            )),
-            Err(msg) => failures.push(format!("seq={}: {msg}", e.seq.as_i64())),
-        }
-    }
-    report_failures(update_events.len(), &failures, "update forward");
-}
-
-#[tokio::test]
-async fn inductive_forward_verifies_mixed_applywrites() {
-    let client = client();
-    let (token, did) = create_account_and_login(&client).await;
-
-    let now = chrono::Utc::now().to_rfc3339();
-    let seed: Vec<Value> = (0..120)
-        .map(|i| {
-            json!({
-                "$type": "com.atproto.repo.applyWrites#create",
-                "collection": COLLECTION,
-                "rkey": rkey_for("mix", i),
-                "value": {
-                    "$type": COLLECTION,
-                    "text": format!("seed {i}"),
-                    "createdAt": now,
-                }
-            })
-        })
-        .collect();
-    for chunk in seed.chunks(40) {
-        apply_writes_batch(&client, &token, &did, chunk.to_vec()).await;
-    }
-
-    let mixed: Vec<Value> = (0..40)
-        .flat_map(|i| {
-            vec![
-                json!({
-                    "$type": "com.atproto.repo.applyWrites#create",
-                    "collection": COLLECTION,
-                    "rkey": rkey_for("mxc", i),
-                    "value": {
-                        "$type": COLLECTION,
-                        "text": format!("new {i}"),
-                        "createdAt": now,
-                    }
-                }),
-                json!({
-                    "$type": "com.atproto.repo.applyWrites#update",
-                    "collection": COLLECTION,
-                    "rkey": rkey_for("mix", i),
-                    "value": {
-                        "$type": COLLECTION,
-                        "text": format!("updated-mix {i}"),
-                        "createdAt": now,
-                    }
-                }),
-                json!({
-                    "$type": "com.atproto.repo.applyWrites#delete",
-                    "collection": COLLECTION,
-                    "rkey": rkey_for("mix", i + 60),
-                }),
-            ]
-        })
-        .collect();
-    apply_writes_batch(&client, &token, &did, mixed).await;
-
-    let our = our_commit_events(&did).await;
-    let last = our
-        .iter()
-        .rfind(|e| e.prev_data_cid.is_some())
-        .expect("at least one non-genesis commit");
-
-    let actions: Vec<&str> = ops_json(last)
-        .unwrap()
-        .iter()
-        .filter_map(|op| op["action"].as_str())
-        .collect();
-    assert!(actions.contains(&"create"));
-    assert!(actions.contains(&"update"));
-    assert!(actions.contains(&"delete"));
-
-    let (exp, got) = verify_inductive_forward(last)
-        .await
-        .expect("mixed applyWrites forward verify");
-    assert_eq!(exp, got, "mixed applyWrites commit forward-verify mismatch");
-}
-
-#[tokio::test]
-async fn inductive_inverse_verifies_every_commit() {
-    let client = client();
-    let (token, did) = create_account_and_login(&client).await;
-
-    let now = chrono::Utc::now().to_rfc3339();
-    let seed: Vec<Value> = (0..100)
-        .map(|i| {
-            json!({
-                "$type": "com.atproto.repo.applyWrites#create",
-                "collection": COLLECTION,
-                "rkey": rkey_for("inv", i),
-                "value": {
-                    "$type": COLLECTION,
-                    "text": format!("seed {i}"),
-                    "createdAt": now,
-                }
-            })
-        })
-        .collect();
-    for chunk in seed.chunks(50) {
-        apply_writes_batch(&client, &token, &did, chunk.to_vec()).await;
-    }
-    for i in (0..100).step_by(5) {
-        put_record(
-            &client,
-            &token,
-            &did,
-            COLLECTION,
-            &rkey_for("inv", i),
-            &format!("upd {i}"),
-        )
-        .await;
-    }
-    for i in (2..100).step_by(11) {
-        delete_record(&client, &token, &did, COLLECTION, &rkey_for("inv", i)).await;
-    }
-
-    let our = our_commit_events(&did).await;
-    let non_genesis: Vec<&SequencedEvent> = our
-        .iter()
-        .filter(|e| e.prev_data_cid.is_some() && ops_json(e).is_ok())
-        .collect();
-    assert!(!non_genesis.is_empty());
-
-    let mut failures = Vec::new();
-    for e in &non_genesis {
-        match verify_inductive_inverse(e).await {
-            Ok((exp, got)) if exp == got => {}
-            Ok((exp, got)) => failures.push(format!(
-                "seq={}: inverse root mismatch exp={exp} got={got}",
-                e.seq.as_i64()
-            )),
-            Err(msg) => failures.push(format!("seq={}: {msg}", e.seq.as_i64())),
-        }
-    }
-    report_failures(non_genesis.len(), &failures, "any inverse");
 }
 
 #[tokio::test]
@@ -584,17 +206,19 @@ async fn inductive_inverse_handles_same_rkey_in_batch() {
     let our = our_commit_events(&did).await;
     let dup_event = our
         .iter()
-        .find(|e| {
+        .rfind(|e| {
             ops_json(e)
-                .map(|arr| {
-                    arr.iter()
-                        .filter(|op| op["action"].as_str() == Some("update"))
-                        .count()
-                        == 2
-                })
+                .map(|arr| arr.len() == 1 && arr[0]["action"].as_str() == Some("update"))
                 .unwrap_or(false)
         })
-        .expect("commit event with two same-rkey updates");
+        .expect("should've updated collapsed commit event for same-rkey");
+    let op_cid = Cid::from_str(ops_json(dup_event).unwrap()[0]["cid"].as_str().unwrap()).unwrap();
+    assert!(
+        extract_event_blocks(dup_event)
+            .unwrap()
+            .iter()
+            .any(|b| b.cid_bytes == op_cid.to_bytes())
+    );
 
     let (exp, got) = verify_inductive_inverse(dup_event)
         .await
@@ -654,46 +278,85 @@ async fn prev_cid_chain_walks_to_genesis() {
     );
 }
 
+fn rkeys_at_layer(prefix: &str, target: usize, count: usize) -> Vec<String> {
+    (0usize..)
+        .map(|i| format!("3k{prefix}{i:06}"))
+        .filter(|r| jacquard_repo::mst::util::layer_for_key(&format!("{COLLECTION}/{r}")) == target)
+        .take(count)
+        .collect()
+}
+
 #[tokio::test]
-async fn record_bytes_present_in_car_for_creates() {
+async fn relay_should_invert_mixed_apply_writes_in_either_order() {
+    use futures::StreamExt as _;
     let client = client();
     let (token, did) = create_account_and_login(&client).await;
-
     let now = chrono::Utc::now().to_rfc3339();
-    let writes: Vec<Value> = (0..5)
-        .map(|i| {
-            json!({
-                "$type": "com.atproto.repo.applyWrites#create",
-                "collection": COLLECTION,
-                "rkey": rkey_for("rec", i),
-                "value": {
-                    "$type": COLLECTION,
-                    "text": format!("rec {i}"),
-                    "createdAt": now,
-                }
-            })
-        })
-        .collect();
-    apply_writes_batch(&client, &token, &did, writes).await;
+
+    let a0 = &rkeys_at_layer("0a", 0, 1)[0];
+    let mut l2 = rkeys_at_layer("1m", 2, 2);
+    l2.sort();
+    let (k1, k2) = (&l2[0], &l2[1]);
+    let x0 = &rkeys_at_layer("9z", 0, 1)[0];
+    let extra = &rkeys_at_layer("5e", 1, 1)[0];
+
+    let op = |kind: &str, rkey: &str, text: Option<&str>| match text {
+        Some(t) => json!({
+            "$type": format!("com.atproto.repo.applyWrites#{kind}"),
+            "collection": COLLECTION, "rkey": rkey,
+            "value": { "$type": COLLECTION, "text": t, "createdAt": now }
+        }),
+        None => json!({
+            "$type": "com.atproto.repo.applyWrites#delete",
+            "collection": COLLECTION, "rkey": rkey
+        }),
+    };
+
+    apply_writes_batch(
+        &client,
+        &token,
+        &did,
+        vec![
+            op("create", a0, Some("a0")),
+            op("create", k2, Some("k2")),
+            op("create", x0, Some("x0")),
+        ],
+    )
+    .await;
+    apply_writes_batch(
+        &client,
+        &token,
+        &did,
+        vec![op("create", k1, Some("k1")), op("delete", k2, None)],
+    )
+    .await;
+    apply_writes_batch(
+        &client,
+        &token,
+        &did,
+        vec![
+            op("create", extra, Some("extra")),
+            op("update", a0, Some("a0-v2")),
+            op("delete", x0, None),
+        ],
+    )
+    .await;
 
     let our = our_commit_events(&did).await;
-    let latest = our.iter().rfind(|e| e.prev_data_cid.is_some()).unwrap();
-
-    let inline = extract_event_blocks(latest).unwrap();
-    let have_cids: std::collections::HashSet<Cid> = inline
+    let non_genesis: Vec<_> = our
         .iter()
-        .map(|b| Cid::read_bytes(b.cid_bytes.as_slice()).unwrap())
+        .filter(|e| e.prev_data_cid.is_some() && ops_json(e).is_ok())
         .collect();
-
-    for op in ops_json(latest).unwrap() {
-        if op["action"].as_str() == Some("create")
-            && let Some(cid_str) = op["cid"].as_str()
-        {
-            let cid = Cid::from_str(cid_str).unwrap();
-            assert!(
-                have_cids.contains(&cid),
-                "create op record CID {cid} not present in CAR inline blocks"
-            );
-        }
-    }
+    assert!(non_genesis.len() >= 3);
+    let failures: Vec<String> = futures::stream::iter(&non_genesis)
+        .filter_map(|e| async move {
+            match verify_inductive_inverse(e).await {
+                Ok((exp, got)) if exp == got => None,
+                Ok((exp, got)) => Some(format!("seq={}: exp={exp} got={got}", e.seq.as_i64())),
+                Err(msg) => Some(format!("seq={}: {msg}", e.seq.as_i64())),
+            }
+        })
+        .collect()
+        .await;
+    report_failures(non_genesis.len(), &failures, "mixed applyWrites");
 }

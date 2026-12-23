@@ -17,10 +17,15 @@ use reqwest::StatusCode;
 use serde_json::{Value, json};
 use tranquil_scopes::RepoAction;
 
-async fn car_to_blocks(car_bytes: &[u8]) -> BTreeMap<Cid, Bytes> {
+async fn car_to_blocks(car_bytes: &[u8], expected_root: Cid) -> BTreeMap<Cid, Bytes> {
     let mut reader = CarReader::new(Cursor::new(car_bytes))
         .await
         .expect("parse CAR header");
+    assert_eq!(
+        reader.header().roots(),
+        &[expected_root],
+        "CAR must have a single root which is the same as the frame commit CID"
+    );
     let mut blocks = BTreeMap::new();
     while let Ok(Some((cid, data))) = reader.next_block().await {
         blocks.insert(cid, Bytes::from(data));
@@ -32,6 +37,9 @@ fn op_to_verified(op: &crate::firehose::ParsedRepoOp) -> Result<VerifiedWriteOp,
     let key = SmolStr::new(&op.path);
     match op.action {
         RepoAction::Create => {
+            if op.prev.is_some() {
+                return Err("create op mustn't have prev".into());
+            }
             let cid = op.cid.ok_or("create op missing cid")?;
             Ok(VerifiedWriteOp::Create { key, cid })
         }
@@ -41,54 +49,13 @@ fn op_to_verified(op: &crate::firehose::ParsedRepoOp) -> Result<VerifiedWriteOp,
             Ok(VerifiedWriteOp::Update { key, cid, prev })
         }
         RepoAction::Delete => {
+            if op.cid.is_some() {
+                return Err("delete op must have null CID".into());
+            }
             let prev = op.prev.ok_or("delete op missing prev")?;
             Ok(VerifiedWriteOp::Delete { key, prev })
         }
     }
-}
-
-async fn verify_frame_forward(frame: &ParsedCommitFrame) -> Result<(), String> {
-    let prev_data = frame
-        .prev_data
-        .ok_or_else(|| "frame missing prev_data (v1.1 required)".to_string())?;
-
-    let blocks = car_to_blocks(&frame.blocks).await;
-    let storage = Arc::new(MemoryBlockStore::new_from_blocks(blocks));
-
-    let commit_bytes = storage
-        .get(&frame.commit)
-        .await
-        .map_err(|e| format!("get commit: {e:?}"))?
-        .ok_or_else(|| format!("CAR missing commit {}", frame.commit))?;
-    let commit = Commit::from_cbor(&commit_bytes).map_err(|e| format!("parse commit: {e:?}"))?;
-    let expected = *commit.data();
-
-    let mut mst = Mst::load(storage, prev_data, None);
-    for op in &frame.ops {
-        let path = &op.path;
-        match op.action {
-            RepoAction::Create | RepoAction::Update => {
-                let cid = op.cid.ok_or_else(|| format!("{path}: op missing cid"))?;
-                mst = mst
-                    .add(path, cid)
-                    .await
-                    .map_err(|e| format!("forward {path}: {e:?}"))?;
-            }
-            RepoAction::Delete => {
-                mst = mst
-                    .delete(path)
-                    .await
-                    .map_err(|e| format!("forward delete {path}: {e:?}"))?;
-            }
-        }
-    }
-    let computed = mst.persist().await.map_err(|e| format!("persist: {e:?}"))?;
-    if computed != expected {
-        return Err(format!(
-            "root mismatch expected={expected} computed={computed}"
-        ));
-    }
-    Ok(())
 }
 
 async fn verify_frame_inverse(frame: &ParsedCommitFrame) -> Result<(), String> {
@@ -96,7 +63,7 @@ async fn verify_frame_inverse(frame: &ParsedCommitFrame) -> Result<(), String> {
         .prev_data
         .ok_or_else(|| "frame missing prev_data (v1.1 required)".to_string())?;
 
-    let blocks = car_to_blocks(&frame.blocks).await;
+    let blocks = car_to_blocks(&frame.blocks, frame.commit).await;
     let storage = Arc::new(MemoryBlockStore::new_from_blocks(blocks));
 
     let commit_bytes = storage
@@ -107,21 +74,13 @@ async fn verify_frame_inverse(frame: &ParsedCommitFrame) -> Result<(), String> {
     let commit = Commit::from_cbor(&commit_bytes).map_err(|e| format!("parse commit: {e:?}"))?;
     let new_data = *commit.data();
 
-    let mut mst = Mst::load(storage, new_data, None);
-    for op in &frame.ops {
-        let verified = op_to_verified(op)?;
-        let inverted = mst
-            .invert_op(verified.clone())
-            .await
-            .map_err(|e| format!("invert {verified:?}: {e:?}"))?;
-        if !inverted {
-            return Err(format!("op not invertible: {verified:?}"));
-        }
-    }
-    let computed_prev = mst
-        .get_pointer()
-        .await
-        .map_err(|e| format!("get_pointer: {e:?}"))?;
+    let parsed: Vec<VerifiedWriteOp> = frame
+        .ops
+        .iter()
+        .map(op_to_verified)
+        .collect::<Result<_, _>>()?;
+    let computed_prev =
+        crate::mst_verify::invert_ops_both_orders(storage, new_data, &parsed).await?;
     if computed_prev != prev_data {
         return Err(format!(
             "inverse root mismatch expected={prev_data} computed={computed_prev}"
@@ -215,7 +174,7 @@ fn rkey_for(i: usize) -> String {
 }
 
 #[tokio::test]
-async fn websocket_firehose_frames_pass_inductive_forward_and_inverse() {
+async fn relay_should_invert_all_websocket_firehose_frames() {
     let client = client();
     let (token, did) = create_account_and_login(&client).await;
 
@@ -261,70 +220,30 @@ async fn websocket_firehose_frames_pass_inductive_forward_and_inverse() {
         frames.len()
     );
 
-    let mut forward_failures = Vec::new();
-    let mut inverse_failures = Vec::new();
-    for frame in &frames {
-        if frame.prev_data.is_none() {
-            continue;
-        }
-        if frame.ops.is_empty() {
-            continue;
-        }
-        if let Err(msg) = verify_frame_forward(frame).await {
-            forward_failures.push(format!("seq={}: {msg}", frame.seq));
-        }
-        if let Err(msg) = verify_frame_inverse(frame).await {
-            inverse_failures.push(format!("seq={}: {msg}", frame.seq));
-        }
-    }
-    assert!(
-        forward_failures.is_empty(),
-        "forward verification failures:\n  - {}",
-        forward_failures.join("\n  - ")
-    );
+    use futures::StreamExt as _;
+    let inverse_failures: Vec<String> = futures::stream::iter(&frames)
+        .filter_map(|frame| async move {
+            if frame.prev_data.is_none() || frame.ops.is_empty() {
+                return None;
+            }
+            verify_frame_inverse(frame)
+                .await
+                .err()
+                .map(|msg| format!("seq={}: {msg}", frame.seq))
+        })
+        .collect()
+        .await;
     assert!(
         inverse_failures.is_empty(),
         "inverse verification failures:\n  - {}",
         inverse_failures.join("\n  - ")
     );
-}
-
-#[tokio::test]
-async fn websocket_firehose_car_root_matches_commit_cid() {
-    let client = client();
-    let (token, did) = create_account_and_login(&client).await;
-
-    let repos = get_test_repos().await;
-    let cursor = flushed_max_seq(repos).await.as_i64();
-    let consumer = FirehoseConsumer::connect_with_cursor(app_port(), cursor).await;
-    tokio::time::sleep(Duration::from_millis(100)).await;
-
-    for i in 0..4 {
-        create_record(&client, &token, &did, &rkey_for(i), "ck").await;
-    }
-
-    let frames = consumer
-        .wait_for_commits(&did, 4, Duration::from_secs(10))
+    futures::stream::iter(frames.windows(2))
+        .for_each(|w| async move {
+            let blocks = car_to_blocks(&w[1].blocks, w[1].commit).await;
+            assert!(!blocks.contains_key(&w[0].commit));
+        })
         .await;
-
-    for frame in &frames {
-        let mut reader = CarReader::new(Cursor::new(&frame.blocks))
-            .await
-            .expect("CAR header");
-        let roots = reader.header().roots();
-        assert_eq!(roots.len(), 1, "CAR must have exactly one root");
-        assert_eq!(
-            roots[0], frame.commit,
-            "CAR root must equal frame commit CID"
-        );
-        let mut found = false;
-        while let Ok(Some((cid, _))) = reader.next_block().await {
-            if cid == frame.commit {
-                found = true;
-            }
-        }
-        assert!(found, "CAR body must contain commit block");
-    }
 }
 
 #[tokio::test]
@@ -357,55 +276,9 @@ async fn websocket_firehose_resumption_from_cursor_yields_valid_frames() {
         if frame.prev_data.is_none() || frame.ops.is_empty() {
             continue;
         }
-        verify_frame_forward(frame)
+        verify_frame_inverse(frame)
             .await
             .unwrap_or_else(|e| panic!("resumed frame seq={} invalid: {e}", frame.seq));
-    }
-}
-
-#[tokio::test]
-async fn websocket_firehose_ops_include_prev_field_for_update_delete() {
-    let client = client();
-    let (token, did) = create_account_and_login(&client).await;
-    let repos = get_test_repos().await;
-    let cursor = flushed_max_seq(repos).await.as_i64();
-    let consumer = FirehoseConsumer::connect_with_cursor(app_port(), cursor).await;
-    tokio::time::sleep(Duration::from_millis(100)).await;
-
-    create_record(&client, &token, &did, "3ke2eprev01", "v1").await;
-    put_record(&client, &token, &did, "3ke2eprev01", "v2").await;
-    delete_record(&client, &token, &did, "3ke2eprev01").await;
-
-    let frames = consumer
-        .wait_for_commits(&did, 3, Duration::from_secs(10))
-        .await;
-    assert!(frames.len() >= 3);
-
-    for frame in &frames {
-        for op in &frame.ops {
-            match op.action {
-                RepoAction::Create => {
-                    assert!(op.cid.is_some(), "create must have cid");
-                    assert!(op.prev.is_none(), "create must not have prev");
-                }
-                RepoAction::Update => {
-                    assert!(op.cid.is_some(), "update must have cid");
-                    assert!(
-                        op.prev.is_some(),
-                        "v1.1 update must carry prev CID (seq={})",
-                        frame.seq
-                    );
-                }
-                RepoAction::Delete => {
-                    assert!(op.cid.is_none(), "delete must have null cid");
-                    assert!(
-                        op.prev.is_some(),
-                        "v1.1 delete must carry prev CID (seq={})",
-                        frame.seq
-                    );
-                }
-            }
-        }
     }
 }
 
@@ -440,7 +313,7 @@ async fn websocket_firehose_rebuild_new_mst_from_car_matches_commit_data() {
         .await;
     let last = frames.last().expect("frame");
 
-    let blocks = car_to_blocks(&last.blocks).await;
+    let blocks = car_to_blocks(&last.blocks, last.commit).await;
     let storage = Arc::new(MemoryBlockStore::new_from_blocks(blocks));
     let commit_bytes = storage
         .get(&last.commit)

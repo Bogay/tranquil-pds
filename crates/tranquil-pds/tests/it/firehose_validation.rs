@@ -283,6 +283,7 @@ async fn test_firehose_frame_structure() {
         frame.rev
     );
     assert!(!frame.blocks.is_empty(), "Blocks should not be empty");
+    assert!(frame.blobs.is_empty(), "Frame blobs field must be empty");
     assert!(
         is_valid_time_format(&frame.time),
         "Time should be ISO 8601 with milliseconds and Z suffix"
@@ -346,110 +347,6 @@ async fn test_firehose_frame_structure() {
                 "CAR should contain op's record block: {}",
                 cid
             );
-        }
-    }
-
-    println!("\n-- validation complete --\n");
-
-    ws_stream.send(tungstenite::Message::Close(None)).await.ok();
-}
-
-#[tokio::test]
-async fn test_firehose_update_has_prev_field() {
-    let client = client();
-    let (token, did) = create_account_and_login(&client).await;
-
-    let profile_payload = json!({
-        "repo": did,
-        "collection": "app.bsky.actor.profile",
-        "rkey": "self",
-        "record": {
-            "$type": "app.bsky.actor.profile",
-            "displayName": "Test User v1",
-        }
-    });
-    let res = client
-        .post(format!(
-            "{}/xrpc/com.atproto.repo.putRecord",
-            base_url().await
-        ))
-        .bearer_auth(&token)
-        .json(&profile_payload)
-        .send()
-        .await
-        .expect("Failed to create profile");
-    assert_eq!(res.status(), StatusCode::OK);
-    let first_profile: Value = res.json().await.unwrap();
-    let first_cid = first_profile["cid"].as_str().unwrap();
-
-    let url = format!(
-        "ws://127.0.0.1:{}/xrpc/com.atproto.sync.subscribeRepos",
-        app_port()
-    );
-    let (mut ws_stream, _) = connect_async(&url).await.expect("Failed to connect");
-    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-
-    let update_payload = json!({
-        "repo": did,
-        "collection": "app.bsky.actor.profile",
-        "rkey": "self",
-        "record": {
-            "$type": "app.bsky.actor.profile",
-            "displayName": "Test User v2",
-        }
-    });
-    let res = client
-        .post(format!(
-            "{}/xrpc/com.atproto.repo.putRecord",
-            base_url().await
-        ))
-        .bearer_auth(&token)
-        .json(&update_payload)
-        .send()
-        .await
-        .expect("Failed to update profile");
-    assert_eq!(res.status(), StatusCode::OK);
-
-    let mut frame_opt: Option<CommitFrame> = None;
-    let timeout = tokio::time::timeout(std::time::Duration::from_secs(20), async {
-        loop {
-            let msg = match ws_stream.next().await {
-                Some(Ok(m)) => m,
-                _ => continue,
-            };
-            let raw_bytes = match msg {
-                tungstenite::Message::Binary(bin) => bin,
-                _ => continue,
-            };
-            if let Ok((_, f)) = parse_frame(&raw_bytes)
-                && f.repo == did
-            {
-                frame_opt = Some(f);
-                break;
-            }
-        }
-    })
-    .await;
-    assert!(timeout.is_ok(), "Timed out waiting for update commit");
-    let frame = frame_opt.expect("No matching frame found");
-
-    println!("\n-- update operation validation --\n");
-    println!("First profile CID: {}", first_cid);
-    println!("Frame prevData: {:?}", frame.prev_data);
-
-    for op in &frame.ops {
-        println!(
-            "Op: action={:?}, path={}, cid={:?}, prev={:?}",
-            op.action, op.path, op.cid, op.prev
-        );
-
-        if op.action == RepoAction::Update && op.path.contains("app.bsky.actor.profile") {
-            assert!(
-                op.prev.is_some(),
-                "Update operation should have 'prev' field with old CID! Got: {:?}",
-                op.prev
-            );
-            println!("  ✓ Update op has prev field: {:?}", op.prev);
         }
     }
 
@@ -576,86 +473,6 @@ async fn test_firehose_commit_has_prev_data() {
     );
 
     println!("\n-- validation complete --\n");
-
-    ws_stream.send(tungstenite::Message::Close(None)).await.ok();
-}
-
-#[tokio::test]
-async fn test_compare_raw_cbor_encoding() {
-    let client = client();
-    let (token, did) = create_account_and_login(&client).await;
-
-    let url = format!(
-        "ws://127.0.0.1:{}/xrpc/com.atproto.sync.subscribeRepos",
-        app_port()
-    );
-    let (mut ws_stream, _) = connect_async(&url).await.expect("Failed to connect");
-    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-
-    let post_payload = json!({
-        "repo": did,
-        "collection": "app.bsky.feed.post",
-        "record": {
-            "$type": "app.bsky.feed.post",
-            "text": "CBOR encoding test",
-            "createdAt": chrono::Utc::now().to_rfc3339(),
-        }
-    });
-    client
-        .post(format!(
-            "{}/xrpc/com.atproto.repo.createRecord",
-            base_url().await
-        ))
-        .bearer_auth(&token)
-        .json(&post_payload)
-        .send()
-        .await
-        .expect("Failed to create post");
-
-    let mut raw_bytes_opt: Option<Vec<u8>> = None;
-    let timeout = tokio::time::timeout(std::time::Duration::from_secs(10), async {
-        loop {
-            let msg = ws_stream.next().await.unwrap().unwrap();
-            let raw = match msg {
-                tungstenite::Message::Binary(bin) => bin,
-                _ => continue,
-            };
-            if let Ok((_, f)) = parse_frame(&raw)
-                && f.repo == did
-            {
-                raw_bytes_opt = Some(raw.to_vec());
-                break;
-            }
-        }
-    })
-    .await;
-    assert!(timeout.is_ok(), "Timed out waiting for event for our DID");
-    let raw_bytes = raw_bytes_opt.expect("No matching frame found");
-
-    println!("\n-- raw CBOR analysis --\n");
-    println!("Total frame size: {} bytes", raw_bytes.len());
-
-    fn bytes_to_hex(bytes: &[u8]) -> String {
-        bytes
-            .iter()
-            .map(|b| format!("{:02x}", b))
-            .collect::<Vec<_>>()
-            .join("")
-    }
-
-    println!(
-        "First 64 bytes (hex): {}",
-        bytes_to_hex(&raw_bytes[..64.min(raw_bytes.len())])
-    );
-
-    let header_end = find_cbor_map_end(&raw_bytes).expect("Failed to find header end");
-
-    println!("\nHeader section: {} bytes", header_end);
-    println!("Header hex: {}", bytes_to_hex(&raw_bytes[..header_end]));
-
-    println!("\nPayload section: {} bytes", raw_bytes.len() - header_end);
-
-    println!("\n-- analysis complete --\n");
 
     ws_stream.send(tungstenite::Message::Close(None)).await.ok();
 }

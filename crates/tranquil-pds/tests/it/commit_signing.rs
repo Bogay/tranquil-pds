@@ -102,9 +102,11 @@ fn test_create_signed_commit_helper() {
     let did: Did = "did:plc:testuser123456789abcdef"
         .parse()
         .expect("valid test DID");
-    let data_cid =
-        Cid::from_str("bafyreib2rxk3ryblouj3fxza5jvx6psmwewwessc4m6g6e7pqhhkwqomfi").unwrap();
-    let rev = Tid::now(LimitedU32::MIN);
+    let data_cid = tranquil_pds::cid_types::MstRootCid::from_str(
+        "bafyreib2rxk3ryblouj3fxza5jvx6psmwewwessc4m6g6e7pqhhkwqomfi",
+    )
+    .unwrap();
+    let rev = tranquil_pds::types::NextRev::genesis();
 
     let (signed_bytes, sig) = create_signed_commit(&did, data_cid, &rev, None, &signing_key)
         .expect("signing should succeed");

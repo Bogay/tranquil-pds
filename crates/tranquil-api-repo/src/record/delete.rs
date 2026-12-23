@@ -1,6 +1,5 @@
 use crate::record::write::{CommitInfo, prepare_repo_write};
 use axum::{Json, extract::State};
-use cid::Cid;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::str::FromStr;
@@ -11,7 +10,7 @@ use tranquil_pds::repo_ops::{
     FinalizeParams, RecordOp, begin_repo_write, finalize_repo_write, with_repair_retry,
 };
 use tranquil_pds::state::AppState;
-use tranquil_pds::types::{AtIdentifier, AtUri, Did, Nsid, Rkey};
+use tranquil_pds::types::{AtIdentifier, Did, Nsid, Rkey};
 use uuid::Uuid;
 
 #[derive(Deserialize)]
@@ -61,27 +60,24 @@ async fn delete_record_inner(
 
     let key = format!("{}/{}", input.collection, input.rkey);
 
-    if let Some(swap_record_str) = &input.swap_record {
-        let expected_cid = Cid::from_str(swap_record_str).ok();
-        let actual_cid = mst
-            .get(&key)
-            .await
-            .map_err(|e| ApiError::from_mst_error("read swap target from MST", &e))?;
-        if expected_cid != actual_cid {
-            return Err(ApiError::InvalidSwap(Some(
-                "Record has been modified or does not exist".into(),
-            )));
-        }
-    }
-
     let prev_record_cid = mst
         .get(&key)
         .await
         .map_err(|e| ApiError::from_mst_error("read prev record from MST", &e))?;
+
+    if let Some(swap_record_str) = &input.swap_record {
+        let expected_cid = RecordCid::from_str(swap_record_str)
+            .map_err(|_| ApiError::InvalidSwap(Some("Invalid swap record CID".into())))?;
+        if prev_record_cid != Some(expected_cid.into_cid()) {
+            return Err(ApiError::InvalidSwap(Some(
+                "Record has been modified or doesn't exist".into(),
+            )));
+        }
+    }
+
     let Some(prev_record_cid) = prev_record_cid else {
         return Ok(DeleteRecordOutput { commit: None });
     };
-
     let new_mst = mst
         .delete(&key)
         .await
@@ -90,10 +86,8 @@ async fn delete_record_inner(
     let op = RecordOp::Delete {
         collection: input.collection.clone(),
         rkey: input.rkey.clone(),
-        prev: RecordCid::from(prev_record_cid),
+        prev: RecordCid::new(prev_record_cid),
     };
-
-    let deleted_uri = AtUri::from_parts(did, &input.collection, &input.rkey);
 
     let commit_result = finalize_repo_write(
         state,
@@ -111,9 +105,6 @@ async fn delete_record_inner(
                 })
             }),
             ops: vec![op],
-            blob_cids: &[],
-            backlinks_to_add: vec![],
-            backlinks_to_remove: vec![deleted_uri],
         },
     )
     .await?;

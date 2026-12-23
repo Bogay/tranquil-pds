@@ -7,7 +7,7 @@ use multihash::Multihash;
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use sqlx::types::chrono::{DateTime, Utc};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 // When importing a large repo, including all blocks in a single statement
@@ -216,85 +216,87 @@ impl BlockStore for PostgresBlockStore {
     }
 }
 
+#[derive(Default)]
+struct StagedBlocks {
+    written: HashMap<Cid, Bytes>,
+    lookup: HashMap<Cid, Bytes>,
+    puts: Vec<(Cid, Bytes)>,
+}
+
 #[derive(Clone)]
 pub struct TrackingBlockStore<S: BlockStore> {
     inner: S,
-    written_blocks: Arc<Mutex<HashMap<Cid, Bytes>>>,
-    read_cids: Arc<Mutex<HashSet<Cid>>>,
+    staged: Arc<Mutex<StagedBlocks>>,
+}
+
+fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+fn compute_dag_cbor_cid(data: &[u8]) -> Result<Cid, RepoError> {
+    let hash = Sha256::digest(data);
+    let multihash = Multihash::wrap(0x12, &hash).map_err(|e| {
+        RepoError::storage(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("Failed to wrap multihash: {e:?}"),
+        ))
+    })?;
+    Ok(Cid::new_v1(0x71, multihash))
 }
 
 impl<S: BlockStore + Sync> TrackingBlockStore<S> {
     pub fn new(store: S) -> Self {
         Self {
             inner: store,
-            written_blocks: Arc::new(Mutex::new(HashMap::new())),
-            read_cids: Arc::new(Mutex::new(HashSet::new())),
-        }
-    }
-
-    pub fn get_written_cids(&self) -> Vec<Cid> {
-        match self.written_blocks.lock() {
-            Ok(guard) => guard.keys().copied().collect(),
-            Err(poisoned) => poisoned.into_inner().keys().copied().collect(),
+            staged: Arc::default(),
         }
     }
 
     pub fn take_written_blocks(&self) -> HashMap<Cid, Bytes> {
-        let mut guard = match self.written_blocks.lock() {
-            Ok(g) => g,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        std::mem::take(&mut *guard)
+        std::mem::take(&mut lock_unpoisoned(&self.staged).written)
     }
 
-    pub fn get_read_cids(&self) -> Vec<Cid> {
-        match self.read_cids.lock() {
-            Ok(guard) => guard.iter().cloned().collect(),
-            Err(poisoned) => poisoned.into_inner().iter().cloned().collect(),
+    pub async fn flush_with(
+        &self,
+        extra: impl IntoIterator<Item = (Cid, Bytes)>,
+    ) -> Result<Vec<Cid>, RepoError> {
+        let puts = std::mem::take(&mut lock_unpoisoned(&self.staged).puts);
+        let all: Vec<(Cid, Bytes)> = puts.into_iter().chain(extra).collect();
+        if all.is_empty() {
+            return Ok(Vec::new());
         }
-    }
-
-    pub fn get_all_relevant_cids(&self) -> Vec<Cid> {
-        let written = self.get_written_cids();
-        let read = self.get_read_cids();
-        let mut all: HashSet<Cid> = written.into_iter().collect();
-        all.extend(read);
-        all.into_iter().collect()
+        let cids: Vec<Cid> = all.iter().map(|(cid, _)| *cid).collect();
+        self.inner.put_many(all).await?;
+        Ok(cids)
     }
 }
 
 impl<S: BlockStore + Sync> BlockStore for TrackingBlockStore<S> {
     async fn get(&self, cid: &Cid) -> Result<Option<Bytes>, RepoError> {
-        let result = self.inner.get(cid).await?;
-        if result.is_some() {
-            match self.read_cids.lock() {
-                Ok(mut guard) => {
-                    guard.insert(*cid);
-                }
-                Err(poisoned) => {
-                    poisoned.into_inner().insert(*cid);
-                }
-            }
+        let staged = lock_unpoisoned(&self.staged).lookup.get(cid).cloned();
+        match staged {
+            Some(bytes) => Ok(Some(bytes)),
+            None => self.inner.get(cid).await,
         }
-        Ok(result)
     }
 
     async fn put(&self, data: &[u8]) -> Result<Cid, RepoError> {
-        let cid = self.inner.put(data).await?;
+        let cid = compute_dag_cbor_cid(data)?;
         let bytes = Bytes::copy_from_slice(data);
-        match self.written_blocks.lock() {
-            Ok(mut guard) => {
-                guard.insert(cid, bytes);
-            }
-            Err(poisoned) => {
-                poisoned.into_inner().insert(cid, bytes);
-            }
-        }
+        let mut s = lock_unpoisoned(&self.staged);
+        s.puts.push((cid, bytes.clone()));
+        s.lookup.insert(cid, bytes.clone());
+        s.written.insert(cid, bytes);
         Ok(cid)
     }
 
     async fn has(&self, cid: &Cid) -> Result<bool, RepoError> {
-        self.inner.has(cid).await
+        let hit = lock_unpoisoned(&self.staged).lookup.contains_key(cid);
+        if hit {
+            Ok(true)
+        } else {
+            self.inner.has(cid).await
+        }
     }
 
     async fn put_many(
@@ -302,33 +304,37 @@ impl<S: BlockStore + Sync> BlockStore for TrackingBlockStore<S> {
         blocks: impl IntoIterator<Item = (Cid, Bytes)> + Send,
     ) -> Result<(), RepoError> {
         let blocks: Vec<_> = blocks.into_iter().collect();
-        self.inner.put_many(blocks.clone()).await?;
-        match self.written_blocks.lock() {
-            Ok(mut guard) => guard.extend(blocks),
-            Err(poisoned) => poisoned.into_inner().extend(blocks),
-        }
+        let mut s = lock_unpoisoned(&self.staged);
+        s.puts.extend(blocks.iter().cloned());
+        s.lookup.extend(blocks.iter().cloned());
+        s.written.extend(blocks);
         Ok(())
     }
 
     async fn get_many(&self, cids: &[Cid]) -> Result<Vec<Option<Bytes>>, RepoError> {
-        let results = self.inner.get_many(cids).await?;
-        cids.iter()
-            .zip(results.iter())
-            .filter(|(_, result)| result.is_some())
-            .for_each(|(cid, _)| match self.read_cids.lock() {
-                Ok(mut guard) => {
-                    guard.insert(*cid);
-                }
-                Err(poisoned) => {
-                    poisoned.into_inner().insert(*cid);
-                }
-            });
-        Ok(results)
+        let staged_hits: Vec<Option<Bytes>> = {
+            let s = lock_unpoisoned(&self.staged);
+            cids.iter().map(|cid| s.lookup.get(cid).cloned()).collect()
+        };
+        let missing: Vec<Cid> = cids
+            .iter()
+            .zip(&staged_hits)
+            .filter_map(|(cid, hit)| hit.is_none().then_some(*cid))
+            .collect();
+        let mut fetched = if missing.is_empty() {
+            Vec::new()
+        } else {
+            self.inner.get_many(&missing).await?
+        }
+        .into_iter();
+        Ok(staged_hits
+            .into_iter()
+            .map(|hit| hit.or_else(|| fetched.next().flatten()))
+            .collect())
     }
 
     async fn apply_commit(&self, commit: CommitData) -> Result<(), RepoError> {
-        self.put_many(commit.blocks).await?;
-        Ok(())
+        self.put_many(commit.blocks).await
     }
 }
 

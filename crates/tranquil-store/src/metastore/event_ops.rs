@@ -211,7 +211,7 @@ impl<S: StorageIO + 'static> EventOps<S> {
             event_type: RepoEventType::Commit,
             commit_cid: Some(commit_cid.clone()),
             prev_cid: None,
-            prev_data_cid: Some(mst_root_cid.clone()),
+            prev_data_cid: None,
             ops: None,
             blobs: None,
             blocks: Some(tranquil_db_traits::EventBlocks::Inline(vec![
@@ -897,7 +897,7 @@ mod tests {
         let event = h.event_ops.get_event_by_seq(seq).unwrap().unwrap();
         assert_eq!(event.event_type, RepoEventType::Commit);
         assert_eq!(event.commit_cid, Some(commit_cid));
-        assert_eq!(event.prev_data_cid, Some(mst_cid));
+        assert_eq!(event.prev_data_cid, None);
         assert_eq!(event.rev, Some(test_rev(3)));
     }
 

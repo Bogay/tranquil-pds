@@ -13,7 +13,7 @@ use tranquil_pds::api::invite::check_registration_invite;
 use tranquil_pds::auth::{ServiceTokenVerifier, extract_auth_token_from_header, is_service_token};
 use tranquil_pds::rate_limit::{AccountCreationLimit, RateLimited};
 use tranquil_pds::state::AppState;
-use tranquil_pds::types::{CidLink, Did, Handle, Nsid, PlainPassword};
+use tranquil_pds::types::{Did, Handle, Nsid, PlainPassword};
 use tranquil_pds::validation::validate_password;
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -474,7 +474,7 @@ pub async fn create_account(
         Ok(r) => r,
         Err(e) => return e.into_response(),
     };
-    let commit_cid = CidLink::from(&repo.commit_cid);
+    let commit_cid = repo.commit_cid.to_cid_link();
     let repo_rev = repo.repo_rev.clone();
 
     let birthdate_pref = if tranquil_config::get().server.age_assurance_override {

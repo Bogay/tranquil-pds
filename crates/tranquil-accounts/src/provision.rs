@@ -1,4 +1,3 @@
-use jacquard_common::types::{integer::LimitedU32, string::Tid as JacquardTid};
 use jacquard_repo::{mst::Mst, storage::BlockStore};
 use k256::ecdsa::SigningKey;
 use std::sync::Arc;
@@ -10,7 +9,7 @@ use tranquil_pds::oauth::scopes::ScopeSet;
 use tranquil_pds::oauth::{REGISTRATION_FLOW_EXTENDED_EXPIRY_SECS, RequestId};
 use tranquil_pds::repo_ops::create_signed_commit;
 use tranquil_pds::state::AppState;
-use tranquil_pds::types::{CidLink, Did, Handle, Tid};
+use tranquil_pds::types::{Did, Handle, Tid};
 use tranquil_types::KemDidKey;
 use tranquil_types::kem_to_did_key;
 
@@ -80,8 +79,8 @@ pub async fn submit_plc_genesis(
 #[derive(Clone)]
 pub struct GenesisRepo {
     pub encrypted_key_bytes: Vec<u8>,
-    pub commit_cid: cid::Cid,
-    pub mst_root_cid: cid::Cid,
+    pub commit_cid: tranquil_pds::cid_types::CommitCid,
+    pub mst_root_cid: tranquil_pds::cid_types::MstRootCid,
     pub repo_rev: Tid,
     pub genesis_block_cids: Vec<Vec<u8>>,
 }
@@ -99,28 +98,44 @@ pub async fn init_genesis_repo(
         })?;
 
     let mst = Mst::new(Arc::new(state.block_store.clone()));
-    let mst_root = mst.persist().await.map_err(|e| {
-        tracing::error!("Error persisting MST: {:?}", e);
-        ApiError::InternalError(None)
-    })?;
+    let mst_root = mst
+        .persist()
+        .await
+        .map_err(|e| {
+            tracing::error!("Error persisting MST: {:?}", e);
+            ApiError::InternalError(None)
+        })
+        .and_then(|cid| {
+            tranquil_pds::cid_types::MstRootCid::try_new(cid)
+                .map_err(|_| ApiError::InternalError(None))
+        })?;
 
-    let rev = JacquardTid::now(LimitedU32::MIN);
-    let (commit_bytes, _sig) = create_signed_commit(did, mst_root, &rev, None, signing_key)
+    let next_rev = tranquil_pds::types::NextRev::genesis();
+    let (commit_bytes, _sig) = create_signed_commit(did, mst_root, &next_rev, None, signing_key)
         .map_err(|e| {
             tracing::error!("Error creating genesis commit: {:?}", e);
             ApiError::InternalError(None)
         })?;
+    let repo_rev = next_rev.into_tid();
 
-    let commit_cid: cid::Cid = state.block_store.put(&commit_bytes).await.map_err(|e| {
-        tracing::error!("Error saving genesis commit: {:?}", e);
-        ApiError::InternalError(None)
-    })?;
+    let commit_cid = state
+        .block_store
+        .put(&commit_bytes)
+        .await
+        .map_err(|e| {
+            tracing::error!("Error saving genesis commit: {:?}", e);
+            ApiError::InternalError(None)
+        })
+        .and_then(|cid| {
+            tranquil_pds::cid_types::CommitCid::try_new(cid)
+                .map_err(|_| ApiError::InternalError(None))
+        })?;
 
     Ok(GenesisRepo {
         encrypted_key_bytes,
         commit_cid,
         mst_root_cid: mst_root,
-        repo_rev: Tid::from(rev.clone()),
+        repo_rev,
         genesis_block_cids: vec![mst_root.to_bytes(), commit_cid.to_bytes()],
     })
 }
@@ -288,8 +303,8 @@ pub async fn sequence_new_account(
     if let Err(e) = tranquil_pds::repo_ops::sequence_genesis_commit(
         state,
         did,
-        &repo.commit_cid,
-        &repo.mst_root_cid,
+        repo.commit_cid,
+        repo.mst_root_cid,
         &repo.repo_rev,
     )
     .await
@@ -299,14 +314,13 @@ pub async fn sequence_new_account(
     if let Err(e) = tranquil_pds::repo_ops::sequence_sync_event(
         state,
         did,
-        &CidLink::from(&repo.commit_cid),
+        &repo.commit_cid.to_cid_link(),
         Some(&repo.repo_rev),
     )
     .await
     {
         tracing::warn!("Failed to sequence sync event for {}: {}", did, e);
     }
-    // TODO: make this configurable and also deduplicate with tranquil-oauth-server/src/sso_endpoints.rs:1210
     #[cfg(feature = "bsky")]
     {
         let profile_record = serde_json::json!({

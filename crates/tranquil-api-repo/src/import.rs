@@ -1,5 +1,4 @@
 use axum::{Json, body::Bytes, extract::State};
-use jacquard_common::types::{integer::LimitedU32, string::Tid};
 use jacquard_repo::storage::BlockStore;
 use k256::ecdsa::SigningKey;
 use serde_json::json;
@@ -188,21 +187,22 @@ pub async fn import_repo(
                 error!("Invalid signing key: {:?}", e);
                 ApiError::InternalError(None)
             })?;
-            let new_rev = Tid::now(LimitedU32::MIN);
-            let new_rev_str = new_rev.to_string();
+            let new_rev = tranquil_pds::types::NextRev::genesis();
+            let new_rev_str = new_rev.as_tid().to_string();
+            let data_cid = tranquil_pds::cid_types::MstRootCid::try_new(import_result.data_cid)
+                .map_err(|e| ApiError::InvalidRequest(format!("Invalid commit structure: {e}")))?;
             let (commit_bytes, _sig) =
-                create_signed_commit(did, import_result.data_cid, &new_rev, None, &signing_key)
-                    .map_err(|e| {
-                        error!("Failed to create new commit: {}", e);
-                        ApiError::InternalError(None)
-                    })?;
+                create_signed_commit(did, data_cid, &new_rev, None, &signing_key).map_err(|e| {
+                    error!("Failed to create new commit: {}", e);
+                    ApiError::InternalError(None)
+                })?;
             let new_root_cid: cid::Cid =
                 state.block_store.put(&commit_bytes).await.map_err(|e| {
                     error!("Failed to store new commit block: {:?}", e);
                     ApiError::InternalError(None)
                 })?;
             let new_root_cid_link = CidLink::from(&new_root_cid);
-            let new_rev_tid = tranquil_pds::types::Tid::from(new_rev.clone());
+            let new_rev_tid = new_rev.into_tid();
             state
                 .repos
                 .repo

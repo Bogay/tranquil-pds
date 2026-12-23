@@ -486,16 +486,16 @@ async fn format_event_inner(
         RepoEventType::Sync => return format_sync_event(&event, prefetched, state).await,
         RepoEventType::Commit => {}
     }
-    let ctx = prepare_commit_event(event, prefetched, state).await?;
-    let mut frame = ctx.frame;
+    let mut ctx = prepare_commit_event(event, prefetched, state).await?;
     if let Some(ref pc) = ctx.prev_cid
-        && let Some(prev_bytes) = ctx.inline_blocks.get(pc)
-        && let Some(rev) = extract_rev_from_commit_bytes(prev_bytes)
+        && *pc != ctx.commit_cid
+        && let Some(prev_bytes) = ctx.inline_blocks.remove(pc)
+        && let Some(rev) = extract_rev_from_commit_bytes(&prev_bytes)
     {
-        frame.since = Some(rev);
+        ctx.frame.since = Some(rev);
     }
     let (commit_bytes, other_blocks) = partition_blocks(ctx.inline_blocks, ctx.commit_cid)?;
-    finalize_commit_frame(frame, ctx.commit_cid, commit_bytes, other_blocks).await
+    finalize_commit_frame(ctx.frame, ctx.commit_cid, commit_bytes, other_blocks).await
 }
 
 pub async fn format_event_with_prefetched_blocks(

@@ -6,6 +6,7 @@ use std::hash::Hash;
 use std::marker::PhantomData;
 use std::ops::Deref;
 use std::str::FromStr;
+use std::sync::{LazyLock, Mutex};
 
 macro_rules! impl_string_common {
     ($name:ident) => {
@@ -776,8 +777,7 @@ validated_string_newtype! {
 
 impl Rkey {
     pub fn generate() -> Self {
-        use jacquard_common::types::integer::LimitedU32;
-        Self(jacquard_common::types::string::Tid::now(LimitedU32::MIN).to_string())
+        Self(Tid::now().into_inner())
     }
 
     pub fn is_tid(&self) -> bool {
@@ -844,10 +844,102 @@ validated_string_newtype! {
     validator = |s| jacquard_common::types::string::Tid::from_str(s).map(|v| v.as_str().to_owned()).map_err(|_| ());
 }
 
+const TID_CHARS: &[u8; 32] = b"234567abcdefghijklmnopqrstuvwxyz";
+const MAX_TID_RAW: u64 = 0x7FFF_FFFF_FFFF_FFFF;
+const MAX_TID_MICROS: u64 = MAX_TID_RAW >> 10;
+
+struct TidTicker {
+    last_micros: u64,
+    clock_id: u64,
+}
+
+impl TidTicker {
+    fn new() -> Self {
+        Self {
+            last_micros: 0,
+            clock_id: u64::from(rand::random::<u16>()) & 0x03FF,
+        }
+    }
+
+    fn next_now_raw(&mut self) -> u64 {
+        let now = u64::try_from(chrono::Utc::now().timestamp_micros())
+            .unwrap_or(0)
+            .min(MAX_TID_MICROS);
+        self.last_micros = if now > self.last_micros {
+            now
+        } else {
+            self.last_micros.saturating_add(1).min(MAX_TID_MICROS)
+        };
+        (self.last_micros << 10) | self.clock_id
+    }
+
+    fn next_now(&mut self) -> Tid {
+        Tid::from_u64(self.next_now_raw())
+    }
+
+    fn next_after(&mut self, prev: &Tid) -> Result<Tid, TidOverflowError> {
+        let prev_raw = prev.to_u64();
+        if prev_raw >= MAX_TID_RAW {
+            return Err(TidOverflowError);
+        }
+        let cand_raw = self.next_now_raw();
+        let next = if cand_raw > prev_raw {
+            cand_raw
+        } else if (prev_raw >> 10) < MAX_TID_MICROS {
+            (((prev_raw >> 10) + 1) << 10) | self.clock_id
+        } else {
+            prev_raw + 1
+        };
+        Ok(Tid::from_u64(next))
+    }
+}
+
+static RKEY_TICKER: LazyLock<Mutex<TidTicker>> = LazyLock::new(|| Mutex::new(TidTicker::new()));
+static REV_TICKER: LazyLock<Mutex<TidTicker>> = LazyLock::new(|| Mutex::new(TidTicker::new()));
+
+fn lock_ticker(t: &Mutex<TidTicker>) -> std::sync::MutexGuard<'_, TidTicker> {
+    t.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("TID counter reached 63-bit maximum")]
+pub struct TidOverflowError;
+
 impl Tid {
     pub fn now() -> Self {
-        use jacquard_common::types::integer::LimitedU32;
-        Self(jacquard_common::types::string::Tid::now(LimitedU32::MIN).to_string())
+        lock_ticker(&RKEY_TICKER).next_now()
+    }
+
+    fn from_u64(raw: u64) -> Self {
+        Self(
+            (0..13)
+                .rev()
+                .map(|s| TID_CHARS[((raw >> (s * 5)) & 0x1F) as usize] as char)
+                .collect(),
+        )
+    }
+
+    pub fn to_u64(&self) -> u64 {
+        self.0.bytes().fold(0u64, |acc, b| {
+            let d = if b <= b'7' { b - b'2' } else { b - b'a' + 6 };
+            (acc << 5) | u64::from(d)
+        })
+    }
+
+    pub fn timestamp_micros(&self) -> Option<u64> {
+        let raw = self.to_u64();
+        (raw <= MAX_TID_RAW).then_some(raw >> 10)
+    }
+
+    pub fn exceeds_future_drift(&self, max_drift: std::time::Duration) -> bool {
+        let now = u64::try_from(chrono::Utc::now().timestamp_micros()).unwrap_or(0);
+        let max_micros =
+            now.saturating_add(u64::try_from(max_drift.as_micros()).unwrap_or(u64::MAX));
+        self.timestamp_micros().is_none_or(|ts| ts > max_micros)
+    }
+
+    pub fn to_jacquard(&self) -> jacquard_common::types::string::Tid {
+        jacquard_common::types::string::Tid::raw(&self.0)
     }
 
     // TIDs sort like plain strings over base32-sortable
@@ -865,6 +957,40 @@ impl Tid {
 impl From<jacquard_common::types::string::Tid> for Tid {
     fn from(tid: jacquard_common::types::string::Tid) -> Self {
         Self(tid.to_string())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct NextRev(Tid);
+
+impl NextRev {
+    pub fn genesis() -> Self {
+        Self(lock_ticker(&REV_TICKER).next_now())
+    }
+
+    pub fn try_after(prev: &Tid) -> Result<Self, TidOverflowError> {
+        lock_ticker(&REV_TICKER).next_after(prev).map(Self)
+    }
+
+    pub fn try_after_all<'a>(
+        prevs: impl IntoIterator<Item = &'a Tid>,
+    ) -> Result<Self, TidOverflowError> {
+        prevs
+            .into_iter()
+            .max()
+            .map_or_else(|| Ok(Self::genesis()), Self::try_after)
+    }
+
+    pub fn as_tid(&self) -> &Tid {
+        &self.0
+    }
+
+    pub fn into_tid(self) -> Tid {
+        self.0
+    }
+
+    pub fn to_jacquard(&self) -> jacquard_common::types::string::Tid {
+        self.0.to_jacquard()
     }
 }
 
@@ -2720,7 +2846,24 @@ mod validated_newtype_tests {
     fn the_earliest_tid_sorts_below_every_generated_tid() {
         let earliest = Tid::earliest();
         assert!(Tid::new(earliest.as_str()).is_ok());
+        assert_eq!(earliest.to_u64(), 0);
         assert!(earliest.as_str() < Tid::now().as_str());
+    }
+
+    #[test]
+    fn should_advance_rev_monotonically_and_error_out_at_63_bit_max() {
+        let near_max = Tid::new("bzzzzzzzzzz22").unwrap();
+        let stepped = NextRev::try_after(&near_max).unwrap();
+        assert!(stepped.as_tid() > &near_max);
+        assert!(stepped.as_tid().timestamp_micros().is_some());
+
+        ["bzzzzzzzzzzzz", "c222222222222", "jzzzzzzzzzzzz"]
+            .into_iter()
+            .for_each(|unadvanceable| {
+                let tid = Tid::new(unadvanceable).unwrap();
+                assert!(NextRev::try_after(&tid).is_err());
+                assert!(tid.exceeds_future_drift(std::time::Duration::from_secs(300)));
+            });
     }
 
     #[test]

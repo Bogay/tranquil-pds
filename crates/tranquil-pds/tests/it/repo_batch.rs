@@ -1,5 +1,6 @@
 use crate::common::*;
 use chrono::Utc;
+use futures::StreamExt as _;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 use tranquil_db_traits::{Backlink, BacklinkPath};
@@ -7,17 +8,28 @@ use tranquil_pds::types::{AtUri, Did, Nsid, Rkey};
 
 #[tokio::test]
 async fn test_apply_writes_rejects_oversized_commit() {
+    use jacquard_repo::storage::BlockStore as _;
+
     let client = client();
     let (token, did) = create_account_and_login(&client).await;
 
-    let writes = ["a", "b", "c"].map(|text| {
+    let records = ["a", "b", "c"].map(|ch| {
+        json!({
+            "$type": "com.test.record",
+            "text": format!("{did}-{}", ch.repeat(666_550))
+        })
+    });
+    let expected_cids = records.iter().map(|rec| {
+        tranquil_pds::repo_ops::EncodedRecord::encode(rec)
+            .unwrap()
+            .cid()
+            .into_cid()
+    });
+    let writes = records.iter().map(|value| {
         json!({
             "$type": "com.atproto.repo.applyWrites#create",
             "collection": "com.test.record",
-            "value": {
-                "$type": "com.test.record",
-                "text": text.repeat(700_000)
-            }
+            "value": value
         })
     });
 
@@ -30,7 +42,7 @@ async fn test_apply_writes_rejects_oversized_commit() {
         .json(&json!({
             "repo": did,
             "validate": false,
-            "writes": writes
+            "writes": writes.collect::<Vec<_>>()
         }))
         .send()
         .await
@@ -48,6 +60,16 @@ async fn test_apply_writes_rejects_oversized_commit() {
             .starts_with("Commit blocks total"),
         "{body}"
     );
+
+    let store = get_test_block_store().await;
+    futures::stream::iter(expected_cids)
+        .for_each(|cid| async move {
+            assert!(
+                !store.has(&cid).await.unwrap(),
+                "we mustn't write a staged record block for an oversized commit"
+            );
+        })
+        .await;
 }
 
 #[tokio::test]

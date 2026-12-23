@@ -125,14 +125,12 @@ pub struct ErrorFrameBody {
 #[derive(Debug, Clone)]
 pub enum CommitFrameError {
     InvalidCommitCid(String),
-    InvalidBlobCid(String),
 }
 
 impl std::fmt::Display for CommitFrameError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::InvalidCommitCid(s) => write!(f, "Invalid commit CID: {}", s),
-            Self::InvalidBlobCid(s) => write!(f, "Invalid blob CID: {}", s),
         }
     }
 }
@@ -144,7 +142,6 @@ pub struct CommitFrameBuilder {
     did: Did,
     commit_cid: Cid,
     ops_json: serde_json::Value,
-    blob_cids: Vec<Cid>,
     time: chrono::DateTime<chrono::Utc>,
     rev: Option<Tid>,
 }
@@ -155,20 +152,17 @@ impl CommitFrameBuilder {
         did: Did,
         commit_cid: &CidLink,
         ops_json: serde_json::Value,
-        blob_links: Vec<CidLink>,
         time: chrono::DateTime<chrono::Utc>,
         rev: Option<Tid>,
     ) -> Result<Self, CommitFrameError> {
         let commit_cid = commit_cid
             .to_cid()
             .ok_or_else(|| CommitFrameError::InvalidCommitCid(commit_cid.to_string()))?;
-        let blob_cids: Vec<Cid> = blob_links.iter().filter_map(|s| s.to_cid()).collect();
         Ok(Self {
             seq,
             did,
             commit_cid,
             ops_json,
-            blob_cids,
             time,
             rev,
         })
@@ -200,7 +194,7 @@ impl CommitFrameBuilder {
             since,
             blocks: Vec::new(),
             ops,
-            blobs: self.blob_cids,
+            blobs: Vec::new(),
             time: format_atproto_time(self.time),
             prev_data: None,
         }
@@ -227,7 +221,6 @@ impl TryFrom<SequencedEvent> for CommitFrame {
             event.did.clone(),
             &commit_cid,
             event.ops.unwrap_or_default(),
-            event.blobs.unwrap_or_default(),
             event.created_at,
             event.rev,
         )?;
