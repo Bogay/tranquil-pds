@@ -3,7 +3,6 @@ use super::validation_mode::{ValidationMode, deserialize_validation_mode};
 use crate::record::write::{CommitInfo, ensure_record_type};
 use axum::{Json, extract::State};
 use bytes::Bytes;
-use cid::Cid;
 use jacquard_repo::{
     mst::{Mst, util::compute_cid},
     storage::BlockStore,
@@ -17,6 +16,7 @@ use tranquil_pds::auth::{
     Active, Auth, WriteOpKind, require_not_migrated, require_verified_or_delegated,
     verify_batch_write_scopes,
 };
+use tranquil_pds::cid_types::RecordCid;
 use tranquil_pds::repo::TrackingBlockStore;
 use tranquil_pds::repo_ops::{
     CommitResult, FinalizeParams, RecordOp, begin_repo_write, extract_backlinks, extract_blob_cids,
@@ -30,7 +30,7 @@ const MAX_BATCH_WRITES: usize = 200;
 
 struct WriteAccumulator {
     mst: Mst<TrackingBlockStore>,
-    blocks: Vec<(Cid, Bytes)>,
+    blocks: Vec<(RecordCid, Bytes)>,
     results: Vec<WriteResult>,
     ops: Vec<RecordOp>,
     all_blob_cids: Vec<CidLink>,
@@ -39,15 +39,16 @@ struct WriteAccumulator {
 }
 
 fn queue_record(
-    blocks: &mut Vec<(Cid, Bytes)>,
+    blocks: &mut Vec<(RecordCid, Bytes)>,
     value: &serde_json::Value,
-) -> Result<Cid, ApiError> {
+) -> Result<RecordCid, ApiError> {
     let record_ipld = tranquil_pds::util::json_to_ipld(value);
     let record_bytes = serde_ipld_dagcbor::to_vec(&record_ipld)
         .map_err(|_| ApiError::InvalidRecord("Failed to serialize record".into()))?;
     validate_record_size(&record_bytes)?;
     let cid = compute_cid(&record_bytes)
-        .map_err(|_| ApiError::InvalidRecord("Failed to compute record CID".into()))?;
+        .map(RecordCid::from)
+        .map_err(|_| ApiError::InternalError(Some("Failed to compute record CID".into())))?;
     blocks.push((cid, record_bytes.into()));
     Ok(cid)
 }
@@ -104,7 +105,7 @@ async fn process_single_write(
             all_blob_cids.extend(extract_blob_cids(value));
             let record_cid = queue_record(&mut blocks, value)?;
             let new_mst = mst
-                .add(&key, record_cid)
+                .add(&key, record_cid.into_cid())
                 .await
                 .map_err(|e| ApiError::from_mst_error("add record to MST", &e))?;
             let uri = AtUri::from_parts(did, collection, &rkey);
@@ -117,7 +118,7 @@ async fn process_single_write(
             ops.push(RecordOp::Create {
                 collection: collection.clone(),
                 rkey: rkey.clone(),
-                cid: tranquil_pds::cid_types::RecordCid::from(record_cid),
+                cid: record_cid,
             });
             Ok(WriteAccumulator {
                 mst: new_mst,
@@ -160,7 +161,7 @@ async fn process_single_write(
             all_blob_cids.extend(extract_blob_cids(value));
             let record_cid = queue_record(&mut blocks, value)?;
             let new_mst = mst
-                .update(&key, record_cid)
+                .update(&key, record_cid.into_cid())
                 .await
                 .map_err(|e| ApiError::from_mst_error("update record in MST", &e))?;
             let uri = AtUri::from_parts(did, collection, rkey);
@@ -174,8 +175,8 @@ async fn process_single_write(
             ops.push(RecordOp::Update {
                 collection: collection.clone(),
                 rkey: rkey.clone(),
-                cid: tranquil_pds::cid_types::RecordCid::from(record_cid),
-                prev: tranquil_pds::cid_types::RecordCid::from(prev_record_cid),
+                cid: record_cid,
+                prev: RecordCid::from(prev_record_cid),
             });
             Ok(WriteAccumulator {
                 mst: new_mst,
@@ -205,7 +206,7 @@ async fn process_single_write(
             ops.push(RecordOp::Delete {
                 collection: collection.clone(),
                 rkey: rkey.clone(),
-                prev: tranquil_pds::cid_types::RecordCid::from(prev_record_cid),
+                prev: RecordCid::from(prev_record_cid),
             });
             Ok(WriteAccumulator {
                 mst: new_mst,
@@ -263,12 +264,13 @@ async fn execute_apply_writes(
         backlinks_to_remove,
     } = process_writes(&input.writes, mst, did, input.validate).await?;
 
-    match blocks.as_slice() {
-        [] => Ok(()),
-        [(_, bytes)] => ctx.tracking_store.put(bytes).await.map(|_| ()),
-        _ => ctx.tracking_store.put_many(blocks).await,
-    }
-    .map_err(|_| ApiError::InternalError(Some("Failed to store record".into())))?;
+    let blocks = blocks
+        .into_iter()
+        .map(|(cid, bytes)| (cid.into_cid(), bytes));
+    ctx.tracking_store
+        .put_many(blocks)
+        .await
+        .map_err(|_| ApiError::InternalError(Some("Failed to store record".into())))?;
 
     let commit_result = finalize_repo_write(
         state,
