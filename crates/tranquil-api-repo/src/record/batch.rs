@@ -2,7 +2,12 @@ use super::validation::{validate_record_size, validate_record_with_status};
 use super::validation_mode::{ValidationMode, deserialize_validation_mode};
 use crate::record::write::{CommitInfo, ensure_record_type};
 use axum::{Json, extract::State};
-use jacquard_repo::{mst::Mst, storage::BlockStore};
+use bytes::Bytes;
+use cid::Cid;
+use jacquard_repo::{
+    mst::{Mst, util::compute_cid},
+    storage::BlockStore,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tracing::info;
@@ -25,6 +30,7 @@ const MAX_BATCH_WRITES: usize = 200;
 
 struct WriteAccumulator {
     mst: Mst<TrackingBlockStore>,
+    blocks: Vec<(Cid, Bytes)>,
     results: Vec<WriteResult>,
     ops: Vec<RecordOp>,
     all_blob_cids: Vec<CidLink>,
@@ -32,15 +38,29 @@ struct WriteAccumulator {
     backlinks_to_remove: Vec<AtUri>,
 }
 
+fn queue_record(
+    blocks: &mut Vec<(Cid, Bytes)>,
+    value: &serde_json::Value,
+) -> Result<Cid, ApiError> {
+    let record_ipld = tranquil_pds::util::json_to_ipld(value);
+    let record_bytes = serde_ipld_dagcbor::to_vec(&record_ipld)
+        .map_err(|_| ApiError::InvalidRecord("Failed to serialize record".into()))?;
+    validate_record_size(&record_bytes)?;
+    let cid = compute_cid(&record_bytes)
+        .map_err(|_| ApiError::InvalidRecord("Failed to compute record CID".into()))?;
+    blocks.push((cid, record_bytes.into()));
+    Ok(cid)
+}
+
 async fn process_single_write(
     write: &WriteOp,
     acc: WriteAccumulator,
     did: &Did,
     validate: ValidationMode,
-    tracking_store: &TrackingBlockStore,
 ) -> Result<WriteAccumulator, ApiError> {
     let WriteAccumulator {
         mst,
+        mut blocks,
         mut results,
         mut ops,
         mut all_blob_cids,
@@ -82,16 +102,7 @@ async fn process_single_write(
                 )));
             }
             all_blob_cids.extend(extract_blob_cids(value));
-            let record_ipld = tranquil_pds::util::json_to_ipld(value);
-            let record_bytes = serde_ipld_dagcbor::to_vec(&record_ipld)
-                .map_err(|_| ApiError::InvalidRecord("Failed to serialize record".into()))?;
-
-            validate_record_size(&record_bytes)?;
-
-            let record_cid = tracking_store
-                .put(&record_bytes)
-                .await
-                .map_err(|_| ApiError::InternalError(Some("Failed to store record".into())))?;
+            let record_cid = queue_record(&mut blocks, value)?;
             let new_mst = mst
                 .add(&key, record_cid)
                 .await
@@ -110,6 +121,7 @@ async fn process_single_write(
             });
             Ok(WriteAccumulator {
                 mst: new_mst,
+                blocks,
                 results,
                 ops,
                 all_blob_cids,
@@ -146,16 +158,7 @@ async fn process_single_write(
                     ApiError::InvalidRequest("Update target record does not exist".into())
                 })?;
             all_blob_cids.extend(extract_blob_cids(value));
-            let record_ipld = tranquil_pds::util::json_to_ipld(value);
-            let record_bytes = serde_ipld_dagcbor::to_vec(&record_ipld)
-                .map_err(|_| ApiError::InvalidRecord("Failed to serialize record".into()))?;
-
-            validate_record_size(&record_bytes)?;
-
-            let record_cid = tracking_store
-                .put(&record_bytes)
-                .await
-                .map_err(|_| ApiError::InternalError(Some("Failed to store record".into())))?;
+            let record_cid = queue_record(&mut blocks, value)?;
             let new_mst = mst
                 .update(&key, record_cid)
                 .await
@@ -176,6 +179,7 @@ async fn process_single_write(
             });
             Ok(WriteAccumulator {
                 mst: new_mst,
+                blocks,
                 results,
                 ops,
                 all_blob_cids,
@@ -205,6 +209,7 @@ async fn process_single_write(
             });
             Ok(WriteAccumulator {
                 mst: new_mst,
+                blocks,
                 results,
                 ops,
                 all_blob_cids,
@@ -220,11 +225,11 @@ async fn process_writes(
     initial_mst: Mst<TrackingBlockStore>,
     did: &Did,
     validate: ValidationMode,
-    tracking_store: &TrackingBlockStore,
 ) -> Result<WriteAccumulator, ApiError> {
     use futures::stream::{self, TryStreamExt};
     let initial_acc = WriteAccumulator {
         mst: initial_mst,
+        blocks: Vec::new(),
         results: Vec::new(),
         ops: Vec::new(),
         all_blob_cids: Vec::new(),
@@ -232,8 +237,8 @@ async fn process_writes(
         backlinks_to_remove: Vec::new(),
     };
     stream::iter(writes.iter().map(Ok::<_, ApiError>))
-        .try_fold(initial_acc, |acc, write| async move {
-            process_single_write(write, acc, did, validate, tracking_store).await
+        .try_fold(initial_acc, |acc, write| {
+            process_single_write(write, acc, did, validate)
         })
         .await
 }
@@ -250,12 +255,20 @@ async fn execute_apply_writes(
 
     let WriteAccumulator {
         mst: final_mst,
+        blocks,
         results,
         ops,
         all_blob_cids,
         backlinks_to_add,
         backlinks_to_remove,
-    } = process_writes(&input.writes, mst, did, input.validate, &ctx.tracking_store).await?;
+    } = process_writes(&input.writes, mst, did, input.validate).await?;
+
+    match blocks.as_slice() {
+        [] => Ok(()),
+        [(_, bytes)] => ctx.tracking_store.put(bytes).await.map(|_| ()),
+        _ => ctx.tracking_store.put_many(blocks).await,
+    }
+    .map_err(|_| ApiError::InternalError(Some("Failed to store record".into())))?;
 
     let commit_result = finalize_repo_write(
         state,
