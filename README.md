@@ -122,6 +122,7 @@ We currently don't have a shared space to chat and organize Tranquil things, but
 - [madoka.systems](https://tranquil.madoka.systems)
 - [Jockstrap](https://jockstrap.cloud)
 - [puppy.army](https://puppy.army)
+- [akky.gay](https://pds.akky.gay)
 - Your instance here!! Don't be a stranger.
 
 ### Special thanks
