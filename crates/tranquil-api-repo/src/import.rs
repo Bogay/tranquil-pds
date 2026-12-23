@@ -1,4 +1,5 @@
 use axum::{Json, body::Bytes, extract::State};
+use jacquard_repo::commit::Commit;
 use jacquard_repo::storage::BlockStore;
 use k256::ecdsa::SigningKey;
 use serde_json::json;
@@ -9,9 +10,8 @@ use tranquil_pds::auth::{Auth, NotTakendown};
 use tranquil_pds::oauth::scopes::{AccountAction, AccountAttr};
 use tranquil_pds::repo_ops::create_signed_commit;
 use tranquil_pds::state::AppState;
-use tranquil_pds::sync::import::{ImportError, apply_import, parse_car};
+use tranquil_pds::sync::import::{ImportError, apply_import, parse_car, prepare_import};
 use tranquil_pds::sync::verify::CarVerifier;
-use tranquil_pds::types::Did;
 use tranquil_types::CidLink;
 
 fn map_car_verify_error(e: tranquil_pds::sync::verify::VerifyError) -> ApiError {
@@ -21,7 +21,7 @@ fn map_car_verify_error(e: tranquil_pds::sync::verify::VerifyError) -> ApiError 
             commit_did,
             expected_did,
         } => ApiError::InvalidRepo(format!(
-            "CAR file is for DID {} but you are authenticated as {}",
+            "CAR file is for DID {} but you're authenticated as {}",
             commit_did, expected_did
         )),
         VerifyError::InvalidSignature => ApiError::InvalidRequest(
@@ -39,6 +39,39 @@ fn map_car_verify_error(e: tranquil_pds::sync::verify::VerifyError) -> ApiError 
         other => {
             error!("CAR verification failed: {:?}", other);
             ApiError::InvalidRequest(format!("CAR verification failed: {}", other))
+        }
+    }
+}
+
+fn map_import_error(e: ImportError, max_blocks: usize) -> ApiError {
+    match e {
+        ImportError::SizeLimitExceeded => {
+            ApiError::PayloadTooLarge(format!("Import exceeds block limit of {max_blocks}"))
+        }
+        ImportError::RepoNotFound => {
+            ApiError::RepoNotFound(Some("Repository not initialized for this account".into()))
+        }
+        ImportError::InvalidCbor(msg) => {
+            ApiError::InvalidRequest(format!("Invalid CBOR data: {msg}"))
+        }
+        ImportError::InvalidCommit(msg) => {
+            ApiError::InvalidRequest(format!("Invalid commit structure: {msg}"))
+        }
+        ImportError::BlockNotFound(cid) => {
+            ApiError::InvalidRequest(format!("Referenced block not found in CAR: {cid}"))
+        }
+        ImportError::ConcurrentModification => ApiError::InvalidSwap(Some(
+            "Repository is being modified by another operation, please retry".into(),
+        )),
+        ImportError::VerificationFailed(ve) => {
+            ApiError::InvalidRequest(format!("CAR verification failed: {ve}"))
+        }
+        ImportError::DidMismatch { car_did, auth_did } => ApiError::InvalidRequest(format!(
+            "CAR file is for DID {car_did} but you're authenticated as {auth_did}"
+        )),
+        other => {
+            error!("Import error: {:?}", other);
+            ApiError::InternalError(None)
         }
     }
 }
@@ -74,15 +107,6 @@ pub async fn import_repo(
         return Err(ApiError::AccountTakedown);
     }
     let user_id = user.id;
-    let expected_root_cid = state
-        .repos
-        .repo
-        .get_repo_root_cid_by_user_id(user_id)
-        .await
-        .map_err(|e| {
-            error!("DB error fetching repo root: {:?}", e);
-            ApiError::InternalError(None)
-        })?;
     let (root, blocks) = match parse_car(&body).await {
         Ok((r, b)) => (r, b),
         Err(ImportError::InvalidRootCount) => {
@@ -138,209 +162,178 @@ pub async fn import_repo(
     }
     let max_blocks = tranquil_config::get().import.max_blocks as usize;
     let _write_lock = state.repo_write_locks.lock(user_id).await;
+    let existing_repo = state.repos.repo.get_repo(user_id).await.map_err(|e| {
+        error!("DB error fetching repo: {:?}", e);
+        ApiError::InternalError(None)
+    })?;
+    let expected_root_cid = existing_repo.as_ref().map(|r| r.repo_root_cid.clone());
 
-    state
-        .block_store
-        .put_many(blocks.clone())
+    let prepared =
+        prepare_import(root, blocks, max_blocks).map_err(|e| map_import_error(e, max_blocks))?;
+    let key_row = state
+        .repos
+        .user
+        .get_user_with_key_by_did(did)
         .await
         .map_err(|e| {
-            error!("Failed to store import blocks: {:?}", e);
+            error!("DB error fetching signing key: {:?}", e);
             ApiError::InternalError(None)
+        })?
+        .ok_or_else(|| {
+            error!("No signing key found for user {}", did);
+            ApiError::InternalError(Some("Signing key not found".into()))
         })?;
-
-    match apply_import(
-        &state.repos.repo,
-        user_id,
-        root,
-        blocks.clone(),
-        max_blocks,
-        expected_root_cid.as_ref(),
-    )
-    .await
-    {
-        Ok(import_result) => {
-            info!(
-                "Successfully imported {} records for user {}",
-                import_result.records.len(),
-                did
-            );
-            let key_row = state
-                .repos
-                .user
-                .get_user_with_key_by_did(did)
+    let key_bytes =
+        tranquil_pds::config::decrypt_key(&key_row.key_bytes, key_row.encryption_version).map_err(
+            |e| {
+                error!("Failed to decrypt signing key: {}", e);
+                ApiError::InternalError(None)
+            },
+        )?;
+    let signing_key = SigningKey::from_slice(&key_bytes).map_err(|e| {
+        error!("Invalid signing key: {:?}", e);
+        ApiError::InternalError(None)
+    })?;
+    let existing_rev = match existing_repo {
+        Some(ref repo) if repo.repo_rev.is_some() => repo.repo_rev.clone(),
+        Some(ref repo) => {
+            let prev_cid = repo
+                .repo_root_cid
+                .to_cid()
+                .ok_or_else(|| ApiError::InternalError(Some("Invalid repo root CID".into())))?;
+            let prev_commit_block = state
+                .block_store
+                .get(&prev_cid)
                 .await
                 .map_err(|e| {
-                    error!("DB error fetching signing key: {:?}", e);
+                    error!("Failed to load existing commit block: {:?}", e);
                     ApiError::InternalError(None)
                 })?
                 .ok_or_else(|| {
-                    error!("No signing key found for user {}", did);
-                    ApiError::InternalError(Some("Signing key not found".into()))
+                    ApiError::InternalError(Some("Existing commit block not found".into()))
                 })?;
-            let key_bytes =
-                tranquil_pds::config::decrypt_key(&key_row.key_bytes, key_row.encryption_version)
-                    .map_err(|e| {
-                    error!("Failed to decrypt signing key: {}", e);
-                    ApiError::InternalError(None)
-                })?;
-            let signing_key = SigningKey::from_slice(&key_bytes).map_err(|e| {
-                error!("Invalid signing key: {:?}", e);
+            let commit = Commit::from_cbor(&prev_commit_block).map_err(|e| {
+                error!("Failed to decode existing commit block: {:?}", e);
                 ApiError::InternalError(None)
             })?;
-            let new_rev = tranquil_pds::types::NextRev::genesis();
-            let new_rev_str = new_rev.as_tid().to_string();
-            let data_cid = tranquil_pds::cid_types::MstRootCid::try_new(import_result.data_cid)
-                .map_err(|e| ApiError::InvalidRequest(format!("Invalid commit structure: {e}")))?;
-            let (commit_bytes, _sig) =
-                create_signed_commit(did, data_cid, &new_rev, None, &signing_key).map_err(|e| {
-                    error!("Failed to create new commit: {}", e);
-                    ApiError::InternalError(None)
-                })?;
-            let new_root_cid: cid::Cid =
-                state.block_store.put(&commit_bytes).await.map_err(|e| {
-                    error!("Failed to store new commit block: {:?}", e);
-                    ApiError::InternalError(None)
-                })?;
-            let new_root_cid_link = CidLink::from(&new_root_cid);
-            let new_rev_tid = new_rev.into_tid();
+            Some(tranquil_pds::types::Tid::from(commit.rev().clone()))
+        }
+        None => None,
+    };
+    let prev_revs: Vec<tranquil_pds::types::Tid> = [existing_rev, Some(prepared.rev.clone())]
+        .into_iter()
+        .flatten()
+        .collect();
+    let next_rev = tranquil_pds::types::NextRev::try_after_all(prev_revs.iter())
+        .map_err(|e| ApiError::InvalidRequest(e.to_string()))?;
+    let (commit_bytes, _sig) =
+        create_signed_commit(did, prepared.data_cid, &next_rev, None, &signing_key).map_err(
+            |e| {
+                error!("Failed to create new commit: {}", e);
+                ApiError::InternalError(None)
+            },
+        )?;
+    let new_rev_tid = next_rev.into_tid();
+
+    let record_count = apply_import(
+        &state.repos.repo,
+        user_id,
+        prepared,
+        expected_root_cid.as_ref(),
+    )
+    .await
+    .map_err(|e| map_import_error(e, max_blocks))?;
+
+    info!(
+        "Successfully imported {} records for user {}",
+        record_count, did
+    );
+    let new_root_cid: cid::Cid = state.block_store.put(&commit_bytes).await.map_err(|e| {
+        error!("Failed to store new commit block: {:?}", e);
+        ApiError::InternalError(None)
+    })?;
+    let new_root_cid_link = CidLink::from(&new_root_cid);
+    state
+        .repos
+        .repo
+        .update_repo_root(user_id, &new_root_cid_link, &new_rev_tid)
+        .await
+        .map_err(|e| {
+            error!("Failed to update repo root: {:?}", e);
+            ApiError::InternalError(None)
+        })?;
+    match tranquil_pds::repo_ops::collect_current_repo_blocks(&state.block_store, &new_root_cid)
+        .await
+    {
+        Ok(reachable) => {
+            if !reachable.is_complete() {
+                error!(
+                    unreadable = reachable.unreadable,
+                    "scheduling a structural repair because some blocks of the imported \
+                     repo were unreadable"
+                );
+                tranquil_pds::repo_ops::schedule_repo_repair(&state, user_id);
+            }
             state
                 .repos
                 .repo
-                .update_repo_root(user_id, &new_root_cid_link, &new_rev_tid)
+                .insert_user_blocks(user_id, &reachable.block_cids, &new_rev_tid)
                 .await
                 .map_err(|e| {
-                    error!("Failed to update repo root: {:?}", e);
+                    error!("Failed to insert user_blocks: {:?}", e);
                     ApiError::InternalError(None)
                 })?;
-            match tranquil_pds::repo_ops::collect_current_repo_blocks(
-                &state.block_store,
-                &new_root_cid,
-            )
-            .await
-            {
-                Ok(reachable) => {
-                    if !reachable.is_complete() {
-                        error!(
-                            unreadable = reachable.unreadable,
-                            "scheduling a structural repair because the imported repo walk could \
-                             not read every block"
-                        );
-                        tranquil_pds::repo_ops::schedule_repo_repair(&state, user_id);
-                    }
-                    state
-                        .repos
-                        .repo
-                        .insert_user_blocks(user_id, &reachable.block_cids, &new_rev_tid)
-                        .await
-                        .map_err(|e| {
-                            error!("Failed to insert user_blocks: {:?}", e);
-                            ApiError::InternalError(None)
-                        })?;
-                }
-                Err(e) => {
-                    error!(
-                        "Failed to walk the imported repo: {:?}. The root is already updated and \
-                         a scheduled structural repair will rebuild user_blocks",
-                        e
-                    );
-                    tranquil_pds::repo_ops::schedule_repo_repair(&state, user_id);
-                }
-            }
-            let new_root_str = new_root_cid.to_string();
-            info!(
-                "Created new commit for imported repo: cid={}, rev={}",
-                new_root_str, new_rev_str
-            );
-            if !is_migration
-                && let Err(e) =
-                    sequence_import_event(&state, did, &new_root_cid_link, &commit_bytes).await
-            {
-                warn!("Failed to sequence import event: {:?}", e);
-            }
-            if tranquil_config::get().server.age_assurance_override {
-                let birthdate_pref = json!({
-                    "$type": "app.bsky.actor.defs#personalDetailsPref",
-                    "birthDate": "1998-05-06T00:00:00.000Z"
-                });
-                if let Err(e) = state
-                    .repos
-                    .infra
-                    .insert_account_preference_if_not_exists(
-                        user_id,
-                        "app.bsky.actor.defs#personalDetailsPref",
-                        birthdate_pref,
-                    )
-                    .await
-                {
-                    warn!(
-                        "Failed to set default birthdate preference for migrated user: {:?}",
-                        e
-                    );
-                }
-            }
-            Ok(Json(EmptyResponse {}))
         }
-        Err(ImportError::SizeLimitExceeded) => Err(ApiError::PayloadTooLarge(format!(
-            "Import exceeds block limit of {}",
-            max_blocks
-        ))),
-        Err(ImportError::RepoNotFound) => Err(ApiError::RepoNotFound(Some(
-            "Repository not initialized for this account".into(),
-        ))),
-        Err(ImportError::InvalidCbor(msg)) => Err(ApiError::InvalidRequest(format!(
-            "Invalid CBOR data: {}",
-            msg
-        ))),
-        Err(ImportError::InvalidCommit(msg)) => Err(ApiError::InvalidRequest(format!(
-            "Invalid commit structure: {}",
-            msg
-        ))),
-        Err(ImportError::BlockNotFound(cid)) => Err(ApiError::InvalidRequest(format!(
-            "Referenced block not found in CAR: {}",
-            cid
-        ))),
-        Err(ImportError::ConcurrentModification) => Err(ApiError::InvalidSwap(Some(
-            "Repository is being modified by another operation, please retry".into(),
-        ))),
-        Err(ImportError::VerificationFailed(ve)) => Err(ApiError::InvalidRequest(format!(
-            "CAR verification failed: {}",
-            ve
-        ))),
-        Err(ImportError::DidMismatch { car_did, auth_did }) => Err(ApiError::InvalidRequest(
-            format!("CAR is for {} but authenticated as {}", car_did, auth_did),
-        )),
         Err(e) => {
-            error!("Import error: {:?}", e);
-            Err(ApiError::InternalError(None))
+            error!(
+                "Failed to read the imported repo's blocks: {:?}. The root is already updated and \
+                 a scheduled structural repair will rebuild user_blocks",
+                e
+            );
+            tranquil_pds::repo_ops::schedule_repo_repair(&state, user_id);
         }
     }
-}
-
-async fn sequence_import_event(
-    state: &AppState,
-    did: &Did,
-    commit_cid: &CidLink,
-    commit_bytes: &[u8],
-) -> Result<(), tranquil_db_traits::DbError> {
-    let commit_cid_parsed = commit_cid
-        .to_cid()
-        .expect("CidLink invariant: validated at construction");
-    let inline_commit = tranquil_db_traits::EventBlockInline {
-        cid_bytes: commit_cid_parsed.to_bytes(),
-        data: commit_bytes.to_vec(),
-    };
-    let data = tranquil_db_traits::CommitEventData {
-        did: did.clone(),
-        event_type: tranquil_db_traits::RepoEventType::Commit,
-        commit_cid: Some(commit_cid.clone()),
-        prev_cid: None,
-        ops: Some(serde_json::json!([])),
-        blobs: Some(vec![]),
-        blocks: Some(vec![inline_commit]),
-        prev_data_cid: None,
-        rev: None,
-    };
-
-    state.repos.repo.insert_commit_event(&data).await?;
-    Ok(())
+    info!(
+        "Created new commit for imported repo: cid={}, rev={}",
+        new_root_cid, new_rev_tid
+    );
+    let is_active = state
+        .repos
+        .user
+        .get_by_did(did)
+        .await
+        .ok()
+        .flatten()
+        .is_some_and(|u| u.deactivated_at.is_none() && u.takedown_ref.is_none());
+    if is_active
+        && let Err(e) = state
+            .repos
+            .repo
+            .insert_sync_event(did, &new_root_cid_link, Some(&new_rev_tid), &commit_bytes)
+            .await
+    {
+        warn!("Failed to sequence import sync event: {:?}", e);
+    }
+    if tranquil_config::get().server.age_assurance_override {
+        let birthdate_pref = json!({
+            "$type": "app.bsky.actor.defs#personalDetailsPref",
+            "birthDate": "1998-05-06T00:00:00.000Z"
+        });
+        if let Err(e) = state
+            .repos
+            .infra
+            .insert_account_preference_if_not_exists(
+                user_id,
+                "app.bsky.actor.defs#personalDetailsPref",
+                birthdate_pref,
+            )
+            .await
+        {
+            warn!(
+                "Failed to set default birthdate preference for migrated user: {:?}",
+                e
+            );
+        }
+    }
+    Ok(Json(EmptyResponse {}))
 }

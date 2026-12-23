@@ -185,7 +185,7 @@ async fn concurrent_swap_commit_writes_serialize() {
 }
 
 #[tokio::test]
-async fn imported_repo_emits_commit_event_with_valid_car() {
+async fn should_emit_sync_event_for_imported_repo() {
     let client = client();
     let (token, did) = create_account_and_login(&client).await;
 
@@ -224,28 +224,38 @@ async fn imported_repo_emits_commit_event_with_valid_car() {
         .expect("events");
     let our: Vec<&SequencedEvent> = events
         .iter()
-        .filter(|e| e.did == typed_did && e.event_type == RepoEventType::Commit)
+        .filter(|e| e.did == typed_did && e.event_type == RepoEventType::Sync)
         .collect();
-    let last = our.last().expect("at least one commit event after import");
+    let last = our.last().expect("at least one sync event after import");
+    let root = last.commit_cid.as_ref().expect("sync event commit CID");
+
+    let latest: Value = client
+        .get(format!(
+            "{}/xrpc/com.atproto.sync.getLatestCommit?did={did}",
+            base_url().await
+        ))
+        .send()
+        .await
+        .expect("getLatestCommit")
+        .json()
+        .await
+        .expect("getLatestCommit json");
+    assert_eq!(
+        latest["cid"].as_str(),
+        Some(root.as_str()),
+        "we should emit the new repo root in the import #sync event"
+    );
 
     let inline = match last.blocks.as_ref().expect("blocks present") {
         EventBlocks::Inline(v) => v,
         _ => panic!("expected inline blocks"),
     };
     assert!(
-        !inline.is_empty(),
-        "import event inline blocks must not be empty"
+        inline
+            .iter()
+            .any(|b| Cid::read_bytes(b.cid_bytes.as_slice()).ok() == root.to_cid()),
+        "we should inline the commit block in the import #sync event"
     );
-
-    let have_commit = inline.iter().any(|b| {
-        let cid = Cid::read_bytes(b.cid_bytes.as_slice()).unwrap();
-        last.commit_cid
-            .as_ref()
-            .and_then(|c| c.to_cid())
-            .map(|commit_cid| cid == commit_cid)
-            .unwrap_or(false)
-    });
-    assert!(have_commit, "import event CAR must include commit block");
 }
 
 #[tokio::test]

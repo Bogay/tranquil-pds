@@ -21,54 +21,35 @@ async fn test_import_repo_requires_auth() {
 
 #[tokio::test]
 async fn test_import_repo_invalid_car() {
+    use futures::StreamExt as _;
     let client = client();
     let (token, _did) = create_account_and_login(&client).await;
-    let res = client
-        .post(format!(
-            "{}/xrpc/com.atproto.repo.importRepo",
-            base_url().await
-        ))
-        .bearer_auth(&token)
-        .header("Content-Type", "application/vnd.ipld.car")
-        .body(vec![0u8; 100])
-        .send()
-        .await
-        .expect("Request failed");
-    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
-    let body: serde_json::Value = res.json().await.unwrap();
-    assert_eq!(body["error"], "InvalidRequest");
-}
-
-#[tokio::test]
-async fn test_import_repo_empty_body() {
-    let client = client();
-    let (token, _did) = create_account_and_login(&client).await;
-    let res = client
-        .post(format!(
-            "{}/xrpc/com.atproto.repo.importRepo",
-            base_url().await
-        ))
-        .bearer_auth(&token)
-        .header("Content-Type", "application/vnd.ipld.car")
-        .body(vec![])
-        .send()
-        .await
-        .expect("Request failed");
-    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
-}
-
-fn write_varint(buf: &mut Vec<u8>, mut value: u64) {
-    loop {
-        let mut byte = (value & 0x7F) as u8;
-        value >>= 7;
-        if value != 0 {
-            byte |= 0x80;
-        }
-        buf.push(byte);
-        if value == 0 {
-            break;
-        }
-    }
+    let url = format!("{}/xrpc/com.atproto.repo.importRepo", base_url().await);
+    let empty_roots_header = CarHeader::new_v1(vec![]).encode().unwrap_or_default();
+    let mut no_roots_car = Vec::new();
+    crate::helpers::write_varint(&mut no_roots_car, empty_roots_header.len() as u64);
+    no_roots_car.extend_from_slice(&empty_roots_header);
+    let bodies = [
+        vec![0u8; 100],
+        vec![],
+        vec![0x0a, 0xa1, 0x65, 0x72, 0x6f, 0x6f, 0x74, 0x73, 0x80],
+        no_roots_car,
+    ];
+    futures::stream::iter(bodies)
+        .for_each(|body| async {
+            let res = client
+                .post(&url)
+                .bearer_auth(&token)
+                .header("Content-Type", "application/vnd.ipld.car")
+                .body(body)
+                .send()
+                .await
+                .expect("Request failed");
+            assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+            let body: serde_json::Value = res.json().await.unwrap();
+            assert_eq!(body["error"], "InvalidRequest");
+        })
+        .await;
 }
 
 #[tokio::test]
@@ -104,40 +85,34 @@ async fn test_import_doesnt_reject_car_for_different_user() {
 }
 
 #[tokio::test]
-async fn test_import_accepts_own_exported_repo() {
+async fn should_return_invalid_request_for_car_with_future_rev() {
+    use crate::helpers::{create_mst_node, create_test_record, encode_car_block, make_cid};
+    use jacquard_repo::commit::Commit;
+    use k256::ecdsa::SigningKey;
+
     let client = client();
     let (token, did) = create_account_and_login(&client).await;
-    let post_payload = json!({
-        "repo": did,
-        "collection": "app.bsky.feed.post",
-        "record": {
-            "$type": "app.bsky.feed.post",
-            "text": "Original post before export",
-            "createdAt": chrono::Utc::now().to_rfc3339(),
-        }
-    });
-    let create_res = client
-        .post(format!(
-            "{}/xrpc/com.atproto.repo.createRecord",
-            base_url().await
-        ))
-        .bearer_auth(&token)
-        .json(&post_payload)
-        .send()
-        .await
-        .expect("Failed to create post");
-    assert_eq!(create_res.status(), StatusCode::OK);
-    let export_res = client
-        .get(format!(
-            "{}/xrpc/com.atproto.sync.getRepo?did={}",
-            base_url().await,
-            did
-        ))
-        .send()
-        .await
-        .expect("Failed to export repo");
-    assert_eq!(export_res.status(), StatusCode::OK);
-    let car_bytes = export_res.bytes().await.unwrap();
+    let signing_key = SigningKey::random(&mut rand::thread_rng());
+    let (record_block, record_cid) = create_test_record();
+    let (mst_node, mst_cid) =
+        create_mst_node(vec![("app.bsky.feed.post/test123".to_string(), record_cid)]);
+    let future_rev = jacquard_common::types::string::Tid::raw("bzzzzzzzzzzzz");
+    let unsigned = Commit::new_unsigned(
+        jacquard_common::types::string::Did::new(&did).unwrap(),
+        mst_cid,
+        future_rev,
+        None,
+    );
+    let commit_block = unsigned.sign(&signing_key).unwrap().to_cbor().unwrap();
+    let commit_cid = make_cid(&commit_block);
+    let header = CarHeader::new_v1(vec![commit_cid]).encode().unwrap();
+    let mut car = Vec::new();
+    crate::helpers::write_varint(&mut car, header.len() as u64);
+    car.extend_from_slice(&header);
+    car.extend(encode_car_block(&commit_cid, &commit_block));
+    car.extend(encode_car_block(&mst_cid, &mst_node));
+    car.extend(encode_car_block(&record_cid, &record_block));
+
     let import_res = client
         .post(format!(
             "{}/xrpc/com.atproto.repo.importRepo",
@@ -145,15 +120,20 @@ async fn test_import_accepts_own_exported_repo() {
         ))
         .bearer_auth(&token)
         .header("Content-Type", "application/vnd.ipld.car")
-        .body(car_bytes.to_vec())
+        .body(car)
         .send()
         .await
-        .expect("Failed to import repo");
-    let status = import_res.status();
-    if status != StatusCode::OK {
-        let body = import_res.text().await.unwrap_or_default();
-        panic!("Import failed with status {}: {}", status, body);
-    }
+        .expect("Failed to send import request");
+    assert_eq!(import_res.status(), StatusCode::BAD_REQUEST);
+    let body: serde_json::Value = import_res.json().await.unwrap();
+    assert_eq!(body["error"], "InvalidRequest");
+    assert!(
+        body["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("future"),
+        "expected the too-far-in-the-future rev error, got: {body}"
+    );
 }
 
 #[tokio::test]
@@ -216,6 +196,8 @@ async fn test_import_deactivated_account_allowed_for_migration() {
         .await
         .expect("Deactivate failed");
     assert!(deactivate_res.status().is_success());
+    let repos = get_test_repos().await;
+    let baseline = flushed_max_seq(repos).await;
     let import_res = client
         .post(format!(
             "{}/xrpc/com.atproto.repo.importRepo",
@@ -232,50 +214,19 @@ async fn test_import_deactivated_account_allowed_for_migration() {
         "Deactivated accounts should allow import for migration, got {}",
         import_res.status()
     );
-}
-
-#[tokio::test]
-async fn test_import_invalid_car_structure() {
-    let client = client();
-    let (token, _did) = create_account_and_login(&client).await;
-    let invalid_car = vec![0x0a, 0xa1, 0x65, 0x72, 0x6f, 0x6f, 0x74, 0x73, 0x80];
-    let res = client
-        .post(format!(
-            "{}/xrpc/com.atproto.repo.importRepo",
-            base_url().await
-        ))
-        .bearer_auth(&token)
-        .header("Content-Type", "application/vnd.ipld.car")
-        .body(invalid_car)
-        .send()
+    repos.repo.flush_pending_sequences().await.unwrap();
+    let typed_did = tranquil_types::Did::new(did).unwrap();
+    let events = repos
+        .repo
+        .get_events_since_seq(baseline, None)
         .await
-        .expect("Request failed");
-    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
-}
-
-#[tokio::test]
-async fn test_import_car_with_no_roots() {
-    let client = client();
-    let (token, _did) = create_account_and_login(&client).await;
-    let header = CarHeader::new_v1(vec![]);
-    let header_cbor = header.encode().unwrap_or_default();
-    let mut car = Vec::new();
-    write_varint(&mut car, header_cbor.len() as u64);
-    car.extend_from_slice(&header_cbor);
-    let res = client
-        .post(format!(
-            "{}/xrpc/com.atproto.repo.importRepo",
-            base_url().await
-        ))
-        .bearer_auth(&token)
-        .header("Content-Type", "application/vnd.ipld.car")
-        .body(car)
-        .send()
-        .await
-        .expect("Request failed");
-    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
-    let body: serde_json::Value = res.json().await.unwrap();
-    assert_eq!(body["error"], "InvalidRequest");
+        .unwrap();
+    assert!(
+        !events.iter().any(|e| {
+            e.did == typed_did && e.event_type == tranquil_db_traits::RepoEventType::Sync
+        }),
+        "we mustn't emit a #sync event for an import into a deactivated account"
+    );
 }
 
 #[tokio::test]

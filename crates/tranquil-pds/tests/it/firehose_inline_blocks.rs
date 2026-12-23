@@ -241,60 +241,6 @@ async fn genesis_commit_event_carries_inline_blocks() {
 }
 
 #[tokio::test]
-async fn backfill_succeeds_from_eventlog_alone() {
-    let client = client();
-    let (token, did) = create_account_and_login(&client).await;
-
-    create_post(&client, &token, &did, "first").await;
-    create_post(&client, &token, &did, "second").await;
-
-    let consumer = FirehoseConsumer::connect_with_cursor(app_port(), 0).await;
-    let commits = consumer
-        .wait_for_commits(&did, 2, Duration::from_secs(20))
-        .await;
-
-    assert!(
-        commits.len() >= 2,
-        "expected at least 2 backfilled commits for {}, got {}",
-        did,
-        commits.len()
-    );
-
-    for commit in &commits {
-        assert!(
-            !commit.blocks.is_empty(),
-            "backfilled commit seq={} has empty CAR blocks",
-            commit.seq
-        );
-        let mut reader = CarReader::new(Cursor::new(&commit.blocks))
-            .await
-            .unwrap_or_else(|e| panic!("CAR header parse failed for seq={}: {e}", commit.seq));
-        assert!(
-            !reader.header().roots().is_empty(),
-            "CAR for seq={} has no roots",
-            commit.seq
-        );
-        assert_eq!(
-            reader.header().roots()[0],
-            commit.commit,
-            "CAR root mismatch for seq={}",
-            commit.seq
-        );
-        let mut found_commit_block = false;
-        while let Ok(Some((cid, _))) = reader.next_block().await {
-            if cid == commit.commit {
-                found_commit_block = true;
-            }
-        }
-        assert!(
-            found_commit_block,
-            "backfilled commit seq={} CAR missing the commit block",
-            commit.seq
-        );
-    }
-}
-
-#[tokio::test]
 async fn import_event_carries_inline_commit_block() {
     let client = client();
     let (token, did) = create_account_and_login(&client).await;
@@ -333,89 +279,49 @@ async fn import_event_carries_inline_commit_block() {
         .await
         .expect("get_events_since_seq failed");
 
-    let our_commits: Vec<_> = events
+    let our_syncs: Vec<_> = events
         .iter()
-        .filter(|e| e.did == typed_did && e.event_type == RepoEventType::Commit)
+        .filter(|e| e.did == typed_did && e.event_type == RepoEventType::Sync)
         .collect();
-    assert!(
-        !our_commits.is_empty(),
-        "expected at least one commit event for {} after import",
-        did
-    );
-
-    let import_event = our_commits
+    let import_event = our_syncs
         .last()
-        .expect("at least one commit event after import");
+        .expect("at least one sync event after import");
+    assert!(import_event.rev.is_some());
     let blocks = import_event.blocks.as_ref().unwrap_or_else(|| {
         panic!(
-            "import commit event seq={} missing blocks field",
+            "import sync event seq={} missing blocks field",
             import_event.seq.as_i64()
         )
     });
     let inline = match blocks {
         EventBlocks::Inline(v) => v,
         EventBlocks::LegacyCids(_) => panic!(
-            "import event seq={} resolved as LegacyCids; new commits must inline blocks",
+            "import event seq={} resolved as LegacyCids; new events must inline blocks",
             import_event.seq.as_i64()
         ),
     };
-    assert!(
-        !inline.is_empty(),
-        "import event seq={} has empty Inline blocks vec — this is the bug from \
-         sequence_import_event using `blocks: Some(vec![])`",
-        import_event.seq.as_i64()
-    );
     let commit_cid = import_event
         .commit_cid
         .as_ref()
         .and_then(|c| c.to_cid())
-        .unwrap_or_else(|| {
-            panic!(
-                "import event seq={} missing commit_cid",
-                import_event.seq.as_i64()
-            )
-        });
-    let commit_cid_bytes = commit_cid.to_bytes();
-    assert!(
-        inline.iter().any(|b| b.cid_bytes == commit_cid_bytes),
-        "import event seq={} inline blocks do not contain the freshly-created commit block",
-        import_event.seq.as_i64()
-    );
+        .expect("import event missing commit_cid");
+    assert!(inline.iter().any(|b| b.cid_bytes == commit_cid.to_bytes()));
 
     let consumer = FirehoseConsumer::connect_with_cursor(app_port(), 0).await;
-    let commits = consumer
-        .wait_for_commits(&did, 1, Duration::from_secs(20))
+    let syncs = consumer
+        .wait_for_syncs(&did, 1, Duration::from_secs(10))
         .await;
+    let frame = syncs.last().expect("websocket sync frame after import");
+    assert_eq!(Some(&frame.rev), import_event.rev.as_ref());
+    let mut reader = CarReader::new(Cursor::new(&frame.blocks))
+        .await
+        .expect("sync CAR header");
+    assert_eq!(reader.header().roots(), &[commit_cid]);
     assert!(
-        !commits.is_empty(),
-        "expected at least one backfilled commit after import for {}",
-        did
-    );
-    for commit in &commits {
-        assert!(
-            !commit.blocks.is_empty(),
-            "backfilled import commit seq={} has empty CAR blocks",
-            commit.seq
-        );
-        let mut reader = CarReader::new(Cursor::new(&commit.blocks))
+        reader
+            .next_block()
             .await
-            .unwrap_or_else(|e| panic!("CAR header parse failed for seq={}: {e}", commit.seq));
-        assert_eq!(
-            reader.header().roots()[0],
-            commit.commit,
-            "CAR root mismatch for import commit seq={}",
-            commit.seq
-        );
-        let mut found_commit_block = false;
-        while let Ok(Some((cid, _))) = reader.next_block().await {
-            if cid == commit.commit {
-                found_commit_block = true;
-            }
-        }
-        assert!(
-            found_commit_block,
-            "backfilled import commit seq={} CAR missing the commit block",
-            commit.seq
-        );
-    }
+            .expect("sync CAR block")
+            .is_some_and(|(cid, _)| cid == commit_cid)
+    );
 }

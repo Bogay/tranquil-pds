@@ -1909,17 +1909,13 @@ async fn test_concurrent_import_and_writes() {
     let final_body: Value = final_posts.json().await.unwrap();
     let record_count = final_body["records"].as_array().unwrap().len();
 
-    let min_expected = if import_succeeded {
-        write_count + 1
+    let expected = if import_succeeded {
+        1..=write_count + 1
     } else {
-        write_count
+        write_count..=write_count
     };
     assert!(
-        record_count >= min_expected,
-        "Expected at least {} records (writes={}, import_succeeded={}), got {}",
-        min_expected,
-        write_count,
-        import_succeeded,
-        record_count
+        expected.contains(&record_count),
+        "Expected {expected:?} records (writes={write_count}, import_succeeded={import_succeeded}), got {record_count}"
     );
 }

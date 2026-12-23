@@ -10,11 +10,22 @@ use tranquil_scopes::RepoAction;
 #[derive(Debug)]
 pub enum FirehoseFrame {
     Commit(Box<ParsedCommitFrame>),
+    Sync(ParsedSyncFrame),
     Identity(IdentityData),
     Account(AccountData),
     Info(InfoData),
     Error(ErrorData),
     Unknown(Vec<u8>),
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Clone, Deserialize)]
+pub struct ParsedSyncFrame {
+    pub seq: tranquil_db_traits::SequenceNumber,
+    pub did: tranquil_types::Did,
+    pub rev: tranquil_types::Tid,
+    #[serde(with = "serde_bytes")]
+    pub blocks: Vec<u8>,
 }
 
 #[allow(dead_code)]
@@ -186,37 +197,66 @@ impl FirehoseConsumer {
         }
     }
 
+    async fn wait_for_matching<T>(
+        &self,
+        label: &str,
+        did: &str,
+        count: usize,
+        timeout: std::time::Duration,
+        extract: impl Fn(&FirehoseFrame) -> Option<T>,
+    ) -> Vec<T> {
+        let collect = || -> Vec<T> {
+            self.frames
+                .lock()
+                .unwrap()
+                .iter()
+                .filter_map(&extract)
+                .collect()
+        };
+        let mut poll = Box::pin(
+            futures::stream::unfold((), |()| async {
+                let matching = collect();
+                if matching.len() >= count {
+                    return Some((Some(matching), ()));
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                Some((None, ()))
+            })
+            .filter_map(std::future::ready),
+        );
+        match tokio::time::timeout(timeout, poll.next()).await {
+            Ok(Some(matching)) => matching,
+            _ => panic!(
+                "Timed out waiting for {count} {label} for DID {did}, got {}",
+                collect().len()
+            ),
+        }
+    }
+
     pub async fn wait_for_commits(
         &self,
         did: &str,
         count: usize,
         timeout: std::time::Duration,
     ) -> Vec<ParsedCommitFrame> {
-        let deadline = tokio::time::Instant::now() + timeout;
-        loop {
-            let matching: Vec<ParsedCommitFrame> = self
-                .frames
-                .lock()
-                .unwrap()
-                .iter()
-                .filter_map(|f| match f {
-                    FirehoseFrame::Commit(c) if c.repo == did => Some(ParsedCommitFrame::clone(c)),
-                    _ => None,
-                })
-                .collect();
-            if matching.len() >= count {
-                return matching;
-            }
-            if tokio::time::Instant::now() >= deadline {
-                panic!(
-                    "Timed out waiting for {} commits for DID {}, got {}",
-                    count,
-                    did,
-                    matching.len()
-                );
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        }
+        self.wait_for_matching("commits", did, count, timeout, |f| match f {
+            FirehoseFrame::Commit(c) if c.repo == did => Some(ParsedCommitFrame::clone(c)),
+            _ => None,
+        })
+        .await
+    }
+
+    pub async fn wait_for_syncs(
+        &self,
+        did: &str,
+        count: usize,
+        timeout: std::time::Duration,
+    ) -> Vec<ParsedSyncFrame> {
+        self.wait_for_matching("syncs", did, count, timeout, |f| match f {
+            FirehoseFrame::Sync(s) if s.did == did => Some(s.clone()),
+            _ => None,
+        })
+        .await
     }
 
     #[allow(dead_code)]
@@ -249,6 +289,7 @@ impl Clone for FirehoseFrame {
     fn clone(&self) -> Self {
         match self {
             Self::Commit(c) => Self::Commit(c.clone()),
+            Self::Sync(s) => Self::Sync(s.clone()),
             Self::Identity(i) => Self::Identity(i.clone()),
             Self::Account(a) => Self::Account(a.clone()),
             Self::Info(i) => Self::Info(i.clone()),
@@ -406,6 +447,9 @@ pub fn parse_frame_bytes(raw: &[u8]) -> FirehoseFrame {
                     prev_data: b.prev_data,
                 }))
             })
+            .unwrap_or_else(|_| FirehoseFrame::Unknown(raw.to_vec())),
+        Some("#sync") => serde_ipld_dagcbor::from_slice::<ParsedSyncFrame>(body)
+            .map(FirehoseFrame::Sync)
             .unwrap_or_else(|_| FirehoseFrame::Unknown(raw.to_vec())),
         Some("#identity") => serde_ipld_dagcbor::from_slice::<RawIdentityBody>(body)
             .map(|b| {
