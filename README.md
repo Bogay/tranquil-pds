@@ -123,6 +123,7 @@ We currently don't have a shared space to chat and organize Tranquil things, but
 - [Jockstrap](https://jockstrap.cloud)
 - [puppy.army](https://puppy.army)
 - [akky.gay](https://pds.akky.gay)
+- [var.blue's PDS](https://pds.var.blue)
 - Your instance here!! Don't be a stranger.
 
 ### Special thanks
