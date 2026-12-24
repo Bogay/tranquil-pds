@@ -1,8 +1,74 @@
-use tranquil_db_traits::InviteCodeError;
+use chrono::{DateTime, Utc};
+use serde::{Serialize, Serializer};
+use tranquil_db_traits::{InviteCodeError, InviteCodeInfo, InviteCodeUse};
 
 use crate::api::error::ApiError;
 use crate::state::AppState;
-use crate::types::InviteCode;
+use crate::types::{Did, Handle, InviteCode};
+
+#[derive(Debug, Clone, Copy)]
+pub struct UseCount(i32);
+
+impl UseCount {
+    pub fn parse(raw: i32) -> Result<Self, ApiError> {
+        (raw >= 1)
+            .then_some(Self(raw))
+            .ok_or_else(|| ApiError::InvalidRequest("useCount must be at least 1".into()))
+    }
+
+    pub fn get(self) -> i32 {
+        self.0
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InviteCodeView {
+    code: InviteCode,
+    available: i32,
+    disabled: bool,
+    #[serde(serialize_with = "did_or_admin")]
+    for_account: Option<Did>,
+    #[serde(serialize_with = "did_or_admin")]
+    created_by: Option<Did>,
+    created_at: DateTime<Utc>,
+    uses: Vec<InviteCodeUseView>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InviteCodeUseView {
+    used_by: Did,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    used_by_handle: Option<Handle>,
+    used_at: DateTime<Utc>,
+}
+
+impl InviteCodeView {
+    pub fn new(info: InviteCodeInfo, uses: Vec<InviteCodeUse>) -> Self {
+        let used = i32::try_from(uses.len()).unwrap_or(i32::MAX);
+        Self {
+            code: info.code,
+            available: info.available_uses.saturating_add(used),
+            disabled: info.state.is_disabled(),
+            for_account: info.for_account,
+            created_by: info.created_by,
+            created_at: info.created_at,
+            uses: uses
+                .into_iter()
+                .map(|u| InviteCodeUseView {
+                    used_by: u.used_by_did,
+                    used_by_handle: u.used_by_handle,
+                    used_at: u.used_at,
+                })
+                .collect(),
+        }
+    }
+}
+
+fn did_or_admin<S: Serializer>(did: &Option<Did>, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(did.as_ref().map_or("admin", Did::as_str))
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InviteRegistration {

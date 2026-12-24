@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT ic.code, ic.available_uses, ic.disabled, ic.created_by_user, ic.created_at\n                       FROM invite_codes ic\n                       ORDER BY created_at DESC\n                       LIMIT $1",
+  "query": "SELECT ic.code, ic.available_uses, ic.disabled, ic.created_by_user, ic.for_account, ic.created_at\n                       FROM invite_codes ic\n                       ORDER BY created_at DESC\n                       LIMIT $1",
   "describe": {
     "columns": [
       {
@@ -25,6 +25,11 @@
       },
       {
         "ordinal": 4,
+        "name": "for_account",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 5,
         "name": "created_at",
         "type_info": "Timestamptz"
       }
@@ -38,9 +43,10 @@
       false,
       false,
       true,
+      true,
       false,
       false
     ]
   },
-  "hash": "01e56fffc3ca615c5da3cc8edd363700bd2f8c05167fa1100dd504d01f9f1d23"
+  "hash": "d152b4f8aaadafddbc00fa3abdaea0e91c1981a9163505a4713056cbf044dae1"
 }

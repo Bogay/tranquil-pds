@@ -1791,6 +1791,7 @@ impl<S: StorageIO + 'static> tranquil_db_traits::InfraRepository for MetastoreCl
         &self,
         code: &InviteCode,
         use_count: i32,
+        created_by_user: Uuid,
         for_account: &Did,
     ) -> Result<bool, DbError> {
         let (tx, rx) = oneshot::channel();
@@ -1798,6 +1799,7 @@ impl<S: StorageIO + 'static> tranquil_db_traits::InfraRepository for MetastoreCl
             .send(MetastoreRequest::Infra(InfraRequest::CreateInviteCode {
                 code: code.clone(),
                 use_count,
+                created_by_user,
                 for_account: for_account.clone(),
                 tx,
             }))?;

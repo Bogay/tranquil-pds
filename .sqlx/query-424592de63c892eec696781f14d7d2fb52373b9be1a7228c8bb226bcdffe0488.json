@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO invite_codes (code, available_uses, created_by_user, for_account)\n               VALUES ($1, $2, $3, $4)\n               ON CONFLICT (code) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int4",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "424592de63c892eec696781f14d7d2fb52373b9be1a7228c8bb226bcdffe0488"
+}

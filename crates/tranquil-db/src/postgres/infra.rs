@@ -147,16 +147,18 @@ impl InfraRepository for PostgresInfraRepository {
         &self,
         code: &InviteCode,
         use_count: i32,
+        created_by_user: Uuid,
         for_account: &Did,
     ) -> Result<bool, DbError> {
-        let result = sqlx::query(
+        let result = sqlx::query!(
             r#"INSERT INTO invite_codes (code, available_uses, created_by_user, for_account)
-               SELECT $1, $2, id, $3 FROM users ORDER BY is_admin DESC, id LIMIT 1
+               VALUES ($1, $2, $3, $4)
                ON CONFLICT (code) DO NOTHING"#,
+            code.as_str(),
+            use_count,
+            created_by_user,
+            for_account.as_str()
         )
-        .bind(code.as_str())
-        .bind(use_count)
-        .bind(for_account.as_str())
         .execute(&self.pool)
         .await
         .map_err(map_sqlx_error)?;
@@ -302,7 +304,7 @@ impl InfraRepository for PostgresInfraRepository {
         let accounts_str: Vec<&str> = accounts.iter().map(|d| d.as_str()).collect();
         sqlx::query!(
             r#"UPDATE invite_codes SET disabled = TRUE
-               WHERE created_by_user IN (SELECT id FROM users WHERE did = ANY($1))"#,
+               WHERE for_account = ANY($1)"#,
             &accounts_str as &[&str]
         )
         .execute(&self.pool)
@@ -322,7 +324,8 @@ impl InfraRepository for PostgresInfraRepository {
             code: String,
             available_uses: i32,
             disabled: Option<bool>,
-            created_by_user: Uuid,
+            created_by_user: Option<Uuid>,
+            for_account: String,
             created_at: DateTime<Utc>,
         ) -> InviteCodeRow {
             InviteCodeRow {
@@ -330,13 +333,14 @@ impl InfraRepository for PostgresInfraRepository {
                 available_uses,
                 disabled,
                 created_by_user,
+                for_account: legacy_column(for_account, col::INVITE_CODES_FOR_ACCOUNT),
                 created_at,
             }
         }
 
         let results = match (cursor, sort) {
             (Some(cursor_code), InviteCodeSortOrder::Recent) => sqlx::query!(
-                r#"SELECT ic.code, ic.available_uses, ic.disabled, ic.created_by_user, ic.created_at
+                r#"SELECT ic.code, ic.available_uses, ic.disabled, ic.created_by_user, ic.for_account, ic.created_at
                        FROM invite_codes ic
                        WHERE ic.created_at < (SELECT created_at FROM invite_codes WHERE code = $1)
                        ORDER BY created_at DESC
@@ -354,12 +358,13 @@ impl InfraRepository for PostgresInfraRepository {
                     r.available_uses,
                     r.disabled,
                     r.created_by_user,
+                    r.for_account,
                     r.created_at,
                 )
             })
             .collect(),
             (None, InviteCodeSortOrder::Recent) => sqlx::query!(
-                r#"SELECT ic.code, ic.available_uses, ic.disabled, ic.created_by_user, ic.created_at
+                r#"SELECT ic.code, ic.available_uses, ic.disabled, ic.created_by_user, ic.for_account, ic.created_at
                        FROM invite_codes ic
                        ORDER BY created_at DESC
                        LIMIT $1"#,
@@ -375,12 +380,13 @@ impl InfraRepository for PostgresInfraRepository {
                     r.available_uses,
                     r.disabled,
                     r.created_by_user,
+                    r.for_account,
                     r.created_at,
                 )
             })
             .collect(),
             (Some(cursor_code), InviteCodeSortOrder::Usage) => sqlx::query!(
-                r#"SELECT ic.code, ic.available_uses, ic.disabled, ic.created_by_user, ic.created_at
+                r#"SELECT ic.code, ic.available_uses, ic.disabled, ic.created_by_user, ic.for_account, ic.created_at
                        FROM invite_codes ic
                        WHERE ic.created_at < (SELECT created_at FROM invite_codes WHERE code = $1)
                        ORDER BY available_uses DESC
@@ -398,12 +404,13 @@ impl InfraRepository for PostgresInfraRepository {
                     r.available_uses,
                     r.disabled,
                     r.created_by_user,
+                    r.for_account,
                     r.created_at,
                 )
             })
             .collect(),
             (None, InviteCodeSortOrder::Usage) => sqlx::query!(
-                r#"SELECT ic.code, ic.available_uses, ic.disabled, ic.created_by_user, ic.created_at
+                r#"SELECT ic.code, ic.available_uses, ic.disabled, ic.created_by_user, ic.for_account, ic.created_at
                        FROM invite_codes ic
                        ORDER BY available_uses DESC
                        LIMIT $1"#,
@@ -419,6 +426,7 @@ impl InfraRepository for PostgresInfraRepository {
                     r.available_uses,
                     r.disabled,
                     r.created_by_user,
+                    r.for_account,
                     r.created_at,
                 )
             })
@@ -505,9 +513,9 @@ impl InfraRepository for PostgresInfraRepository {
         code: &InviteCode,
     ) -> Result<Option<InviteCodeInfo>, DbError> {
         let result = sqlx::query!(
-            r#"SELECT ic.code, ic.available_uses, ic.disabled, ic.for_account, ic.created_at, u.did as created_by
+            r#"SELECT ic.code, ic.available_uses, ic.disabled, ic.for_account, ic.created_at, u.did as "created_by?"
                FROM invite_codes ic
-               JOIN users u ON ic.created_by_user = u.id
+               LEFT JOIN users u ON ic.created_by_user = u.id
                WHERE ic.code = $1"#,
             code.as_str()
         )
@@ -523,7 +531,10 @@ impl InfraRepository for PostgresInfraRepository {
                     state: InviteCodeState::from_optional_disabled_flag(r.disabled),
                     for_account: legacy_column(r.for_account, col::INVITE_CODES_FOR_ACCOUNT),
                     created_at: r.created_at,
-                    created_by: Some(column(r.created_by, col::USERS_DID)?),
+                    created_by: r
+                        .created_by
+                        .map(|did| column(did, col::USERS_DID))
+                        .transpose()?,
                 })
             })
             .transpose()
@@ -535,7 +546,7 @@ impl InfraRepository for PostgresInfraRepository {
     ) -> Result<Vec<(Uuid, InviteCodeInfo)>, DbError> {
         let results = sqlx::query!(
             r#"SELECT ic.code, ic.available_uses, ic.disabled, ic.for_account, ic.created_at,
-                      ic.created_by_user, u.did as created_by
+                      ic.created_by_user as "created_by_user!", u.did as created_by
                FROM invite_codes ic
                JOIN users u ON ic.created_by_user = u.id
                WHERE ic.created_by_user = ANY($1)"#,

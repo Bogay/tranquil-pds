@@ -122,7 +122,7 @@ async fn replay_invite_use(
     created_codes: &mut BTreeSet<InviteCode>,
     decisions: &mut InviteDecisions,
     did_key: &Did,
-    skip_use: bool,
+    creator: Option<uuid::Uuid>,
 ) -> Result<Option<InviteCode>, ImportRunError> {
     let ImportPass {
         state,
@@ -142,12 +142,12 @@ async fn replay_invite_use(
             codes.len()
         );
     }
-    if skip_use {
+    let Some(creator) = creator else {
         println!(
             "warning: so we gotta tie an invite code to an admin and we don't yet have any admins saved in the import, so usage of the invite {code} by {did_key} is skipped"
         );
         return Ok(None);
-    }
+    };
     let rejected_codes = &account_db.rejected_codes;
     if let Some(rejected) = rejected_codes.iter().find(|r| &r.code == code) {
         print_invite_rejection(rejected);
@@ -175,11 +175,13 @@ async fn replay_invite_use(
             decisions.overflowed.insert(code.clone());
             Ok(None)
         }
-        Some(count) => Ok(
-            ensure_invite_code(state, created_codes, code, count, &for_account)
-                .await?
-                .then(|| code.clone()),
-        ),
+        Some(count) => {
+            Ok(
+                ensure_invite_code(state, created_codes, code, count, creator, &for_account)
+                    .await?
+                    .then(|| code.clone()),
+            )
+        }
     }
 }
 
@@ -188,6 +190,7 @@ async fn ensure_invite_code(
     created_codes: &mut BTreeSet<InviteCode>,
     code: &InviteCode,
     granted: GrantedUses,
+    creator: uuid::Uuid,
     for_account: &Did,
 ) -> Result<bool, ImportRunError> {
     if created_codes.contains(code) {
@@ -198,14 +201,12 @@ async fn ensure_invite_code(
         state
             .repos
             .infra
-            .create_invite_code(code, granted.as_i32(), for_account)
+            .create_invite_code(code, granted.as_i32(), creator, for_account)
     );
     if created {
         created_codes.insert(code.clone());
     } else {
-        println!(
-            "warning: couldn't create invite code {code}, no admin user exists to tie it to yet, or possibly it's already saved"
-        );
+        println!("warning: invite code {code} is already saved");
     }
     Ok(created)
 }
@@ -680,25 +681,25 @@ async fn accounts_pass(
     ordered.sort_by_key(|(did, _)| *admin != **did);
     let mut totals = PassTotals::default();
     let uses = &account_db.invite_uses_by_did;
-    let instance_empty = try_sink!("count_users", state.repos.user.count_users()) == 0;
+    let first_creator = try_sink!(
+        "get_any_admin_user_id",
+        state.repos.user.get_any_admin_user_id()
+    );
     let first_did = ordered.first().map(|(did, _)| (*did).clone());
 
     // Ok this isn't my finest work but it's fine as far as we can record the inverse of how the ref records invites
     let group_sizes: BTreeMap<&InviteCode, usize> = ordered
         .iter()
-        .filter(|(did, _)| !instance_empty || first_did.as_ref() != Some(*did))
+        .filter(|(did, _)| first_creator.is_some() || first_did.as_ref() != Some(*did))
         .filter_map(|(did, _)| uses.get(*did).and_then(|c| c.first()))
         .fold(BTreeMap::new(), |mut sizes, code| {
             *sizes.entry(code).or_insert(0) += 1;
             sizes
         });
-    let skipped_code = if instance_empty {
-        first_did
-            .as_ref()
-            .and_then(|did| uses.get(did).and_then(|codes| codes.first()))
-    } else {
-        None
-    };
+    let skipped_code = first_did
+        .as_ref()
+        .filter(|_| first_creator.is_none())
+        .and_then(|did| uses.get(did).and_then(|codes| codes.first()));
     if let Some((did_key, planned)) = ordered.first().copied() {
         let mut decisions = InviteDecisions::default();
         let invite_code = replay_invite_use(
@@ -708,7 +709,7 @@ async fn accounts_pass(
             &mut created_codes,
             &mut decisions,
             did_key,
-            instance_empty,
+            first_creator,
         )
         .await?;
         let store = try_sink!(
@@ -724,6 +725,7 @@ async fn accounts_pass(
         }
     }
 
+    let creator = try_sink!("get_id_by_did", state.repos.user.get_id_by_did(admin));
     let rest: &[(&Did, &PlannedAccount)] = ordered.get(1..).unwrap_or(&[]);
     let (attribution, _, created_codes) = stream::iter(rest)
         .map(Ok::<_, ImportRunError>)
@@ -739,7 +741,7 @@ async fn accounts_pass(
                         &mut created_codes,
                         &mut decisions,
                         did_key,
-                        false,
+                        creator,
                     )
                     .await?
                     {
@@ -808,8 +810,23 @@ async fn accounts_pass(
                     .granted
                     .saturating_sub_count(usize::from(skipped_code == Some(code)));
                 let created = existed
-                    || ensure_invite_code(state, &mut created_codes, code, granted, &for_account)
-                        .await?;
+                    || match creator {
+                        Some(creator) => {
+                            ensure_invite_code(
+                                state,
+                                &mut created_codes,
+                                code,
+                                granted,
+                                creator,
+                                &for_account,
+                            )
+                            .await?
+                        }
+                        None => {
+                            println!("warning: couldn't create invite code {code} because the admin {admin} wasn't imported");
+                            false
+                        }
+                    };
                 if !created {
                     totals.codes_skipped += 1;
                 } else {

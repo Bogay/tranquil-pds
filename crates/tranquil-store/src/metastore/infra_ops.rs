@@ -349,6 +349,7 @@ impl InfraOps {
         &self,
         code: &InviteCode,
         use_count: i32,
+        created_by_user: Uuid,
         for_account: &Did,
     ) -> Result<bool, MetastoreError> {
         let key = invite_code_key(code);
@@ -365,7 +366,7 @@ impl InfraOps {
             available_uses: use_count,
             disabled: false,
             for_account: Some(for_account.to_string()),
-            created_by: None,
+            created_by: Some(created_by_user),
             created_at_ms: Utc::now().timestamp_millis(),
         };
 
@@ -524,7 +525,10 @@ impl InfraOps {
                     .ok_or(MetastoreError::CorruptData("corrupt invite code"))?;
                 let matches = val.for_account.as_ref().is_some_and(|d| *d == did_str);
                 if matches {
-                    acc.push(self.value_to_invite_info(&val)?);
+                    acc.push(InviteCodeInfo {
+                        created_by: None,
+                        ..self.value_to_invite_info(&val)?
+                    });
                 }
                 Ok(acc)
             })
@@ -613,12 +617,12 @@ impl InfraOps {
                     let (_, val_bytes) = guard.into_inner().map_err(MetastoreError::Fjall)?;
                     let val = InviteCodeValue::deserialize(&val_bytes)
                         .ok_or(MetastoreError::CorruptData("corrupt invite code"))?;
-                    let created_by_user = val.created_by.unwrap_or(Uuid::nil());
                     acc.push(InviteCodeRow {
                         code: InviteCode::from(val.code),
                         available_uses: val.available_uses,
                         disabled: Some(val.disabled),
-                        created_by_user,
+                        created_by_user: val.created_by,
+                        for_account: val.for_account.and_then(|d| Did::new(d).ok()),
                         created_at: DateTime::from_timestamp_millis(val.created_at_ms)
                             .unwrap_or_default(),
                     });

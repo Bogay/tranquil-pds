@@ -2101,13 +2101,6 @@ impl UserRepository for PostgresUserRepository {
         .execute(&mut *tx)
         .await
         .ok();
-        sqlx::query!(
-            "DELETE FROM invite_codes WHERE created_by_user = $1",
-            user_id
-        )
-        .execute(&mut *tx)
-        .await
-        .ok();
         sqlx::query!("DELETE FROM user_keys WHERE user_id = $1", user_id)
             .execute(&mut *tx)
             .await

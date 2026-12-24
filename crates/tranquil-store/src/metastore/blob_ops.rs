@@ -412,6 +412,7 @@ mod tests {
             .iter()
             .for_each(|cid| ops.upsert_blob(cid, "image/png", 10, "k").unwrap());
         reference(&ms, hash, "r1", std::slice::from_ref(&referenced));
+        assert!(ops.update_blob_takedown(&taken_down, Some("mod")).unwrap());
         let later = chrono::Utc::now().timestamp_millis() + 1000;
 
         assert!(ops.list_unreferenced_blobs(0, None, 10).unwrap().is_empty());

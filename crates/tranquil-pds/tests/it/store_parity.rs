@@ -1141,14 +1141,18 @@ async fn parity_invite_codes() {
     let f = ParityFixture::new().await;
     let did = test_did("invite");
     let handle = test_handle("invite");
-    let _ = seed_repos(&f, &did, &handle).await;
+    let (pg_uid, store_uid) = seed_repos(&f, &did, &handle).await;
     let code = tranquil_types::InviteCode::from(format!("parity-invite-{}", Uuid::new_v4()));
 
-    let pg_created = f.pg.infra.create_invite_code(&code, 5, &did).await.unwrap();
+    let pg_created =
+        f.pg.infra
+            .create_invite_code(&code, 5, pg_uid, &did)
+            .await
+            .unwrap();
     let store_created = f
         .store
         .infra
-        .create_invite_code(&code, 5, &did)
+        .create_invite_code(&code, 5, store_uid, &did)
         .await
         .unwrap();
     assert_eq!(pg_created, store_created);

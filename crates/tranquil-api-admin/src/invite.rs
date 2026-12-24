@@ -3,10 +3,12 @@ use axum::{
     extract::{Query, State},
 };
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use tracing::error;
-use tranquil_db_traits::InviteCodeSortOrder;
+use tranquil_db_traits::{InviteCodeInfo, InviteCodeSortOrder, InviteCodeUse};
 use tranquil_pds::api::EmptyResponse;
 use tranquil_pds::api::error::{ApiError, DbResultExt};
+use tranquil_pds::api::invite::InviteCodeView;
 use tranquil_pds::auth::{Admin, Auth};
 use tranquil_pds::state::AppState;
 use tranquil_types::{Did, InviteCode};
@@ -48,29 +50,10 @@ pub struct GetInviteCodesParams {
 }
 
 #[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct InviteCodeInfo {
-    pub code: InviteCode,
-    pub available: i32,
-    pub disabled: bool,
-    pub for_account: String,
-    pub created_by: String,
-    pub created_at: String,
-    pub uses: Vec<InviteCodeUseInfo>,
-}
-
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct InviteCodeUseInfo {
-    pub used_by: String,
-    pub used_at: String,
-}
-
-#[derive(Serialize)]
 pub struct GetInviteCodesOutput {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cursor: Option<InviteCode>,
-    pub codes: Vec<InviteCodeInfo>,
+    pub codes: Vec<InviteCodeView>,
 }
 
 pub async fn get_invite_codes(
@@ -91,10 +74,16 @@ pub async fn get_invite_codes(
         .await
         .log_db_err("fetching invite codes")?;
 
-    let user_ids: Vec<uuid::Uuid> = codes_rows.iter().map(|r| r.created_by_user).collect();
+    let next_cursor = (codes_rows.len() == usize::try_from(limit).unwrap_or(0))
+        .then(|| codes_rows.last().map(|r| r.code.clone()))
+        .flatten();
+    let user_ids: Vec<uuid::Uuid> = codes_rows
+        .iter()
+        .filter_map(|r| r.created_by_user)
+        .collect();
     let code_values: Vec<InviteCode> = codes_rows.iter().map(|r| r.code.clone()).collect();
 
-    let creator_dids: std::collections::HashMap<uuid::Uuid, Did> = state
+    let creator_dids: HashMap<uuid::Uuid, Did> = state
         .repos
         .infra
         .get_user_dids_by_ids(&user_ids)
@@ -104,7 +93,7 @@ pub async fn get_invite_codes(
         .collect();
 
     let uses_by_code = if code_values.is_empty() {
-        std::collections::HashMap::new()
+        HashMap::new()
     } else {
         group_invite_uses_by_code(
             state
@@ -113,37 +102,27 @@ pub async fn get_invite_codes(
                 .get_invite_code_uses_batch(&code_values)
                 .await
                 .unwrap_or_default(),
-            |u| InviteCodeUseInfo {
-                used_by: u.used_by_did.to_string(),
-                used_at: u.used_at.to_rfc3339(),
-            },
         )
     };
 
-    let codes: Vec<InviteCodeInfo> = codes_rows
-        .iter()
+    let codes: Vec<InviteCodeView> = codes_rows
+        .into_iter()
         .map(|r| {
-            let creator_did = creator_dids
-                .get(&r.created_by_user)
-                .map(|d| d.to_string())
-                .unwrap_or_else(|| "unknown".to_string());
-            InviteCodeInfo {
-                code: r.code.clone(),
-                available: r.available_uses,
-                disabled: r.state().is_disabled(),
-                for_account: creator_did.clone(),
-                created_by: creator_did,
-                created_at: r.created_at.to_rfc3339(),
-                uses: uses_by_code.get(&r.code).cloned().unwrap_or_default(),
-            }
+            let uses = uses_by_code.get(&r.code).cloned().unwrap_or_default();
+            let info = InviteCodeInfo {
+                state: r.state(),
+                created_by: r
+                    .created_by_user
+                    .and_then(|id| creator_dids.get(&id).cloned()),
+                code: r.code,
+                available_uses: r.available_uses,
+                for_account: r.for_account,
+                created_at: r.created_at,
+            };
+            InviteCodeView::new(info, uses)
         })
         .collect();
 
-    let next_cursor = if codes_rows.len() == usize::try_from(limit).unwrap_or(0) {
-        codes_rows.last().map(|r| r.code.clone())
-    } else {
-        None
-    };
     Ok(Json(GetInviteCodesOutput {
         cursor: next_cursor,
         codes,
@@ -216,17 +195,11 @@ pub async fn enable_account_invites(
     }
 }
 
-pub(crate) fn group_invite_uses_by_code<U, F>(
-    uses: Vec<tranquil_db_traits::InviteCodeUse>,
-    map_use: F,
-) -> std::collections::HashMap<tranquil_types::InviteCode, Vec<U>>
-where
-    F: Fn(tranquil_db_traits::InviteCodeUse) -> U,
-{
-    uses.into_iter()
-        .fold(std::collections::HashMap::new(), |mut acc, u| {
-            let code = u.code.clone();
-            acc.entry(code).or_default().push(map_use(u));
-            acc
-        })
+pub(crate) fn group_invite_uses_by_code(
+    uses: Vec<InviteCodeUse>,
+) -> HashMap<InviteCode, Vec<InviteCodeUse>> {
+    uses.into_iter().fold(HashMap::new(), |mut acc, u| {
+        acc.entry(u.code.clone()).or_default().push(u);
+        acc
+    })
 }

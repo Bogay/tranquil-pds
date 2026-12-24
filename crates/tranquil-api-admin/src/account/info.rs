@@ -6,6 +6,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use tranquil_pds::api::error::{ApiError, DbResultExt};
+use tranquil_pds::api::invite::InviteCodeView;
 use tranquil_pds::auth::{Admin, Auth};
 use tranquil_pds::state::AppState;
 use tranquil_pds::types::{Did, Handle, InviteCode};
@@ -31,30 +32,9 @@ pub struct AccountInfo {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub deactivated_at: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub invited_by: Option<InviteCodeInfo>,
+    pub invited_by: Option<InviteCodeView>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub invites: Option<Vec<InviteCodeInfo>>,
-}
-
-#[derive(Serialize, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct InviteCodeInfo {
-    pub code: InviteCode,
-    pub available: i32,
-    pub disabled: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub for_account: Option<Did>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub created_by: Option<Did>,
-    pub created_at: String,
-    pub uses: Vec<InviteCodeUseInfo>,
-}
-
-#[derive(Serialize, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct InviteCodeUseInfo {
-    pub used_by: Did,
-    pub used_at: String,
+    pub invites: Option<Vec<InviteCodeView>>,
 }
 
 #[derive(Serialize)]
@@ -97,7 +77,7 @@ pub async fn get_account_info(
     }))
 }
 
-async fn get_invited_by(state: &AppState, user_id: uuid::Uuid) -> Option<InviteCodeInfo> {
+async fn get_invited_by(state: &AppState, user_id: uuid::Uuid) -> Option<InviteCodeView> {
     let code = state
         .repos
         .infra
@@ -111,7 +91,7 @@ async fn get_invited_by(state: &AppState, user_id: uuid::Uuid) -> Option<InviteC
 async fn get_invites_for_user(
     state: &AppState,
     user_id: uuid::Uuid,
-) -> Option<Vec<InviteCodeInfo>> {
+) -> Option<Vec<InviteCodeView>> {
     let invite_codes = state
         .repos
         .infra
@@ -132,21 +112,13 @@ async fn get_invites_for_user(
         .await
         .ok()?;
 
-    let uses_by_code = group_invite_uses_by_code(uses, |u| InviteCodeUseInfo {
-        used_by: u.used_by_did,
-        used_at: u.used_at.to_rfc3339(),
-    });
+    let uses_by_code = group_invite_uses_by_code(uses);
 
-    let invites: Vec<InviteCodeInfo> = invite_codes
+    let invites: Vec<InviteCodeView> = invite_codes
         .into_iter()
-        .map(|ic| InviteCodeInfo {
-            code: ic.code.clone(),
-            available: ic.available_uses,
-            disabled: ic.state.is_disabled(),
-            for_account: ic.for_account,
-            created_by: ic.created_by,
-            created_at: ic.created_at.to_rfc3339(),
-            uses: uses_by_code.get(&ic.code).cloned().unwrap_or_default(),
+        .map(|ic| {
+            let uses = uses_by_code.get(&ic.code).cloned().unwrap_or_default();
+            InviteCodeView::new(ic, uses)
         })
         .collect();
 
@@ -157,7 +129,7 @@ async fn get_invites_for_user(
     }
 }
 
-async fn get_invite_code_info(state: &AppState, code: &InviteCode) -> Option<InviteCodeInfo> {
+async fn get_invite_code_info(state: &AppState, code: &InviteCode) -> Option<InviteCodeView> {
     let info = state.repos.infra.get_invite_code_info(code).await.ok()??;
 
     let uses = state
@@ -168,21 +140,7 @@ async fn get_invite_code_info(state: &AppState, code: &InviteCode) -> Option<Inv
         .ok()
         .unwrap_or_default();
 
-    Some(InviteCodeInfo {
-        code: info.code,
-        available: info.available_uses,
-        disabled: info.state.is_disabled(),
-        for_account: info.for_account,
-        created_by: info.created_by,
-        created_at: info.created_at.to_rfc3339(),
-        uses: uses
-            .into_iter()
-            .map(|u| InviteCodeUseInfo {
-                used_by: u.used_by_did,
-                used_at: u.used_at.to_rfc3339(),
-            })
-            .collect(),
-    })
+    Some(InviteCodeView::new(info, uses))
 }
 
 pub async fn get_account_infos(
@@ -242,27 +200,18 @@ pub async fn get_account_infos(
         .into_iter()
         .collect();
 
-    let uses_by_code = group_invite_uses_by_code(all_invite_uses, |u| InviteCodeUseInfo {
-        used_by: u.used_by_did,
-        used_at: u.used_at.to_rfc3339(),
-    });
+    let uses_by_code = group_invite_uses_by_code(all_invite_uses);
 
     let (codes_by_user, code_info_map): (
-        HashMap<uuid::Uuid, Vec<InviteCodeInfo>>,
-        HashMap<InviteCode, InviteCodeInfo>,
+        HashMap<uuid::Uuid, Vec<InviteCodeView>>,
+        HashMap<InviteCode, InviteCodeView>,
     ) = all_invite_codes.into_iter().fold(
         (HashMap::new(), HashMap::new()),
         |(mut by_user, mut by_code), (user_id, ic)| {
-            let info = InviteCodeInfo {
-                code: ic.code.clone(),
-                available: ic.available_uses,
-                disabled: ic.state.is_disabled(),
-                for_account: ic.for_account,
-                created_by: ic.created_by,
-                created_at: ic.created_at.to_rfc3339(),
-                uses: uses_by_code.get(&ic.code).cloned().unwrap_or_default(),
-            };
-            by_code.insert(ic.code.clone(), info.clone());
+            let code = ic.code.clone();
+            let info =
+                InviteCodeView::new(ic, uses_by_code.get(&code).cloned().unwrap_or_default());
+            by_code.insert(code, info.clone());
             by_user.entry(user_id).or_default().push(info);
             (by_user, by_code)
         },

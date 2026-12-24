@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use tracing::error;
 use tranquil_pds::api::ApiError;
 use tranquil_pds::api::error::DbResultExt;
+use tranquil_pds::api::invite::{InviteCodeView, UseCount};
 use tranquil_pds::auth::{Admin, Auth, NotTakendown};
 use tranquil_pds::state::AppState;
 use tranquil_pds::types::Did;
@@ -21,16 +22,25 @@ pub struct CreateInviteCodeOutput {
     pub code: InviteCodeValue,
 }
 
+async fn caller_user_id(state: &AppState, did: &Did) -> Result<uuid::Uuid, ApiError> {
+    state
+        .repos
+        .user
+        .get_id_by_did(did)
+        .await
+        .log_db_err("looking up admin account")?
+        .ok_or_else(|| {
+            error!("admin {did} doesn't have an account on this PDS");
+            ApiError::InternalError(None)
+        })
+}
+
 pub async fn create_invite_code(
     State(state): State<AppState>,
     auth: Auth<Admin>,
     Json(input): Json<CreateInviteCodeInput>,
 ) -> Result<Json<CreateInviteCodeOutput>, ApiError> {
-    if input.use_count < 1 {
-        return Err(ApiError::InvalidRequest(
-            "useCount must be at least 1".into(),
-        ));
-    }
+    let use_count = UseCount::parse(input.use_count)?;
 
     let for_account: Did = match &input.for_account {
         Some(acct) => acct
@@ -39,16 +49,17 @@ pub async fn create_invite_code(
         None => auth.did.clone(),
     };
     let code = gen_invite_code();
+    let creator = caller_user_id(&state, &auth.did).await?;
 
     match state
         .repos
         .infra
-        .create_invite_code(&code, input.use_count, &for_account)
+        .create_invite_code(&code, use_count.get(), creator, &for_account)
         .await
     {
         Ok(true) => Ok(Json(CreateInviteCodeOutput { code })),
         Ok(false) => {
-            error!("No admin user found to create invite code");
+            error!("Invite code already exists");
             Err(ApiError::InternalError(None))
         }
         Err(e) => {
@@ -82,11 +93,7 @@ pub async fn create_invite_codes(
     auth: Auth<Admin>,
     Json(input): Json<CreateInviteCodesInput>,
 ) -> Result<Json<CreateInviteCodesOutput>, ApiError> {
-    if input.use_count < 1 {
-        return Err(ApiError::InvalidRequest(
-            "useCount must be at least 1".into(),
-        ));
-    }
+    let use_count = UseCount::parse(input.use_count)?;
 
     let code_count = input.code_count.unwrap_or(1).max(1);
     let for_accounts: Vec<Did> = match &input.for_accounts {
@@ -98,24 +105,14 @@ pub async fn create_invite_codes(
         _ => vec![auth.did.clone()],
     };
 
-    let admin_user_id = state
-        .repos
-        .user
-        .get_any_admin_user_id()
-        .await
-        .log_db_err("looking up admin user")?
-        .ok_or_else(|| {
-            error!("No admin user found to create invite codes");
-            ApiError::InternalError(None)
-        })?;
+    let admin_user_id = caller_user_id(&state, &auth.did).await?;
 
     let result = futures::future::try_join_all(for_accounts.into_iter().map(|account| {
         let infra_repo = state.repos.infra.clone();
-        let use_count = input.use_count;
         async move {
             let codes: Vec<InviteCodeValue> = (0..code_count).map(|_| gen_invite_code()).collect();
             infra_repo
-                .create_invite_codes_batch(&codes, use_count, admin_user_id, &account)
+                .create_invite_codes_batch(&codes, use_count.get(), admin_user_id, &account)
                 .await
                 .map(|_| AccountCodes { account, codes })
         }
@@ -141,29 +138,8 @@ pub struct GetAccountInviteCodesParams {
 }
 
 #[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct InviteCode {
-    pub code: InviteCodeValue,
-    pub available: i32,
-    pub disabled: bool,
-    pub for_account: String,
-    pub created_by: String,
-    pub created_at: String,
-    pub uses: Vec<InviteCodeUse>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct InviteCodeUse {
-    pub used_by: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub used_by_handle: Option<String>,
-    pub used_at: String,
-}
-
-#[derive(Serialize)]
 pub struct GetAccountInviteCodesOutput {
-    pub codes: Vec<InviteCode>,
+    pub codes: Vec<InviteCodeView>,
 }
 
 pub async fn get_account_invite_codes(
@@ -180,52 +156,20 @@ pub async fn get_account_invite_codes(
         .await
         .log_db_err("fetching invite codes")?;
 
-    let filtered_codes: Vec<_> = codes_info
+    let filtered_codes = codes_info
         .into_iter()
-        .filter(|info| info.state.is_active())
-        .collect();
+        .filter(|info| info.state.is_active() && (include_used || info.available_uses > 0));
 
-    let codes = futures::future::join_all(filtered_codes.into_iter().map(|info| {
+    let codes = futures::future::try_join_all(filtered_codes.map(|info| {
         let infra_repo = state.repos.infra.clone();
         async move {
-            let uses: Vec<InviteCodeUse> = infra_repo
+            let uses = infra_repo
                 .get_invite_code_uses(&info.code)
                 .await
-                .log_db_err("fetching invite code uses")?
-                .into_iter()
-                .map(|u| InviteCodeUse {
-                    used_by: u.used_by_did.to_string(),
-                    used_by_handle: u.used_by_handle.map(|h| h.to_string()),
-                    used_at: u.used_at.to_rfc3339(),
-                })
-                .collect();
-
-            let use_count = i32::try_from(uses.len()).unwrap_or(i32::MAX);
-            if !include_used && use_count >= info.available_uses {
-                return Ok(None);
-            }
-
-            Ok(Some(InviteCode {
-                code: info.code,
-                available: info.available_uses,
-                disabled: false,
-                for_account: info.for_account.map(|d| d.to_string()).unwrap_or_default(),
-                created_by: info
-                    .created_by
-                    .map(|d| d.to_string())
-                    .unwrap_or_else(|| "admin".to_string()),
-                created_at: info.created_at.to_rfc3339(),
-                uses,
-            }))
+                .log_db_err("fetching invite code uses")?;
+            Ok::<_, ApiError>(InviteCodeView::new(info, uses))
         }
     }))
-    .await;
-
-    let codes: Vec<InviteCode> = codes
-        .into_iter()
-        .collect::<Result<Vec<Option<InviteCode>>, ApiError>>()?
-        .into_iter()
-        .flatten()
-        .collect();
+    .await?;
     Ok(Json(GetAccountInviteCodesOutput { codes }))
 }

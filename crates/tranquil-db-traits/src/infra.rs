@@ -113,7 +113,8 @@ pub struct InviteCodeRow {
     pub code: InviteCode,
     pub available_uses: i32,
     pub disabled: Option<bool>,
-    pub created_by_user: Uuid,
+    pub created_by_user: Option<Uuid>,
+    pub for_account: Option<Did>,
     pub created_at: DateTime<Utc>,
 }
 
@@ -191,6 +192,7 @@ pub trait InfraRepository: Send + Sync {
         &self,
         code: &InviteCode,
         use_count: i32,
+        created_by_user: Uuid,
         for_account: &Did,
     ) -> Result<bool, DbError>;
 
