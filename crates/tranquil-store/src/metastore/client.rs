@@ -6,25 +6,25 @@ use chrono::{DateTime, Utc};
 use tokio::sync::oneshot;
 use tranquil_db_traits::{
     AccountSearchResult, AccountStatus, AdminAccountInfo, ApplyCommitError, ApplyCommitInput,
-    ApplyCommitResult, Backlink, CommitEventData, CommsChannel, CommsMessageType,
-    CompletePasskeySetupInput, CreateAccountError, CreateDelegatedAccountInput,
-    CreatePasskeyAccountInput, CreatePasswordAccountInput, CreatePasswordAccountResult,
-    CreateSsoAccountInput, DbError, DeletionRequest, DeletionRequestWithToken, DidWebOverrides,
-    ImportBlock, ImportRecord, ImportRepoError, InviteCodeError, InviteCodeInfo, InviteCodeRow,
-    InviteCodeSortOrder, InviteCodeUse, MigrationReactivationError, MigrationReactivationInput,
-    NotificationHistoryRow, NotificationPrefs, OAuthTokenWithUser, OutboundMessage,
-    PasswordResetResult, PlcTokenInfo, PruneCount, QueuedComms, ReactivatedAccountInfo,
-    RecoverPasskeyAccountInput, RecoverPasskeyAccountResult, RepoAccountInfo, RepoIdentity,
-    RepoInfo, RepoListItem, RepoWithoutRev, ReservedKemKey, ReservedSigningKey,
-    ReservedSigningKeyFull, ScheduledDeletionAccount, ScopePreference, SequenceNumber,
-    SequencedEvent, StoredBackupCode, StoredPasskey, TokenFamilyId, TotpRecordState, User2faStatus,
-    UserAuthInfo, UserCommsPrefs, UserConfirmSignup, UserDidWebInfo, UserEmailInfo,
-    UserForDeletion, UserForDidDoc, UserForDidDocBuild, UserForPasskeyRecovery,
-    UserForPasskeySetup, UserForRecovery, UserForVerification, UserIdAndHandle,
-    UserIdAndPasswordHash, UserIdHandleEmail, UserInfoForAuth, UserKeyInfo, UserKeyWithId,
-    UserLegacyLoginPref, UserLoginCheck, UserLoginFull, UserLoginInfo, UserPasswordInfo,
-    UserResendVerification, UserResetCodeInfo, UserRow, UserSessionInfo, UserStatus, UserWithKey,
-    UserWithoutBlocks, ValidatedInviteCode, WebauthnChallengeType,
+    ApplyCommitResult, CommitEventData, CommsChannel, CommsMessageType, CompletePasskeySetupInput,
+    CreateAccountError, CreateDelegatedAccountInput, CreatePasskeyAccountInput,
+    CreatePasswordAccountInput, CreatePasswordAccountResult, CreateSsoAccountInput, DbError,
+    DeletionRequest, DeletionRequestWithToken, DidWebOverrides, ImportBlock, ImportRecord,
+    ImportRepoError, InviteCodeError, InviteCodeInfo, InviteCodeRow, InviteCodeSortOrder,
+    InviteCodeUse, MigrationReactivationError, MigrationReactivationInput, NotificationHistoryRow,
+    NotificationPrefs, OAuthTokenWithUser, OutboundMessage, PasswordResetResult, PlcTokenInfo,
+    PruneCount, QueuedComms, ReactivatedAccountInfo, RecoverPasskeyAccountInput,
+    RecoverPasskeyAccountResult, RepoAccountInfo, RepoIdentity, RepoInfo, RepoListItem,
+    RepoWithoutRev, ReservedKemKey, ReservedSigningKey, ReservedSigningKeyFull,
+    ScheduledDeletionAccount, ScopePreference, SequenceNumber, SequencedEvent, StoredBackupCode,
+    StoredPasskey, TokenFamilyId, TotpRecordState, User2faStatus, UserAuthInfo, UserCommsPrefs,
+    UserConfirmSignup, UserDidWebInfo, UserEmailInfo, UserForDeletion, UserForDidDoc,
+    UserForDidDocBuild, UserForPasskeyRecovery, UserForPasskeySetup, UserForRecovery,
+    UserForVerification, UserIdAndHandle, UserIdAndPasswordHash, UserIdHandleEmail,
+    UserInfoForAuth, UserKeyInfo, UserKeyWithId, UserLegacyLoginPref, UserLoginCheck,
+    UserLoginFull, UserLoginInfo, UserPasswordInfo, UserResendVerification, UserResetCodeInfo,
+    UserRow, UserSessionInfo, UserStatus, UserWithKey, UserWithoutBlocks, ValidatedInviteCode,
+    WebauthnChallengeType,
 };
 use tranquil_oauth::{
     AuthStage, AuthorizedClientData, DeviceData, RequestData, TokenData, VerifiedClientAuth,
@@ -36,9 +36,9 @@ use tranquil_types::{
 use uuid::Uuid;
 
 use super::handler::{
-    BacklinkRequest, BlobRequest, CommitRequest, DelegationRequest, EventRequest, HandlerPool,
-    InfraRequest, MetastoreRequest, OAuthRequest, RecordRequest, RepoRequest, SessionRequest,
-    SsoRequest, UserBlockRequest, UserRequest,
+    BlobRequest, CommitRequest, DelegationRequest, EventRequest, HandlerPool, InfraRequest,
+    MetastoreRequest, OAuthRequest, RecordRequest, RepoRequest, SessionRequest, SsoRequest,
+    UserBlockRequest, UserRequest,
 };
 use super::keys::UserHash;
 use crate::eventlog::{EventLog, TimestampMicros};
@@ -799,57 +799,6 @@ impl<S: StorageIO + 'static> tranquil_db_traits::RepoRepository for MetastoreCli
                 tx,
             },
         )))?;
-        recv(rx).await
-    }
-}
-
-#[async_trait]
-impl<S: StorageIO + 'static> tranquil_db_traits::BacklinkRepository for MetastoreClient<S> {
-    async fn get_backlink_conflicts(
-        &self,
-        repo_id: Uuid,
-        collection: &Nsid,
-        backlinks: &[Backlink],
-    ) -> Result<Vec<AtUri>, DbError> {
-        let (tx, rx) = oneshot::channel();
-        self.pool.send(MetastoreRequest::Backlink(
-            BacklinkRequest::GetBacklinkConflicts {
-                repo_id,
-                collection: collection.clone(),
-                backlinks: backlinks.to_vec(),
-                tx,
-            },
-        ))?;
-        recv(rx).await
-    }
-
-    async fn add_backlinks(&self, repo_id: Uuid, backlinks: &[Backlink]) -> Result<(), DbError> {
-        let (tx, rx) = oneshot::channel();
-        self.pool
-            .send(MetastoreRequest::Backlink(BacklinkRequest::AddBacklinks {
-                repo_id,
-                backlinks: backlinks.to_vec(),
-                tx,
-            }))?;
-        recv(rx).await
-    }
-
-    async fn remove_backlinks_by_uri(&self, uri: &AtUri) -> Result<(), DbError> {
-        let (tx, rx) = oneshot::channel();
-        self.pool.send(MetastoreRequest::Backlink(
-            BacklinkRequest::RemoveBacklinksByUri {
-                uri: uri.clone(),
-                tx,
-            },
-        ))?;
-        recv(rx).await
-    }
-
-    async fn remove_backlinks_by_repo(&self, repo_id: Uuid) -> Result<(), DbError> {
-        let (tx, rx) = oneshot::channel();
-        self.pool.send(MetastoreRequest::Backlink(
-            BacklinkRequest::RemoveBacklinksByRepo { repo_id, tx },
-        ))?;
         recv(rx).await
     }
 }

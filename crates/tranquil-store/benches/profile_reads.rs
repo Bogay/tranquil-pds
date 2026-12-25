@@ -140,8 +140,6 @@ async fn seed_records(pool: &Arc<HandlerPool>, users: &[UserInfo], records_per_u
                                 obsolete_block_cids: vec![],
                                 record_upserts,
                                 record_deletes: vec![],
-                                backlinks_to_add: vec![],
-                                backlinks_to_remove: vec![],
                                 commit_event: CommitEventData {
                                     did: user.did.clone(),
                                     event_type: RepoEventType::Commit,

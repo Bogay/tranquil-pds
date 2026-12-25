@@ -12,7 +12,7 @@ use jacquard_repo::mst::util::compute_cid;
 use jacquard_repo::mst::{Mst, NodeData};
 use jacquard_repo::storage::BlockStore;
 use k256::ecdsa::SigningKey;
-use serde_json::{Value, json};
+use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::str::FromStr;
 use std::sync::{Arc, LazyLock};
@@ -119,50 +119,6 @@ pub async fn get_current_root_cid(state: &AppState, user_id: Uuid) -> Result<Com
         .ok_or_else(|| ApiError::InternalError(Some("Repo root not found".into())))?;
     CommitCid::from_str(&root_cid_str)
         .map_err(|_| ApiError::InternalError(Some("Invalid repo root CID".into())))
-}
-
-use crate::types::AtUri;
-use tranquil_db_traits::{Backlink, BacklinkPath};
-
-pub(crate) fn extract_backlink_targets(record: &Value) -> Vec<(BacklinkPath, String)> {
-    let record_type = record
-        .get("$type")
-        .and_then(|v| v.as_str())
-        .unwrap_or_default();
-
-    match record_type {
-        "app.bsky.graph.follow" | "app.bsky.graph.block" => record
-            .get("subject")
-            .and_then(|v| v.as_str())
-            .filter(|s| s.starts_with("did:"))
-            .map(|subject| vec![(BacklinkPath::Subject, subject.to_string())])
-            .unwrap_or_default(),
-        "app.bsky.feed.like" | "app.bsky.feed.repost" => record
-            .get("subject")
-            .and_then(|v| v.get("uri"))
-            .and_then(|v| v.as_str())
-            .filter(|s| s.starts_with("at://"))
-            .map(|subject_uri| vec![(BacklinkPath::SubjectUri, subject_uri.to_string())])
-            .unwrap_or_default(),
-        _ => Vec::new(),
-    }
-}
-
-// TODO: it really really should not be necessary to extract backlinks and store those.
-// especially not in a way that isnt generic.
-// figure out what the fuck is going on here
-// (lewis do you remember why you did this???)
-//
-// no :3 - Lewis
-pub fn extract_backlinks(uri: &AtUri, record: &Value) -> Vec<Backlink> {
-    extract_backlink_targets(record)
-        .into_iter()
-        .map(|(path, link_to)| Backlink {
-            uri: uri.clone(),
-            path,
-            link_to,
-        })
-        .collect()
 }
 
 pub struct ParentCommit {
@@ -1050,10 +1006,7 @@ const MAX_COMMIT_BLOCK_BYTES: usize = 2_000_000;
 const MAX_COMMIT_OPS: usize = 200;
 
 mod validated_blocks {
-    use super::{
-        AtUri, Backlink, BacklinkPath, CommitError, MAX_COMMIT_BLOCK_BYTES, MAX_COMMIT_OPS,
-        ParentCommit, RecordOp, extract_backlink_targets,
-    };
+    use super::{CommitError, MAX_COMMIT_BLOCK_BYTES, MAX_COMMIT_OPS, ParentCommit, RecordOp};
     use crate::api::error::ApiError;
     use crate::cid_types::{CommitCid, RecordCid};
     use bytes::Bytes;
@@ -1113,7 +1066,6 @@ mod validated_blocks {
         cid: RecordCid,
         block: Bytes,
         blob_cids: Vec<crate::types::CidLink>,
-        backlink_targets: Vec<(BacklinkPath, String)>,
     }
 
     impl EncodedRecord {
@@ -1137,12 +1089,10 @@ mod validated_blocks {
                 .into_iter()
                 .map(|b| b.cid)
                 .collect();
-            let backlink_targets = extract_backlink_targets(value);
             Ok(Self {
                 cid,
                 block: block.into(),
                 blob_cids,
-                backlink_targets,
             })
         }
 
@@ -1156,17 +1106,6 @@ mod validated_blocks {
 
         pub fn blob_cids(&self) -> &[crate::types::CidLink] {
             &self.blob_cids
-        }
-
-        pub fn backlinks(&self, uri: &AtUri) -> Vec<Backlink> {
-            self.backlink_targets
-                .iter()
-                .map(|(path, link_to)| Backlink {
-                    uri: uri.clone(),
-                    path: *path,
-                    link_to: link_to.clone(),
-                })
-                .collect()
         }
     }
 
@@ -1364,37 +1303,6 @@ pub async fn commit_and_log(
         })
         .collect();
 
-    let backlinks_to_add: Vec<Backlink> = ops
-        .iter()
-        .flat_map(|op| match op {
-            RecordOp::Create {
-                collection,
-                rkey,
-                record,
-            }
-            | RecordOp::Update {
-                collection,
-                rkey,
-                record,
-                ..
-            } => record.backlinks(&AtUri::from_parts(did, collection, rkey)),
-            RecordOp::Delete { .. } => Vec::new(),
-        })
-        .collect();
-
-    let backlinks_to_remove: Vec<AtUri> = ops
-        .iter()
-        .filter_map(|op| match op {
-            RecordOp::Update {
-                collection, rkey, ..
-            }
-            | RecordOp::Delete {
-                collection, rkey, ..
-            } => Some(AtUri::from_parts(did, collection, rkey)),
-            RecordOp::Create { .. } => None,
-        })
-        .collect();
-
     let ops_json: Vec<serde_json::Value> = ops
         .iter()
         .map(|op| match op {
@@ -1456,8 +1364,6 @@ pub async fn commit_and_log(
         obsolete_block_cids: obsolete_bytes,
         record_upserts,
         record_deletes,
-        backlinks_to_add,
-        backlinks_to_remove,
         commit_event,
     };
 

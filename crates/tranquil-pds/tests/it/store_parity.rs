@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use tranquil_db::{EncryptedKemKey, Repositories};
 use tranquil_db_traits::{
-    Backlink, BacklinkPath, BlobStorageFuture, CommsChannel, CommsMessageType, OutboundMessage,
+    BlobStorageFuture, CommsChannel, CommsMessageType, OutboundMessage,
     RECORD_BLOB_REFS_COMPLETE_KEY,
 };
 use tranquil_pds::repo_write_lock::BlobLocks;
@@ -28,7 +28,6 @@ async fn create_store_repos() -> Arc<Repositories> {
     use tranquil_store::eventlog::{EventLog, EventLogBridge, EventLogConfig};
     use tranquil_store::metastore::client::MetastoreClient;
     use tranquil_store::metastore::handler::HandlerPool;
-    use tranquil_store::metastore::partitions::Partition;
     use tranquil_store::metastore::{Metastore, MetastoreConfig};
 
     let metastore =
@@ -55,10 +54,9 @@ async fn create_store_repos() -> Arc<Repositories> {
     );
 
     let bridge = Arc::new(EventLogBridge::new(Arc::clone(&event_log)));
-    let indexes = metastore.partition(Partition::Indexes).clone();
     let event_ops = metastore.event_ops(Arc::clone(&bridge));
     event_ops
-        .recover_metastore_mutations(&indexes)
+        .recover_metastore_mutations()
         .expect("metastore mutation recovery failed");
 
     let notifier = bridge.notifier();
@@ -75,7 +73,6 @@ async fn create_store_repos() -> Arc<Repositories> {
     Arc::new(Repositories {
         pool: None,
         repo: Arc::new(client.clone()),
-        backlink: Arc::new(client.clone()),
         blob: Arc::new(client.clone()),
         user: Arc::new(client.clone()),
         session: Arc::new(client.clone()),
@@ -680,161 +677,6 @@ async fn parity_record_get_and_delete() {
         .unwrap();
     assert_eq!(pg_gone, None);
     assert_eq!(store_gone, None);
-}
-
-#[tokio::test]
-async fn parity_backlink_queries() {
-    let f = ParityFixture::new().await;
-    let did = test_did("blink");
-    let handle = test_handle("blink");
-    let like_ns = Nsid::new("app.bsky.feed.like").unwrap();
-    let target_did = test_did("target");
-
-    let (pg_uid, store_uid) = seed_repos(&f, &did, &handle).await;
-
-    let rkey1 = test_rkey("3laaaaaaaaa01");
-    let rkey2 = test_rkey("3laaaaaaaaa02");
-    let uri1 = test_at_uri(&did, &like_ns, &rkey1);
-    let uri2 = test_at_uri(&did, &like_ns, &rkey2);
-    let target_uri = format!(
-        "at://{}/app.bsky.feed.post/3laaaaaaaaa99",
-        target_did.as_str()
-    );
-
-    let backlinks = vec![
-        Backlink {
-            uri: uri1.clone(),
-            path: BacklinkPath::Subject,
-            link_to: target_uri.clone(),
-        },
-        Backlink {
-            uri: uri2.clone(),
-            path: BacklinkPath::Subject,
-            link_to: target_uri.clone(),
-        },
-    ];
-
-    f.pg.backlink
-        .add_backlinks(pg_uid, &backlinks)
-        .await
-        .unwrap();
-    f.store
-        .backlink
-        .add_backlinks(store_uid, &backlinks)
-        .await
-        .unwrap();
-
-    let conflict_backlink = Backlink {
-        uri: uri1.clone(),
-        path: BacklinkPath::Subject,
-        link_to: target_uri.clone(),
-    };
-
-    let pg_conflicts =
-        f.pg.backlink
-            .get_backlink_conflicts(pg_uid, &like_ns, std::slice::from_ref(&conflict_backlink))
-            .await
-            .unwrap();
-    let store_conflicts = f
-        .store
-        .backlink
-        .get_backlink_conflicts(store_uid, &like_ns, &[conflict_backlink])
-        .await
-        .unwrap();
-
-    assert_eq!(
-        pg_conflicts.len(),
-        store_conflicts.len(),
-        "backlink conflict count mismatch"
-    );
-
-    f.pg.backlink.remove_backlinks_by_uri(&uri1).await.unwrap();
-    f.store
-        .backlink
-        .remove_backlinks_by_uri(&uri1)
-        .await
-        .unwrap();
-
-    let post_removal = Backlink {
-        uri: uri1.clone(),
-        path: BacklinkPath::Subject,
-        link_to: target_uri.clone(),
-    };
-
-    let pg_after =
-        f.pg.backlink
-            .get_backlink_conflicts(pg_uid, &like_ns, std::slice::from_ref(&post_removal))
-            .await
-            .unwrap();
-    let store_after = f
-        .store
-        .backlink
-        .get_backlink_conflicts(store_uid, &like_ns, &[post_removal])
-        .await
-        .unwrap();
-
-    assert_eq!(
-        pg_after.len(),
-        store_after.len(),
-        "backlink conflicts after removal mismatch"
-    );
-}
-
-#[tokio::test]
-async fn parity_backlink_remove_by_repo() {
-    let f = ParityFixture::new().await;
-    let did = test_did("blrep");
-    let handle = test_handle("blrep");
-    let like_ns = Nsid::new("app.bsky.feed.like").unwrap();
-
-    let (pg_uid, store_uid) = seed_repos(&f, &did, &handle).await;
-
-    let rkey = test_rkey("3laaaaaaaaa01");
-    let uri = test_at_uri(&did, &like_ns, &rkey);
-    let backlinks = vec![Backlink {
-        uri: uri.clone(),
-        path: BacklinkPath::Subject,
-        link_to: "at://did:plc:sometarget/app.bsky.feed.post/abc".to_owned(),
-    }];
-
-    f.pg.backlink
-        .add_backlinks(pg_uid, &backlinks)
-        .await
-        .unwrap();
-    f.store
-        .backlink
-        .add_backlinks(store_uid, &backlinks)
-        .await
-        .unwrap();
-
-    f.pg.backlink
-        .remove_backlinks_by_repo(pg_uid)
-        .await
-        .unwrap();
-    f.store
-        .backlink
-        .remove_backlinks_by_repo(store_uid)
-        .await
-        .unwrap();
-
-    let probe = Backlink {
-        uri,
-        path: BacklinkPath::Subject,
-        link_to: "at://did:plc:sometarget/app.bsky.feed.post/abc".to_owned(),
-    };
-    let pg_after =
-        f.pg.backlink
-            .get_backlink_conflicts(pg_uid, &like_ns, std::slice::from_ref(&probe))
-            .await
-            .unwrap();
-    let store_after = f
-        .store
-        .backlink
-        .get_backlink_conflicts(store_uid, &like_ns, &[probe])
-        .await
-        .unwrap();
-    assert_eq!(pg_after.len(), 0);
-    assert_eq!(store_after.len(), 0);
 }
 
 async fn store_blob(repos: &Repositories, cid: &CidLink, mime: &str, size: i64, key: &str) {

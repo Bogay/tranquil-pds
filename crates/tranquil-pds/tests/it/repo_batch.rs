@@ -3,8 +3,6 @@ use chrono::Utc;
 use futures::StreamExt as _;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
-use tranquil_db_traits::{Backlink, BacklinkPath};
-use tranquil_pds::types::{AtUri, Did, Nsid, Rkey};
 
 #[tokio::test]
 async fn test_apply_writes_rejects_oversized_commit() {
@@ -563,32 +561,6 @@ async fn test_apply_writes_create_then_delete_same_rkey() {
     );
 }
 
-async fn repo_id_for_did(did: &str) -> uuid::Uuid {
-    user_id_of(get_test_repos().await, &Did::new(did).expect("valid DID")).await
-}
-
-async fn follow_uris_pointing_to(repo_id: uuid::Uuid, target_did: &str) -> Vec<String> {
-    let repos = get_test_repos().await;
-    let probe = Backlink {
-        uri: AtUri::from_parts(
-            &Did::new("did:plc:periwinkle").expect("valid DID"),
-            &Nsid::new("app.bsky.graph.follow").expect("valid NSID"),
-            &Rkey::new("probe").expect("valid rkey"),
-        ),
-        path: BacklinkPath::Subject,
-        link_to: target_did.to_string(),
-    };
-    let collection = Nsid::new("app.bsky.graph.follow").expect("valid nsid");
-    repos
-        .backlink
-        .get_backlink_conflicts(repo_id, &collection, &[probe])
-        .await
-        .expect("backlink query")
-        .into_iter()
-        .map(|u| u.as_str().to_string())
-        .collect()
-}
-
 #[tokio::test]
 async fn test_apply_writes_update_then_update_same_rkey() {
     let client = client();
@@ -1008,149 +980,6 @@ async fn test_apply_writes_distinct_rkeys_not_conflated() {
 
     assert_eq!(fetch(rkey_a.clone()).await, "a1");
     assert_eq!(fetch(rkey_b.clone()).await, "b");
-}
-
-#[tokio::test]
-async fn test_apply_writes_follow_create_then_delete_no_orphan_backlink() {
-    let client = client();
-    let (token, did) = create_account_and_login(&client).await;
-    let now = Utc::now().to_rfc3339();
-    let rkey = format!("follow_orphan_{}", Utc::now().timestamp_millis());
-    let target = "did:plc:orphantargettestabcdefgh";
-
-    let payload = json!({
-        "repo": did,
-        "writes": [
-            {
-                "$type": "com.atproto.repo.applyWrites#create",
-                "collection": "app.bsky.graph.follow",
-                "rkey": rkey,
-                "value": {
-                    "$type": "app.bsky.graph.follow",
-                    "subject": target,
-                    "createdAt": now
-                }
-            },
-            {
-                "$type": "com.atproto.repo.applyWrites#delete",
-                "collection": "app.bsky.graph.follow",
-                "rkey": rkey
-            }
-        ]
-    });
-    let res = client
-        .post(format!(
-            "{}/xrpc/com.atproto.repo.applyWrites",
-            base_url().await
-        ))
-        .bearer_auth(&token)
-        .json(&payload)
-        .send()
-        .await
-        .expect("Failed to send applyWrites");
-    assert_eq!(res.status(), StatusCode::OK);
-
-    let repo_id = repo_id_for_did(&did).await;
-    let lingering = follow_uris_pointing_to(repo_id, target).await;
-    assert!(
-        lingering.is_empty(),
-        "follow record was deleted in same batch but backlink survived: {:?}",
-        lingering
-    );
-}
-
-#[tokio::test]
-async fn test_apply_writes_follow_update_update_final_link_wins() {
-    let client = client();
-    let (token, did) = create_account_and_login(&client).await;
-    let now = Utc::now().to_rfc3339();
-    let rkey = format!("follow_doubleupdate_{}", Utc::now().timestamp_millis());
-    let target_initial = "did:plc:initialtarget1234567890";
-    let target_intermediate = "did:plc:intermediatetarget12345";
-    let target_final = "did:plc:finaltarget1234567890ab";
-
-    let create_payload = json!({
-        "repo": did,
-        "collection": "app.bsky.graph.follow",
-        "rkey": rkey,
-        "record": {
-            "$type": "app.bsky.graph.follow",
-            "subject": target_initial,
-            "createdAt": now
-        }
-    });
-    let res = client
-        .post(format!(
-            "{}/xrpc/com.atproto.repo.putRecord",
-            base_url().await
-        ))
-        .bearer_auth(&token)
-        .json(&create_payload)
-        .send()
-        .await
-        .expect("Failed to create initial follow");
-    assert_eq!(res.status(), StatusCode::OK);
-
-    let payload = json!({
-        "repo": did,
-        "writes": [
-            {
-                "$type": "com.atproto.repo.applyWrites#update",
-                "collection": "app.bsky.graph.follow",
-                "rkey": rkey,
-                "value": {
-                    "$type": "app.bsky.graph.follow",
-                    "subject": target_intermediate,
-                    "createdAt": now
-                }
-            },
-            {
-                "$type": "com.atproto.repo.applyWrites#update",
-                "collection": "app.bsky.graph.follow",
-                "rkey": rkey,
-                "value": {
-                    "$type": "app.bsky.graph.follow",
-                    "subject": target_final,
-                    "createdAt": now
-                }
-            }
-        ]
-    });
-    let res = client
-        .post(format!(
-            "{}/xrpc/com.atproto.repo.applyWrites",
-            base_url().await
-        ))
-        .bearer_auth(&token)
-        .json(&payload)
-        .send()
-        .await
-        .expect("Failed to send applyWrites");
-    assert_eq!(res.status(), StatusCode::OK);
-
-    let repo_id = repo_id_for_did(&did).await;
-    let expected_uri = format!("at://{}/app.bsky.graph.follow/{}", did, rkey);
-
-    let final_links = follow_uris_pointing_to(repo_id, target_final).await;
-    assert_eq!(
-        final_links,
-        vec![expected_uri.clone()],
-        "backlink must point to final subject"
-    );
-
-    let intermediate_links = follow_uris_pointing_to(repo_id, target_intermediate).await;
-    assert!(
-        intermediate_links.is_empty(),
-        "intermediate subject must not retain a backlink: {:?}",
-        intermediate_links
-    );
-
-    let initial_links = follow_uris_pointing_to(repo_id, target_initial).await;
-    assert!(
-        initial_links.is_empty(),
-        "initial subject backlink must be cleared: {:?}",
-        initial_links
-    );
 }
 
 #[tokio::test]

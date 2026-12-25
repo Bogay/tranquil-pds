@@ -283,7 +283,6 @@ fn wire_tranquil_store(
     use tranquil_store::eventlog::{EventLog, EventLogBridge, EventLogConfig};
     use tranquil_store::metastore::client::MetastoreClient;
     use tranquil_store::metastore::handler::HandlerPool;
-    use tranquil_store::metastore::partitions::Partition;
     use tranquil_store::metastore::{Metastore, MetastoreConfig};
 
     let base_dir = PathBuf::from(&store_cfg.data_dir);
@@ -344,10 +343,9 @@ fn wire_tranquil_store(
     tranquil_store::consistency::remove_clean_shutdown_marker(&data_dir)
         .expect("failed to remove clean shutdown marker");
 
-    let indexes = metastore.partition(Partition::Indexes).clone();
     let event_ops = metastore.event_ops(Arc::clone(&bridge));
     let recovered = event_ops
-        .recover_metastore_mutations(&indexes)
+        .recover_metastore_mutations()
         .expect("metastore crash recovery failed");
     if recovered > 0 {
         tracing::info!(recovered, "replayed metastore mutations from eventlog");
@@ -450,7 +448,6 @@ fn wire_tranquil_store(
     let repos = Repositories {
         pool: None,
         repo: Arc::new(client.clone()),
-        backlink: Arc::new(client.clone()),
         blob: Arc::new(client.clone()),
         user: Arc::new(client.clone()),
         session: Arc::new(client.clone()),

@@ -6,11 +6,11 @@ use common::test_rev;
 use proptest::prelude::*;
 use rayon::prelude::*;
 use tranquil_store::metastore::recovery::{
-    BacklinkMutation, CommitMutationSet, RecordMutationDelete, RecordMutationUpsert,
+    CommitMutationSet, RecordMutationDelete, RecordMutationUpsert,
 };
 use tranquil_store::metastore::{Metastore, MetastoreConfig};
 use tranquil_store::{sim_proptest_cases, sim_seed_range};
-use tranquil_types::{AtUri, CidLink, Did, Handle, Nsid, Rkey, Tid};
+use tranquil_types::{CidLink, Did, Handle, Nsid, Rkey, Tid};
 use uuid::Uuid;
 
 const NAMES: &[&str] = &["olaren", "teq", "nel", "lyna", "bailey"];
@@ -49,8 +49,6 @@ fn test_uuid(seed: u64) -> Uuid {
 const NSID_PATTERN: &str = "[a-z]{3,8}\\.[a-z]{3,8}\\.[a-z]{3,8}";
 const RKEY_PATTERN: &str = "[a-z0-9]{3,10}";
 const TID_PATTERN: &str = "[234567abcdefghij][234567abcdefghijklmnopqrstuvwxyz]{12}";
-const AT_URI_PATTERN: &str =
-    "at://did:plc:[a-z]{3,8}/[a-z]{3,8}\\.[a-z]{3,8}\\.[a-z]{3,8}/[a-z0-9]{3,8}";
 
 fn arb_mutation_set() -> impl Strategy<Value = CommitMutationSet> {
     let arb_upsert = (
@@ -71,14 +69,6 @@ fn arb_mutation_set() -> impl Strategy<Value = CommitMutationSet> {
             rkey: Rkey::new(rkey).expect("generated rkey is valid"),
         });
 
-    let arb_backlink = (AT_URI_PATTERN, 0u8..4, AT_URI_PATTERN).prop_map(|(uri, path, link_to)| {
-        BacklinkMutation {
-            uri: AtUri::new(uri).expect("generated AT URI is valid"),
-            path,
-            link_to,
-        }
-    });
-
     (
         prop::collection::vec(any::<u8>(), 0..64),
         TID_PATTERN.prop_map(|rev| Tid::new(rev).expect("generated TID is valid")),
@@ -86,11 +76,6 @@ fn arb_mutation_set() -> impl Strategy<Value = CommitMutationSet> {
         prop::collection::vec(arb_delete, 0..20),
         prop::collection::vec(prop::collection::vec(any::<u8>(), 4..36), 0..20),
         prop::collection::vec(prop::collection::vec(any::<u8>(), 4..36), 0..20),
-        prop::collection::vec(arb_backlink, 0..5),
-        prop::collection::vec(
-            AT_URI_PATTERN.prop_map(|uri| AtUri::new(uri).expect("generated AT URI is valid")),
-            0..5,
-        ),
     )
         .prop_map(
             |(
@@ -100,8 +85,6 @@ fn arb_mutation_set() -> impl Strategy<Value = CommitMutationSet> {
                 record_deletes,
                 block_inserts,
                 block_deletes,
-                backlink_adds,
-                backlink_remove_uris,
             )| {
                 CommitMutationSet {
                     new_root_cid,
@@ -110,8 +93,6 @@ fn arb_mutation_set() -> impl Strategy<Value = CommitMutationSet> {
                     record_deletes,
                     block_inserts,
                     block_deletes,
-                    backlink_adds,
-                    backlink_remove_uris,
                 }
             },
         )

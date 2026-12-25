@@ -6,16 +6,12 @@ use smallvec::SmallVec;
 use uuid::Uuid;
 
 use super::MetastoreError;
-use super::backlink_ops::BacklinkOps;
-use super::backlinks::path_to_discriminant;
 use super::blobs::{BlobMetaValue, blob_by_cid_key};
 use super::event_ops::EventOps;
 use super::keys::UserHash;
 use super::record_blobs::{stage_replace_record_blobs, user_record_blobs};
 use super::record_ops::{RecordDelete, RecordOps, RecordWrite};
-use super::recovery::{
-    BacklinkMutation, CommitMutationSet, RecordMutationDelete, RecordMutationUpsert,
-};
+use super::recovery::{CommitMutationSet, RecordMutationDelete, RecordMutationUpsert};
 use super::repo_meta::{RepoMetaValue, repo_meta_key, repo_meta_prefix};
 use super::repo_ops::{RepoOps, bytes_to_cid_link, cid_link_to_bytes};
 use super::scan::point_lookup;
@@ -40,7 +36,6 @@ pub struct CommitOps<S: StorageIO> {
     repo_ops: RepoOps,
     record_ops: RecordOps,
     user_block_ops: UserBlockOps,
-    backlink_ops: BacklinkOps,
     event_ops: EventOps<S>,
     blockstore: Option<TranquilBlockStore<RealIO, SystemClock>>,
 }
@@ -49,14 +44,12 @@ impl<S: StorageIO + 'static> CommitOps<S> {
     pub fn new(
         db: Database,
         repo_data: Keyspace,
-        indexes: Keyspace,
         user_hashes: Arc<UserHashMap>,
         bridge: Arc<EventLogBridge<S>>,
     ) -> Self {
         let repo_ops = RepoOps::new(repo_data.clone(), Arc::clone(&user_hashes));
         let record_ops = RecordOps::new(repo_data.clone(), Arc::clone(&user_hashes));
         let user_block_ops = UserBlockOps::new(repo_data.clone(), Arc::clone(&user_hashes));
-        let backlink_ops = BacklinkOps::new(indexes, Arc::clone(&user_hashes));
         let event_ops = EventOps::new(db.clone(), repo_data.clone(), bridge);
         Self {
             db,
@@ -65,7 +58,6 @@ impl<S: StorageIO + 'static> CommitOps<S> {
             repo_ops,
             record_ops,
             user_block_ops,
-            backlink_ops,
             event_ops,
             blockstore: None,
         }
@@ -192,16 +184,6 @@ impl<S: StorageIO + 'static> CommitOps<S> {
             .delete_user_blocks_by_cid(&mut batch, user_hash, &input.obsolete_block_cids)
             .map_err(|e| ApplyCommitError::Database(e.to_string()))?;
 
-        input.backlinks_to_remove.iter().try_for_each(|uri| {
-            self.backlink_ops
-                .remove_backlinks_by_uri(&mut batch, user_hash, uri)
-                .map_err(|e| ApplyCommitError::Database(e.to_string()))
-        })?;
-
-        self.backlink_ops
-            .add_backlinks(&mut batch, user_hash, &input.backlinks_to_add)
-            .map_err(|e| ApplyCommitError::Database(e.to_string()))?;
-
         let mutation_set = CommitMutationSet {
             new_root_cid: new_cid_bytes.clone(),
             new_rev: input.new_rev.clone(),
@@ -235,16 +217,6 @@ impl<S: StorageIO + 'static> CommitOps<S> {
                 .collect(),
             block_inserts: input.new_block_cids.clone(),
             block_deletes: input.obsolete_block_cids.clone(),
-            backlink_adds: input
-                .backlinks_to_add
-                .iter()
-                .map(|bl| BacklinkMutation {
-                    uri: bl.uri.clone(),
-                    path: path_to_discriminant(bl.path),
-                    link_to: bl.link_to.clone(),
-                })
-                .collect(),
-            backlink_remove_uris: input.backlinks_to_remove.clone(),
         };
         let mutation_set_bytes = mutation_set
             .serialize()
@@ -623,7 +595,6 @@ mod tests {
         CommitOps::new(
             h.metastore.database().clone(),
             h.metastore.partition(Partition::RepoData).clone(),
-            h.metastore.partition(Partition::Indexes).clone(),
             Arc::clone(h.metastore.user_hashes()),
             Arc::clone(&h.bridge),
         )
@@ -674,8 +645,6 @@ mod tests {
                 blob_cids: Vec::new(),
             }],
             record_deletes: vec![],
-            backlinks_to_add: vec![],
-            backlinks_to_remove: vec![],
             commit_event: CommitEventData {
                 did: did.clone(),
                 event_type: RepoEventType::Commit,
@@ -724,8 +693,6 @@ mod tests {
             obsolete_block_cids: vec![],
             record_upserts: vec![],
             record_deletes: vec![],
-            backlinks_to_add: vec![],
-            backlinks_to_remove: vec![],
             commit_event: CommitEventData {
                 did: test_did("teq"),
                 event_type: RepoEventType::Commit,
@@ -761,8 +728,6 @@ mod tests {
             obsolete_block_cids: vec![],
             record_upserts: vec![],
             record_deletes: vec![],
-            backlinks_to_add: vec![],
-            backlinks_to_remove: vec![],
             commit_event: CommitEventData {
                 did: test_did("nonexistent"),
                 event_type: RepoEventType::Commit,
@@ -808,8 +773,6 @@ mod tests {
                 blob_cids: Vec::new(),
             }],
             record_deletes: vec![],
-            backlinks_to_add: vec![],
-            backlinks_to_remove: vec![],
             commit_event: CommitEventData {
                 did: did.clone(),
                 event_type: RepoEventType::Commit,
@@ -846,8 +809,6 @@ mod tests {
                 collection: collection.clone(),
                 rkey: rkey.clone(),
             }],
-            backlinks_to_add: vec![],
-            backlinks_to_remove: vec![],
             commit_event: CommitEventData {
                 did: did.clone(),
                 event_type: RepoEventType::Commit,
@@ -888,8 +849,6 @@ mod tests {
             obsolete_block_cids: vec![],
             record_upserts: vec![],
             record_deletes: vec![],
-            backlinks_to_add: vec![],
-            backlinks_to_remove: vec![],
             commit_event: CommitEventData {
                 did: did.clone(),
                 event_type: RepoEventType::Commit,
@@ -1003,8 +962,6 @@ mod tests {
             obsolete_block_cids: vec![],
             record_upserts: vec![],
             record_deletes: vec![],
-            backlinks_to_add: vec![],
-            backlinks_to_remove: vec![],
             commit_event: CommitEventData {
                 did: did_a.clone(),
                 event_type: RepoEventType::Commit,
@@ -1041,8 +998,6 @@ mod tests {
             obsolete_block_cids: vec![],
             record_upserts: vec![],
             record_deletes: vec![],
-            backlinks_to_add: vec![],
-            backlinks_to_remove: vec![],
             commit_event: CommitEventData {
                 did,
                 event_type: RepoEventType::Commit,
@@ -1057,115 +1012,6 @@ mod tests {
         };
 
         ops.apply_commit(input).unwrap();
-    }
-
-    #[test]
-    fn apply_commit_update_preserves_new_backlinks() {
-        use crate::metastore::backlinks::backlink_target_prefix;
-        use crate::metastore::partitions::Partition;
-
-        let h = setup();
-        let ops = make_commit_ops(&h);
-        let (user_id, did, root_cid) = create_test_repo(&h, "backlink-upd", 90);
-
-        let collection = test_nsid("app.bsky.feed.like");
-        let rkey = test_rkey("3k2like1");
-        let record_cid = test_cid_link(91);
-        let record_uri = AtUri::from_parts(&did, &collection, &rkey);
-
-        let mid_root = test_cid_link(92);
-        let create_input = ApplyCommitInput {
-            user_id,
-            did: did.clone(),
-            expected_root_cid: Some(root_cid.clone()),
-            new_root_cid: mid_root.clone(),
-            new_rev: Tid::new("3k2aaaaaaaaab").unwrap(),
-            new_block_cids: vec![],
-            obsolete_block_cids: vec![],
-            record_upserts: vec![tranquil_db_traits::RecordUpsert {
-                collection: collection.clone(),
-                rkey: rkey.clone(),
-                cid: record_cid.clone(),
-                blob_cids: Vec::new(),
-            }],
-            record_deletes: vec![],
-            backlinks_to_add: vec![tranquil_db_traits::Backlink {
-                uri: record_uri.clone(),
-                path: tranquil_db_traits::BacklinkPath::SubjectUri,
-                link_to: "at://did:plc:target_a/app.bsky.feed.post/p1".to_string(),
-            }],
-            backlinks_to_remove: vec![],
-            commit_event: CommitEventData {
-                did: did.clone(),
-                event_type: RepoEventType::Commit,
-                commit_cid: Some(mid_root.clone()),
-                prev_cid: Some(root_cid.clone()),
-                ops: None,
-                blobs: None,
-                blocks: None,
-                prev_data_cid: None,
-                rev: Some(Tid::new("3k2aaaaaaaaab").unwrap()),
-            },
-        };
-        ops.apply_commit(create_input).unwrap();
-
-        let indexes = h.metastore.partition(Partition::Indexes);
-        let target_a_prefix = backlink_target_prefix("at://did:plc:target_a/app.bsky.feed.post/p1");
-        let count_a_before = indexes
-            .prefix(target_a_prefix.as_slice())
-            .map(|g| g.into_inner().expect("scan must not fail"))
-            .fold(0, |acc, _| acc + 1);
-        assert_eq!(count_a_before, 1);
-
-        let final_root = test_cid_link(93);
-        let new_record_cid = test_cid_link(94);
-        let update_input = ApplyCommitInput {
-            user_id,
-            did: did.clone(),
-            expected_root_cid: Some(mid_root.clone()),
-            new_root_cid: final_root.clone(),
-            new_rev: Tid::new("3k2aaaaaaaaac").unwrap(),
-            new_block_cids: vec![],
-            obsolete_block_cids: vec![],
-            record_upserts: vec![tranquil_db_traits::RecordUpsert {
-                collection: collection.clone(),
-                rkey: rkey.clone(),
-                cid: new_record_cid.clone(),
-                blob_cids: Vec::new(),
-            }],
-            record_deletes: vec![],
-            backlinks_to_add: vec![tranquil_db_traits::Backlink {
-                uri: record_uri.clone(),
-                path: tranquil_db_traits::BacklinkPath::SubjectUri,
-                link_to: "at://did:plc:target_b/app.bsky.feed.post/p2".to_string(),
-            }],
-            backlinks_to_remove: vec![record_uri],
-            commit_event: CommitEventData {
-                did: did.clone(),
-                event_type: RepoEventType::Commit,
-                commit_cid: Some(final_root.clone()),
-                prev_cid: Some(mid_root.clone()),
-                ops: None,
-                blobs: None,
-                blocks: None,
-                prev_data_cid: None,
-                rev: Some(Tid::new("3k2aaaaaaaaac").unwrap()),
-            },
-        };
-        ops.apply_commit(update_input).unwrap();
-
-        let count_a_after = indexes
-            .prefix(target_a_prefix.as_slice())
-            .map(|g| g.into_inner().expect("scan must not fail"))
-            .fold(0, |acc, _| acc + 1);
-        assert_eq!(count_a_after, 0);
-
-        let target_b_prefix = backlink_target_prefix("at://did:plc:target_b/app.bsky.feed.post/p2");
-        let count_b = indexes
-            .prefix(target_b_prefix.as_slice())
-            .map(|g| g.into_inner().expect("scan must not fail"))
-            .fold(0, |acc, _| acc + 1);
-        assert_eq!(count_b, 1);
     }
 
     #[test]
@@ -1233,8 +1079,6 @@ mod tests {
                     blob_cids: Vec::new(),
                 }],
                 record_deletes: vec![],
-                backlinks_to_add: vec![],
-                backlinks_to_remove: vec![],
                 commit_event: CommitEventData {
                     did: did.clone(),
                     event_type: RepoEventType::Commit,
@@ -1283,10 +1127,7 @@ mod tests {
             let cursor_before = event_ops.read_last_applied_cursor().unwrap();
             assert_eq!(cursor_before, Some(0));
 
-            let indexes = metastore
-                .partition(crate::metastore::partitions::Partition::Indexes)
-                .clone();
-            let recovered = event_ops.recover_metastore_mutations(&indexes).unwrap();
+            let recovered = event_ops.recover_metastore_mutations().unwrap();
             assert!(recovered > 0, "should replay at least one event");
 
             let cursor_after = event_ops.read_last_applied_cursor().unwrap();
@@ -1356,8 +1197,6 @@ mod tests {
                 record_deletes: vec![],
                 block_inserts: vec![vec![0xCC, 0xDD]],
                 block_deletes: vec![],
-                backlink_adds: vec![],
-                backlink_remove_uris: vec![],
             };
             let ms_bytes = mutation_set.serialize().unwrap();
 
@@ -1404,10 +1243,7 @@ mod tests {
             assert!(record.is_none());
 
             let event_ops = metastore.event_ops(Arc::clone(&bridge));
-            let indexes = metastore
-                .partition(crate::metastore::partitions::Partition::Indexes)
-                .clone();
-            let recovered = event_ops.recover_metastore_mutations(&indexes).unwrap();
+            let recovered = event_ops.recover_metastore_mutations().unwrap();
             assert_eq!(recovered, 1);
 
             let repo_after = metastore.repo_ops().get_repo(user_id).unwrap().unwrap();
@@ -1430,140 +1266,8 @@ mod tests {
         CommitOps::new(
             metastore.database().clone(),
             metastore.partition(Partition::RepoData).clone(),
-            metastore.partition(Partition::Indexes).clone(),
             Arc::clone(metastore.user_hashes()),
             Arc::clone(bridge),
         )
-    }
-
-    #[test]
-    fn apply_commit_backlinks_isolated_by_collection() {
-        use crate::metastore::backlinks::{backlink_by_user_prefix, backlink_target_prefix};
-        use crate::metastore::partitions::Partition;
-
-        let h = setup();
-        let ops = make_commit_ops(&h);
-        let (user_id, did, root_cid) = create_test_repo(&h, "col-iso", 95);
-
-        let col_like = test_nsid("app.bsky.feed.like");
-        let col_repost = test_nsid("app.bsky.feed.repost");
-        let rkey = test_rkey("same_rkey");
-        let target = "at://did:plc:someone/app.bsky.feed.post/p1";
-
-        let mid_root = test_cid_link(96);
-        let uri_like = AtUri::from_parts(&did, &col_like, &rkey);
-        let uri_repost = AtUri::from_parts(&did, &col_repost, &rkey);
-
-        let input = ApplyCommitInput {
-            user_id,
-            did: did.clone(),
-            expected_root_cid: Some(root_cid.clone()),
-            new_root_cid: mid_root.clone(),
-            new_rev: Tid::new("3k2aaaaaaaaab").unwrap(),
-            new_block_cids: vec![],
-            obsolete_block_cids: vec![],
-            record_upserts: vec![
-                tranquil_db_traits::RecordUpsert {
-                    collection: col_like.clone(),
-                    rkey: rkey.clone(),
-                    cid: test_cid_link(97),
-                    blob_cids: Vec::new(),
-                },
-                tranquil_db_traits::RecordUpsert {
-                    collection: col_repost.clone(),
-                    rkey: rkey.clone(),
-                    cid: test_cid_link(98),
-                    blob_cids: Vec::new(),
-                },
-            ],
-            record_deletes: vec![],
-            backlinks_to_add: vec![
-                tranquil_db_traits::Backlink {
-                    uri: uri_like.clone(),
-                    path: tranquil_db_traits::BacklinkPath::SubjectUri,
-                    link_to: target.to_string(),
-                },
-                tranquil_db_traits::Backlink {
-                    uri: uri_repost.clone(),
-                    path: tranquil_db_traits::BacklinkPath::SubjectUri,
-                    link_to: target.to_string(),
-                },
-            ],
-            backlinks_to_remove: vec![],
-            commit_event: CommitEventData {
-                did: did.clone(),
-                event_type: RepoEventType::Commit,
-                commit_cid: Some(mid_root.clone()),
-                prev_cid: Some(root_cid.clone()),
-                ops: None,
-                blobs: None,
-                blocks: None,
-                prev_data_cid: None,
-                rev: Some(Tid::new("3k2aaaaaaaaab").unwrap()),
-            },
-        };
-        ops.apply_commit(input).unwrap();
-
-        let indexes = h.metastore.partition(Partition::Indexes);
-        let user_hash = h.metastore.user_hashes().get(&user_id).unwrap();
-        let target_prefix = backlink_target_prefix(target);
-        let user_prefix = backlink_by_user_prefix(user_hash);
-
-        assert_eq!(
-            indexes
-                .prefix(target_prefix.as_slice())
-                .map(|g| g.into_inner().expect("scan must not fail"))
-                .fold(0, |acc, _| acc + 1),
-            2
-        );
-        assert_eq!(
-            indexes
-                .prefix(user_prefix.as_slice())
-                .map(|g| g.into_inner().expect("scan must not fail"))
-                .fold(0, |acc, _| acc + 1),
-            2
-        );
-
-        let final_root = test_cid_link(99);
-        let remove_like = ApplyCommitInput {
-            user_id,
-            did: did.clone(),
-            expected_root_cid: Some(mid_root.clone()),
-            new_root_cid: final_root.clone(),
-            new_rev: Tid::new("3k2aaaaaaaaac").unwrap(),
-            new_block_cids: vec![],
-            obsolete_block_cids: vec![],
-            record_upserts: vec![],
-            record_deletes: vec![],
-            backlinks_to_add: vec![],
-            backlinks_to_remove: vec![uri_like],
-            commit_event: CommitEventData {
-                did: did.clone(),
-                event_type: RepoEventType::Commit,
-                commit_cid: Some(final_root.clone()),
-                prev_cid: Some(mid_root.clone()),
-                ops: None,
-                blobs: None,
-                blocks: None,
-                prev_data_cid: None,
-                rev: Some(Tid::new("3k2aaaaaaaaac").unwrap()),
-            },
-        };
-        ops.apply_commit(remove_like).unwrap();
-
-        assert_eq!(
-            indexes
-                .prefix(target_prefix.as_slice())
-                .map(|g| g.into_inner().expect("scan must not fail"))
-                .fold(0, |acc, _| acc + 1),
-            1
-        );
-        assert_eq!(
-            indexes
-                .prefix(user_prefix.as_slice())
-                .map(|g| g.into_inner().expect("scan must not fail"))
-                .fold(0, |acc, _| acc + 1),
-            1
-        );
     }
 }

@@ -5,7 +5,6 @@ use tranquil_types::{AtUri, CidLink, Did, Handle, Nsid, Rkey, Tid};
 use uuid::Uuid;
 
 use crate::DbError;
-use crate::backlink::Backlink;
 use crate::sequence::SequenceNumber;
 
 pub const USER_BLOCKS_COMPLETE_KEY: &str = "user_blocks_complete";
@@ -313,8 +312,6 @@ pub struct ApplyCommitInput {
     pub obsolete_block_cids: Vec<Vec<u8>>,
     pub record_upserts: Vec<RecordUpsert>,
     pub record_deletes: Vec<RecordDelete>,
-    pub backlinks_to_add: Vec<Backlink>,
-    pub backlinks_to_remove: Vec<AtUri>,
     pub commit_event: CommitEventData,
 }
 

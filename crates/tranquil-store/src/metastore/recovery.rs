@@ -1,10 +1,8 @@
 use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
-use tranquil_types::{AtUri, Nsid, Rkey, Tid};
+use tranquil_types::{Nsid, Rkey, Tid};
 
-use super::backlink_ops::remove_backlinks_for_record;
-use super::backlinks::{BacklinkValue, backlink_by_user_key, backlink_key, discriminant_to_path};
 use super::encoding::KeyReader;
 use super::keys::{KeyTag, UserHash};
 use super::record_blobs::stage_replace_record_blobs;
@@ -14,7 +12,8 @@ use super::repo_ops::bytes_to_cid_link;
 use super::user_blocks::{user_block_key, user_block_user_prefix};
 use crate::metastore::MetastoreError;
 
-const MUTATION_SET_VERSION: u8 = 3;
+const MUTATION_SET_VERSION: u8 = 4;
+const MUTATION_SET_VERSION_WITH_BACKLINKS: u8 = 3;
 const MUTATION_SET_VERSION_WITHOUT_BLOBS: u8 = 2;
 const MUTATION_SET_VERSION_UNVALIDATED: u8 = 1;
 
@@ -26,8 +25,6 @@ pub struct CommitMutationSet {
     pub record_deletes: Vec<RecordMutationDelete>,
     pub block_inserts: Vec<Vec<u8>>,
     pub block_deletes: Vec<Vec<u8>>,
-    pub backlink_adds: Vec<BacklinkMutation>,
-    pub backlink_remove_uris: Vec<AtUri>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -44,23 +41,18 @@ pub struct RecordMutationDelete {
     pub rkey: Rkey,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct BacklinkMutation {
-    pub uri: AtUri,
-    pub path: u8,
-    pub link_to: String,
-}
+type DroppedBacklink = (String, u8, String);
 
 #[derive(Deserialize)]
-struct CommitMutationSetWithoutBlobs {
+struct CommitMutationSetWithBacklinks<U> {
     new_root_cid: Vec<u8>,
     new_rev: Tid,
-    record_upserts: Vec<RecordMutationUpsertWithoutBlobs>,
+    record_upserts: Vec<U>,
     record_deletes: Vec<RecordMutationDelete>,
     block_inserts: Vec<Vec<u8>>,
     block_deletes: Vec<Vec<u8>>,
-    backlink_adds: Vec<BacklinkMutation>,
-    backlink_remove_uris: Vec<AtUri>,
+    _backlink_adds: Vec<DroppedBacklink>,
+    _backlink_remove_uris: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -70,26 +62,26 @@ struct RecordMutationUpsertWithoutBlobs {
     cid_bytes: Vec<u8>,
 }
 
-impl From<CommitMutationSetWithoutBlobs> for CommitMutationSet {
-    fn from(set: CommitMutationSetWithoutBlobs) -> Self {
+impl From<RecordMutationUpsertWithoutBlobs> for RecordMutationUpsert {
+    fn from(u: RecordMutationUpsertWithoutBlobs) -> Self {
+        Self {
+            collection: u.collection,
+            rkey: u.rkey,
+            cid_bytes: u.cid_bytes,
+            blob_cid_bytes: None,
+        }
+    }
+}
+
+impl<U: Into<RecordMutationUpsert>> From<CommitMutationSetWithBacklinks<U>> for CommitMutationSet {
+    fn from(set: CommitMutationSetWithBacklinks<U>) -> Self {
         Self {
             new_root_cid: set.new_root_cid,
             new_rev: set.new_rev,
-            record_upserts: set
-                .record_upserts
-                .into_iter()
-                .map(|u| RecordMutationUpsert {
-                    collection: u.collection,
-                    rkey: u.rkey,
-                    cid_bytes: u.cid_bytes,
-                    blob_cid_bytes: None,
-                })
-                .collect(),
+            record_upserts: set.record_upserts.into_iter().map(Into::into).collect(),
             record_deletes: set.record_deletes,
             block_inserts: set.block_inserts,
             block_deletes: set.block_deletes,
-            backlink_adds: set.backlink_adds,
-            backlink_remove_uris: set.backlink_remove_uris,
         }
     }
 }
@@ -102,8 +94,8 @@ struct UnvalidatedCommitMutationSet {
     record_deletes: Vec<UnvalidatedRecordMutationDelete>,
     block_inserts: Vec<Vec<u8>>,
     block_deletes: Vec<Vec<u8>>,
-    backlink_adds: Vec<UnvalidatedBacklinkMutation>,
-    backlink_remove_uris: Vec<String>,
+    _backlink_adds: Vec<DroppedBacklink>,
+    _backlink_remove_uris: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -117,13 +109,6 @@ struct UnvalidatedRecordMutationUpsert {
 struct UnvalidatedRecordMutationDelete {
     collection: String,
     rkey: String,
-}
-
-#[derive(Deserialize)]
-struct UnvalidatedBacklinkMutation {
-    uri: String,
-    path: u8,
-    link_to: String,
 }
 
 impl UnvalidatedCommitMutationSet {
@@ -169,28 +154,6 @@ impl UnvalidatedCommitMutationSet {
                 })
             })
             .collect::<Option<Vec<_>>>()?;
-        let backlink_adds = self
-            .backlink_adds
-            .into_iter()
-            .map(|b| {
-                Some(BacklinkMutation {
-                    uri: AtUri::new(b.uri.clone())
-                        .inspect_err(|_| warn("backlink_adds.uri", &b.uri))
-                        .ok()?,
-                    path: b.path,
-                    link_to: b.link_to,
-                })
-            })
-            .collect::<Option<Vec<_>>>()?;
-        let backlink_remove_uris = self
-            .backlink_remove_uris
-            .into_iter()
-            .map(|uri| {
-                AtUri::new(uri.clone())
-                    .inspect_err(|_| warn("backlink_remove_uris", &uri))
-                    .ok()
-            })
-            .collect::<Option<Vec<_>>>()?;
         Some(CommitMutationSet {
             new_root_cid: self.new_root_cid,
             new_rev,
@@ -198,8 +161,6 @@ impl UnvalidatedCommitMutationSet {
             record_deletes,
             block_inserts: self.block_inserts,
             block_deletes: self.block_deletes,
-            backlink_adds,
-            backlink_remove_uris,
         })
     }
 }
@@ -221,9 +182,7 @@ impl CommitMutationSet {
         let total = self.record_upserts.len()
             + self.record_deletes.len()
             + self.block_inserts.len()
-            + self.block_deletes.len()
-            + self.backlink_adds.len()
-            + self.backlink_remove_uris.len();
+            + self.block_deletes.len();
         match total <= MAX_MUTATION_SET_ENTRIES {
             true => Ok(()),
             false => {
@@ -249,8 +208,22 @@ impl CommitMutationSet {
                     None
                 }
             },
+            MUTATION_SET_VERSION_WITH_BACKLINKS => {
+                match postcard::from_bytes::<CommitMutationSetWithBacklinks<RecordMutationUpsert>>(
+                    payload,
+                ) {
+                    Ok(v) => Some(v.into()),
+                    Err(e) => {
+                        tracing::warn!(%e, "failed to deserialize version 3 CommitMutationSet payload");
+                        None
+                    }
+                }
+            }
             MUTATION_SET_VERSION_WITHOUT_BLOBS => {
-                match postcard::from_bytes::<CommitMutationSetWithoutBlobs>(payload) {
+                match postcard::from_bytes::<
+                    CommitMutationSetWithBacklinks<RecordMutationUpsertWithoutBlobs>,
+                >(payload)
+                {
                     Ok(v) => Some(v.into()),
                     Err(e) => {
                         tracing::warn!(%e, "failed to deserialize version 2 CommitMutationSet payload");
@@ -278,7 +251,6 @@ impl CommitMutationSet {
 pub fn replay_mutation_set(
     batch: &mut fjall::OwnedWriteBatch,
     repo_data: &fjall::Keyspace,
-    indexes: &fjall::Keyspace,
     user_hash: UserHash,
     current_meta: &RepoMetaValue,
     mutation_set: &CommitMutationSet,
@@ -363,53 +335,7 @@ pub fn replay_mutation_set(
             batch.insert(repo_data, key.as_slice(), []);
         });
 
-    delete_user_blocks_by_cid_scan(batch, repo_data, user_hash, &mutation_set.block_deletes)?;
-
-    mutation_set
-        .backlink_remove_uris
-        .iter()
-        .try_for_each(|uri| {
-            let collection = uri.collection().ok_or(MetastoreError::CorruptData(
-                "backlink URI missing collection",
-            ))?;
-            let rkey = uri
-                .rkey()
-                .ok_or(MetastoreError::CorruptData("backlink URI missing rkey"))?;
-
-            remove_backlinks_for_record(batch, indexes, user_hash, collection, rkey)
-        })?;
-
-    mutation_set.backlink_adds.iter().try_for_each(|bl| {
-        let collection = bl.uri.collection().ok_or(MetastoreError::CorruptData(
-            "backlink URI missing collection",
-        ))?;
-        let rkey = bl
-            .uri
-            .rkey()
-            .ok_or(MetastoreError::CorruptData("backlink URI missing rkey"))?;
-
-        match discriminant_to_path(bl.path) {
-            None => {
-                tracing::warn!(
-                    path = bl.path,
-                    uri = %bl.uri,
-                    "skipping backlink with unknown path discriminant during recovery"
-                );
-            }
-            Some(_) => {
-                let primary = backlink_key(&bl.link_to, user_hash, collection, rkey);
-                let value = BacklinkValue {
-                    source_uri: bl.uri.as_str().to_owned(),
-                    path: bl.path,
-                };
-                batch.insert(indexes, primary.as_slice(), value.serialize());
-
-                let reverse = backlink_by_user_key(user_hash, collection, rkey, &bl.link_to);
-                batch.insert(indexes, reverse.as_slice(), []);
-            }
-        }
-        Ok::<_, MetastoreError>(())
-    })
+    delete_user_blocks_by_cid_scan(batch, repo_data, user_hash, &mutation_set.block_deletes)
 }
 
 fn stored_record(
@@ -495,20 +421,20 @@ mod tests {
             }],
             block_inserts: vec![vec![0x01, 0x02]],
             block_deletes: vec![vec![0x03, 0x04]],
-            backlink_adds: vec![BacklinkMutation {
-                uri: AtUri::new("at://did:plc:olaren/app.bsky.feed.like/3k2abc").unwrap(),
-                path: 1,
-                link_to: "at://did:plc:teq/app.bsky.feed.post/3k2xyz".to_owned(),
-            }],
-            backlink_remove_uris: vec![
-                AtUri::new("at://did:plc:olaren/app.bsky.feed.like/3k2old").unwrap(),
-            ],
         };
 
         let bytes = ms.serialize().unwrap();
         assert_eq!(bytes[0], MUTATION_SET_VERSION);
         let recovered = CommitMutationSet::deserialize(&bytes).unwrap();
         assert_eq!(recovered, ms);
+
+        let legacy_backlinks =
+            postcard::to_allocvec(&(vec![legacy_backlink()], vec![legacy_backlink().0])).unwrap();
+        let v3_payload: Vec<u8> = std::iter::once(MUTATION_SET_VERSION_WITH_BACKLINKS)
+            .chain(bytes[1..].iter().copied())
+            .chain(legacy_backlinks)
+            .collect();
+        assert_eq!(CommitMutationSet::deserialize(&v3_payload).unwrap(), ms);
     }
 
     #[test]
@@ -525,8 +451,6 @@ mod tests {
             record_deletes: vec![],
             block_inserts: vec![],
             block_deletes: vec![],
-            backlink_adds: vec![],
-            backlink_remove_uris: vec![],
         };
 
         let mut bytes = ms.serialize().unwrap();
@@ -551,8 +475,6 @@ mod tests {
             record_deletes: vec![],
             block_inserts: vec![],
             block_deletes: vec![],
-            backlink_adds: vec![],
-            backlink_remove_uris: vec![],
         };
 
         let recovered = CommitMutationSet::deserialize(&ms.serialize().unwrap()).unwrap();
@@ -568,8 +490,6 @@ mod tests {
             record_deletes: vec![],
             block_inserts: vec![],
             block_deletes: vec![],
-            backlink_adds: vec![],
-            backlink_remove_uris: vec![],
         };
         let mut bytes = ms.serialize().unwrap();
         bytes[0] = 99;
@@ -606,13 +526,21 @@ mod tests {
             record_deletes: vec![],
             block_inserts: vec![vec![0x01, 0x02]],
             block_deletes: vec![],
-            backlink_adds: vec![],
-            backlink_remove_uris: vec![],
+            backlink_adds: vec![legacy_backlink()],
+            backlink_remove_uris: vec![legacy_backlink().0],
         })
         .unwrap();
         std::iter::once(MUTATION_SET_VERSION_UNVALIDATED)
             .chain(payload)
             .collect()
+    }
+
+    fn legacy_backlink() -> DroppedBacklink {
+        (
+            "at://did:plc:olaren/app.bsky.feed.like/3k2abc".to_owned(),
+            1,
+            "at://did:plc:teq/app.bsky.feed.post/3k2xyz".to_owned(),
+        )
     }
 
     #[test]
@@ -663,8 +591,6 @@ mod tests {
             record_deletes: vec![],
             block_inserts: vec![],
             block_deletes: vec![],
-            backlink_adds: vec![],
-            backlink_remove_uris: vec![],
         };
         assert_eq!(ms.serialize().unwrap()[0], MUTATION_SET_VERSION);
     }

@@ -6,7 +6,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::borrow::Cow;
 use std::str::FromStr;
-use tracing::warn;
 use tranquil_pds::api::error::{ApiError, DbResultExt};
 use tranquil_pds::auth::{
     Active, Auth, AuthSource, RepoScopeAction, ScopeVerified, VerifyScope, require_not_migrated,
@@ -15,8 +14,8 @@ use tranquil_pds::auth::{
 use tranquil_pds::cid_types::RecordCid;
 use tranquil_pds::oauth::scopes::ScopeSet;
 use tranquil_pds::repo_ops::{
-    EncodedRecord, FinalizeParams, RecordOp, begin_repo_write, extract_backlinks,
-    finalize_repo_write, with_repair_retry,
+    EncodedRecord, FinalizeParams, RecordOp, begin_repo_write, finalize_repo_write,
+    with_repair_retry,
 };
 use tranquil_pds::state::AppState;
 use tranquil_pds::types::{AtIdentifier, AtUri, Did, Nsid, Rkey, Tid};
@@ -162,63 +161,6 @@ async fn create_record_inner(
     };
 
     let rkey = input.rkey.clone().unwrap_or_else(Rkey::generate);
-    let mut ops: Vec<RecordOp> = Vec::new();
-
-    if !input.validate.should_skip() {
-        let record_uri = AtUri::from_parts(did, &input.collection, &rkey);
-        let backlinks = extract_backlinks(&record_uri, &input.record);
-
-        if !backlinks.is_empty() {
-            let conflicts = state
-                .repos
-                .backlink
-                .get_backlink_conflicts(user_id, &input.collection, &backlinks)
-                .await
-                .log_db_err("checking backlink conflicts")?;
-
-            for conflict_uri in conflicts {
-                let (Some(conflict_rkey_str), Some(conflict_col_str)) =
-                    (conflict_uri.rkey(), conflict_uri.collection())
-                else {
-                    continue;
-                };
-                let (Ok(conflict_rkey), Ok(conflict_collection)) =
-                    (Rkey::new(conflict_rkey_str), Nsid::new(conflict_col_str))
-                else {
-                    warn!(
-                        uri = %conflict_uri,
-                        "skipping a backlink conflict whose stored URI doesn't parse"
-                    );
-                    continue;
-                };
-                let conflict_key = format!("{}/{}", conflict_collection, conflict_rkey);
-
-                let prev_cid = match mst.get(&conflict_key).await {
-                    Ok(Some(cid)) => cid,
-                    Ok(None) => continue,
-                    Err(e) => {
-                        return Err(ApiError::from_mst_error(
-                            &format!("read conflict record from MST {conflict_uri}"),
-                            &e,
-                        ));
-                    }
-                };
-
-                mst = mst.delete(&conflict_key).await.map_err(|e| {
-                    ApiError::from_mst_error(
-                        &format!("delete conflict from MST {conflict_uri}"),
-                        &e,
-                    )
-                })?;
-
-                ops.push(RecordOp::Delete {
-                    collection: conflict_collection,
-                    rkey: conflict_rkey,
-                    prev: RecordCid::new(prev_cid),
-                });
-            }
-        }
-    }
 
     let key = format!("{}/{}", input.collection, rkey);
     if mst
@@ -239,11 +181,11 @@ async fn create_record_inner(
         .await
         .map_err(|e| ApiError::from_mst_error("add record to MST", &e))?;
 
-    ops.push(RecordOp::Create {
+    let ops = vec![RecordOp::Create {
         collection: input.collection.clone(),
         rkey: rkey.clone(),
         record: encoded,
-    });
+    }];
 
     let created_uri = AtUri::from_parts(did, &input.collection, &rkey);
 

@@ -1,4 +1,3 @@
-mod backlink;
 mod blob;
 mod channel_verification;
 mod delegation;
@@ -13,7 +12,6 @@ mod session;
 mod sso;
 mod user;
 
-pub use backlink::{Backlink, BacklinkPath, BacklinkRepository};
 pub use blob::{
     BlobBytesDeleter, BlobMetadata, BlobRepository, BlobStorageFuture, BlobWithTakedown,
     MissingBlobInfo, RECORD_BLOB_REFS_COMPLETE_KEY,

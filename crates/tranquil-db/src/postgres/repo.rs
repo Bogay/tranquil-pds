@@ -1696,53 +1696,6 @@ impl RepoRepository for PostgresRepoRepository {
             .map_err(|e| ApplyCommitError::Database(e.to_string()))?;
         }
 
-        if !input.backlinks_to_remove.is_empty() {
-            let remove_uris: Vec<&str> = input
-                .backlinks_to_remove
-                .iter()
-                .map(|u| u.as_str())
-                .collect();
-            sqlx::query!(
-                "DELETE FROM backlinks WHERE uri = ANY($1::text[])",
-                &remove_uris as &[&str],
-            )
-            .execute(&mut *tx)
-            .await
-            .map_err(|e| ApplyCommitError::Database(e.to_string()))?;
-        }
-
-        if !input.backlinks_to_add.is_empty() {
-            let uris: Vec<&str> = input
-                .backlinks_to_add
-                .iter()
-                .map(|b| b.uri.as_str())
-                .collect();
-            let paths: Vec<&str> = input
-                .backlinks_to_add
-                .iter()
-                .map(|b| b.path.as_str())
-                .collect();
-            let link_tos: Vec<&str> = input
-                .backlinks_to_add
-                .iter()
-                .map(|b| b.link_to.as_str())
-                .collect();
-            sqlx::query!(
-                r#"
-                INSERT INTO backlinks (uri, path, link_to, repo_id)
-                SELECT unnest($1::text[]), unnest($2::text[]), unnest($3::text[]), $4
-                ON CONFLICT (uri, path) DO NOTHING
-                "#,
-                &uris as &[&str],
-                &paths as &[&str],
-                &link_tos as &[&str],
-                input.user_id,
-            )
-            .execute(&mut *tx)
-            .await
-            .map_err(|e| ApplyCommitError::Database(e.to_string()))?;
-        }
-
         let event = input.commit_event;
         let (event_block_cids, event_block_data) = inline_into_paired_blocks(event.blocks);
         let event_blob_strs: Option<Vec<String>> = event

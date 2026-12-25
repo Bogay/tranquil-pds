@@ -187,8 +187,6 @@ fn make_commit_input(
             blob_cids: Vec::new(),
         }],
         record_deletes: vec![],
-        backlinks_to_add: vec![],
-        backlinks_to_remove: vec![],
         commit_event: CommitEventData {
             did: did.clone(),
             event_type: RepoEventType::Commit,
@@ -249,8 +247,6 @@ async fn seed_records(
                     obsolete_block_cids: vec![],
                     record_upserts,
                     record_deletes: vec![],
-                    backlinks_to_add: vec![],
-                    backlinks_to_remove: vec![],
                     commit_event: CommitEventData {
                         did,
                         event_type: RepoEventType::Commit,

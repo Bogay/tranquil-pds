@@ -6,25 +6,24 @@ use chrono::{DateTime, Utc};
 use tokio::sync::oneshot;
 use tranquil_db_traits::{
     AccountSearchResult, AccountStatus, AdminAccountInfo, ApplyCommitError, ApplyCommitInput,
-    ApplyCommitResult, Backlink, CommitEventData, CommsChannel, CommsMessageType,
-    CompletePasskeySetupInput, CreateAccountError, CreateDelegatedAccountInput,
-    CreatePasskeyAccountInput, CreatePasswordAccountInput, CreatePasswordAccountResult,
-    CreateSsoAccountInput, DbError, DelegationActionType, DeletionRequest,
-    DeletionRequestWithToken, DidWebOverrides, ImportBlock, ImportRecord, ImportRepoError,
-    InviteCodeError, InviteCodeInfo, InviteCodeRow, InviteCodeSortOrder, InviteCodeUse,
-    MigrationReactivationError, MigrationReactivationInput, NotificationHistoryRow,
-    NotificationPrefs, OAuthTokenWithUser, OutboundMessage, PasswordResetResult, PlcTokenInfo,
-    QueuedComms, ReactivatedAccountInfo, RecoverPasskeyAccountInput, RecoverPasskeyAccountResult,
-    RefreshSessionResult, RepoIdentity, ReservedKemKey, ReservedSigningKey, ReservedSigningKeyFull,
-    ScheduledDeletionAccount, ScopePreference, SequenceNumber, SequencedEvent, SessionId,
-    StoredBackupCode, StoredPasskey, TokenFamilyId, TotpRecordState, User2faStatus, UserAuthInfo,
-    UserCommsPrefs, UserConfirmSignup, UserDidWebInfo, UserEmailInfo, UserForDeletion,
-    UserForDidDoc, UserForDidDocBuild, UserForPasskeyRecovery, UserForPasskeySetup,
-    UserForRecovery, UserForVerification, UserIdAndHandle, UserIdAndPasswordHash,
-    UserIdHandleEmail, UserInfoForAuth, UserKeyInfo, UserKeyWithId, UserLegacyLoginPref,
-    UserLoginCheck, UserLoginFull, UserLoginInfo, UserPasswordInfo, UserResendVerification,
-    UserResetCodeInfo, UserRow, UserSessionInfo, UserStatus, UserWithKey, UserWithoutBlocks,
-    ValidatedInviteCode, WebauthnChallengeType,
+    ApplyCommitResult, CommitEventData, CommsChannel, CommsMessageType, CompletePasskeySetupInput,
+    CreateAccountError, CreateDelegatedAccountInput, CreatePasskeyAccountInput,
+    CreatePasswordAccountInput, CreatePasswordAccountResult, CreateSsoAccountInput, DbError,
+    DelegationActionType, DeletionRequest, DeletionRequestWithToken, DidWebOverrides, ImportBlock,
+    ImportRecord, ImportRepoError, InviteCodeError, InviteCodeInfo, InviteCodeRow,
+    InviteCodeSortOrder, InviteCodeUse, MigrationReactivationError, MigrationReactivationInput,
+    NotificationHistoryRow, NotificationPrefs, OAuthTokenWithUser, OutboundMessage,
+    PasswordResetResult, PlcTokenInfo, QueuedComms, ReactivatedAccountInfo,
+    RecoverPasskeyAccountInput, RecoverPasskeyAccountResult, RefreshSessionResult, RepoIdentity,
+    ReservedKemKey, ReservedSigningKey, ReservedSigningKeyFull, ScheduledDeletionAccount,
+    ScopePreference, SequenceNumber, SequencedEvent, SessionId, StoredBackupCode, StoredPasskey,
+    TokenFamilyId, TotpRecordState, User2faStatus, UserAuthInfo, UserCommsPrefs, UserConfirmSignup,
+    UserDidWebInfo, UserEmailInfo, UserForDeletion, UserForDidDoc, UserForDidDocBuild,
+    UserForPasskeyRecovery, UserForPasskeySetup, UserForRecovery, UserForVerification,
+    UserIdAndHandle, UserIdAndPasswordHash, UserIdHandleEmail, UserInfoForAuth, UserKeyInfo,
+    UserKeyWithId, UserLegacyLoginPref, UserLoginCheck, UserLoginFull, UserLoginInfo,
+    UserPasswordInfo, UserResendVerification, UserResetCodeInfo, UserRow, UserSessionInfo,
+    UserStatus, UserWithKey, UserWithoutBlocks, ValidatedInviteCode, WebauthnChallengeType,
 };
 use tranquil_oauth::{
     AuthStage, AuthorizedClientData, DeviceData, RequestData, TokenData, VerifiedClientAuth,
@@ -161,7 +160,6 @@ pub enum MetastoreRequest {
     UserBlock(UserBlockRequest),
     Event(EventRequest),
     Commit(Box<CommitRequest>),
-    Backlink(BacklinkRequest),
     Blob(BlobRequest),
     Delegation(DelegationRequest),
     Sso(SsoRequest),
@@ -179,7 +177,6 @@ impl MetastoreRequest {
             Self::UserBlock(r) => r.routing(user_hashes),
             Self::Event(r) => r.routing(),
             Self::Commit(r) => r.routing(user_hashes),
-            Self::Backlink(r) => r.routing(user_hashes),
             Self::Blob(r) => r.routing(user_hashes),
             Self::Delegation(r) => r.routing(),
             Self::Sso(r) => r.routing(),
@@ -521,42 +518,6 @@ impl CommitRequest {
             Self::GetUsersWithoutBlocks { .. } | Self::GetAllRepoIdentities { .. } => {
                 Routing::Global
             }
-        }
-    }
-}
-
-pub enum BacklinkRequest {
-    GetBacklinkConflicts {
-        repo_id: Uuid,
-        collection: Nsid,
-        backlinks: Vec<Backlink>,
-        tx: Tx<Vec<AtUri>>,
-    },
-    AddBacklinks {
-        repo_id: Uuid,
-        backlinks: Vec<Backlink>,
-        tx: Tx<()>,
-    },
-    RemoveBacklinksByUri {
-        uri: AtUri,
-        tx: Tx<()>,
-    },
-    RemoveBacklinksByRepo {
-        repo_id: Uuid,
-        tx: Tx<()>,
-    },
-}
-
-impl BacklinkRequest {
-    fn routing(&self, user_hashes: &UserHashMap) -> Routing {
-        match self {
-            Self::GetBacklinkConflicts { repo_id, .. }
-            | Self::AddBacklinks { repo_id, .. }
-            | Self::RemoveBacklinksByRepo { repo_id, .. } => uuid_to_routing(user_hashes, repo_id),
-            Self::RemoveBacklinksByUri { uri, .. } => match uri.did() {
-                Some(did) => did_to_routing(did),
-                None => Routing::Global,
-            },
         }
     }
 }
@@ -3037,78 +2998,6 @@ fn dispatch_commit<S: StorageIO + 'static>(state: &HandlerState<S>, req: CommitR
     }
 }
 
-fn dispatch_backlink<S: StorageIO>(state: &HandlerState<S>, req: BacklinkRequest) {
-    match req {
-        BacklinkRequest::GetBacklinkConflicts {
-            repo_id,
-            collection,
-            backlinks,
-            tx,
-        } => {
-            let result = state
-                .metastore
-                .backlink_ops()
-                .get_backlink_conflicts(repo_id, &collection, &backlinks)
-                .map_err(metastore_to_db);
-            let _ = tx.send(result);
-        }
-        BacklinkRequest::AddBacklinks {
-            repo_id,
-            backlinks,
-            tx,
-        } => {
-            let result = (|| {
-                let user_hash = state
-                    .metastore
-                    .user_hashes()
-                    .get(&repo_id)
-                    .ok_or(DbError::Query("unknown user_id".to_string()))?;
-                let mut batch = state.metastore.database().batch();
-                state
-                    .metastore
-                    .backlink_ops()
-                    .add_backlinks(&mut batch, user_hash, &backlinks)
-                    .map_err(metastore_to_db)?;
-                batch.commit().map_err(|e| DbError::Query(e.to_string()))
-            })();
-            let _ = tx.send(result);
-        }
-        BacklinkRequest::RemoveBacklinksByUri { uri, tx } => {
-            let result = (|| {
-                let did_str = uri
-                    .did()
-                    .ok_or(DbError::Query("backlink uri missing did".to_string()))?;
-                let user_hash = UserHash::from_did(did_str);
-                let mut batch = state.metastore.database().batch();
-                state
-                    .metastore
-                    .backlink_ops()
-                    .remove_backlinks_by_uri(&mut batch, user_hash, &uri)
-                    .map_err(metastore_to_db)?;
-                batch.commit().map_err(|e| DbError::Query(e.to_string()))
-            })();
-            let _ = tx.send(result);
-        }
-        BacklinkRequest::RemoveBacklinksByRepo { repo_id, tx } => {
-            let result = (|| {
-                let user_hash = state
-                    .metastore
-                    .user_hashes()
-                    .get(&repo_id)
-                    .ok_or(DbError::Query("unknown user_id".to_string()))?;
-                let mut batch = state.metastore.database().batch();
-                state
-                    .metastore
-                    .backlink_ops()
-                    .remove_backlinks_by_repo(&mut batch, user_hash)
-                    .map_err(metastore_to_db)?;
-                batch.commit().map_err(|e| DbError::Query(e.to_string()))
-            })();
-            let _ = tx.send(result);
-        }
-    }
-}
-
 fn dispatch_blob<S: StorageIO + 'static>(state: &HandlerState<S>, req: BlobRequest) {
     let blobs = state.metastore.blob_ops();
     match req {
@@ -4940,7 +4829,6 @@ fn dispatch<S: StorageIO + 'static>(state: &HandlerState<S>, request: MetastoreR
         MetastoreRequest::UserBlock(r) => dispatch_user_block(state, r),
         MetastoreRequest::Event(r) => dispatch_event(state, r),
         MetastoreRequest::Commit(r) => dispatch_commit(state, *r),
-        MetastoreRequest::Backlink(r) => dispatch_backlink(state, r),
         MetastoreRequest::Blob(r) => dispatch_blob(state, r),
         MetastoreRequest::Delegation(r) => dispatch_delegation(state, r),
         MetastoreRequest::Sso(r) => dispatch_sso(state, r),
@@ -4949,18 +4837,6 @@ fn dispatch<S: StorageIO + 'static>(state: &HandlerState<S>, request: MetastoreR
         MetastoreRequest::OAuth(r) => dispatch_oauth(state, r),
         MetastoreRequest::User(r) => dispatch_user(state, r),
     }
-}
-
-fn purge_repo_side_data<S: StorageIO + 'static>(
-    state: &HandlerState<S>,
-    did: &Did,
-) -> Result<(), MetastoreError> {
-    let mut batch = state.metastore.database().batch();
-    state
-        .metastore
-        .backlink_ops()
-        .remove_backlinks_by_repo(&mut batch, UserHash::from_did(did.as_str()))?;
-    batch.commit().map_err(MetastoreError::Fjall)
 }
 
 fn dispatch_user<S: StorageIO + 'static>(state: &HandlerState<S>, req: UserRequest) {
@@ -5604,8 +5480,8 @@ fn dispatch_user<S: StorageIO + 'static>(state: &HandlerState<S>, req: UserReque
             let _ = tx.send(user.get_user_key_by_did(&did).map_err(metastore_to_db));
         }
         UserRequest::DeleteAccountComplete { user_id, did, tx } => {
-            let result = purge_repo_side_data(state, &did)
-                .and_then(|()| user.delete_account_complete(user_id, &did))
+            let result = user
+                .delete_account_complete(user_id, &did)
                 .map_err(metastore_to_db);
             let _ = tx.send(result);
         }
@@ -5620,8 +5496,8 @@ fn dispatch_user<S: StorageIO + 'static>(state: &HandlerState<S>, req: UserReque
             );
         }
         UserRequest::AdminDeleteAccountComplete { user_id, did, tx } => {
-            let result = purge_repo_side_data(state, &did)
-                .and_then(|()| user.admin_delete_account_complete(user_id, &did))
+            let result = user
+                .admin_delete_account_complete(user_id, &did)
                 .map_err(metastore_to_db);
             let _ = tx.send(result);
         }

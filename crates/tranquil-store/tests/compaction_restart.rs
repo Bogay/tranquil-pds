@@ -10,7 +10,6 @@ use common::{
 use tranquil_store::blockstore::{CidBytes, TranquilBlockStore};
 use tranquil_store::eventlog::{EventLog, EventLogBridge, EventLogConfig};
 use tranquil_store::metastore::handler::HandlerPool;
-use tranquil_store::metastore::partitions::Partition;
 use tranquil_store::metastore::{Metastore, MetastoreConfig};
 use tranquil_store::{RealIO, SystemClock};
 
@@ -62,9 +61,8 @@ fn open_full_stack(base_dir: &Path) -> FullStack {
     let was_clean = tranquil_store::consistency::had_clean_shutdown(base_dir);
     tranquil_store::consistency::remove_clean_shutdown_marker(base_dir).ok();
 
-    let indexes = metastore.partition(Partition::Indexes).clone();
     let event_ops = metastore.event_ops(Arc::clone(&bridge));
-    let recovered = event_ops.recover_metastore_mutations(&indexes).unwrap();
+    let recovered = event_ops.recover_metastore_mutations().unwrap();
     if recovered > 0 {
         eprintln!("replayed {recovered} metastore mutations from eventlog");
     }

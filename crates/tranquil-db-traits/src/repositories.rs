@@ -3,8 +3,8 @@ use std::sync::Arc;
 use sqlx::PgPool;
 
 use crate::{
-    BacklinkRepository, BlobRepository, DelegationRepository, InfraRepository, OAuthRepository,
-    RepoEventNotifier, RepoRepository, SessionRepository, SsoRepository, UserRepository,
+    BlobRepository, DelegationRepository, InfraRepository, OAuthRepository, RepoEventNotifier,
+    RepoRepository, SessionRepository, SsoRepository, UserRepository,
 };
 
 pub struct Repositories {
@@ -16,7 +16,6 @@ pub struct Repositories {
     pub repo: Arc<dyn RepoRepository>,
     pub blob: Arc<dyn BlobRepository>,
     pub infra: Arc<dyn InfraRepository>,
-    pub backlink: Arc<dyn BacklinkRepository>,
     pub sso: Arc<dyn SsoRepository>,
     pub event_notifier: Arc<dyn RepoEventNotifier>,
 }

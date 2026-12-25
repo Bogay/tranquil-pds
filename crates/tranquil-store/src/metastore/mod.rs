@@ -1,5 +1,3 @@
-pub mod backlink_ops;
-pub mod backlinks;
 pub mod blob_ops;
 pub mod blobs;
 pub mod commit_ops;
@@ -41,13 +39,16 @@ use self::keys::KeyTag;
 use self::partitions::Partition;
 use self::user_hash::UserHashMap;
 
-const CURRENT_FORMAT_VERSION: u64 = 4;
+const CURRENT_FORMAT_VERSION: u64 = 5;
 
-type UpgradeStep = fn(&Database, &Keyspace) -> Result<(), MetastoreError>;
+type Partitions = [Keyspace; Partition::ALL.len()];
+
+type UpgradeStep = fn(&Database, &Partitions) -> Result<(), MetastoreError>;
 
 const UPGRADE_STEPS: &[(u64, UpgradeStep)] = &[
     (3, Metastore::migrate_blob_ownership),
     (4, Metastore::drop_blob_ownership),
+    (5, Metastore::drop_backlinks),
 ];
 
 const UPGRADE_COMMIT_EVERY: usize = 1024;
@@ -220,13 +221,13 @@ impl Metastore {
             })
             .collect::<Result<_, fjall::Error>>()?;
 
-        let partitions: [Keyspace; Partition::ALL.len()] = opened
+        let partitions: Partitions = opened
             .try_into()
             .ok()
             .expect("opened exactly Partition::ALL.len() keyspaces");
 
+        Self::check_or_write_version(&db, &partitions)?;
         let repo_data = partitions[Partition::RepoData.index()].clone();
-        Self::check_or_write_version(&db, &repo_data)?;
 
         let rebuilt = record_ops::rebuild_record_by_cid_index(&db, &repo_data)?;
         if rebuilt > 0 {
@@ -247,7 +248,11 @@ impl Metastore {
         })
     }
 
-    fn check_or_write_version(db: &Database, repo_data: &Keyspace) -> Result<(), MetastoreError> {
+    fn check_or_write_version(
+        db: &Database,
+        partitions: &Partitions,
+    ) -> Result<(), MetastoreError> {
+        let repo_data = &partitions[Partition::RepoData.index()];
         let version_key = [KeyTag::FORMAT_VERSION.raw()];
         let version_bytes = CURRENT_FORMAT_VERSION.to_be_bytes();
 
@@ -276,7 +281,7 @@ impl Metastore {
                             .filter(|(version, _)| *version > found)
                             .try_for_each(|(version, step)| {
                                 tracing::info!(version, "running metastore upgrade step");
-                                step(db, repo_data)?;
+                                step(db, partitions)?;
                                 repo_data.insert(version_key, version.to_be_bytes())?;
                                 db.persist(METASTORE_PERSIST_MODE)?;
                                 Ok(())
@@ -292,7 +297,11 @@ impl Metastore {
         }
     }
 
-    fn migrate_blob_ownership(db: &Database, repo_data: &Keyspace) -> Result<(), MetastoreError> {
+    fn migrate_blob_ownership(
+        db: &Database,
+        partitions: &Partitions,
+    ) -> Result<(), MetastoreError> {
+        let repo_data = &partitions[Partition::RepoData.index()];
         let entries: Vec<(Vec<u8>, Vec<u8>)> = repo_data
             .prefix(blobs::blobs_prefix().as_slice())
             .map(|guard| {
@@ -324,7 +333,8 @@ impl Metastore {
         Ok(())
     }
 
-    fn drop_blob_ownership(db: &Database, repo_data: &Keyspace) -> Result<(), MetastoreError> {
+    fn drop_blob_ownership(db: &Database, partitions: &Partitions) -> Result<(), MetastoreError> {
+        let repo_data = &partitions[Partition::RepoData.index()];
         let blob_by_cid = blobs::blob_by_cid_prefix();
         let legacy_contents = scan::prefix_entries(repo_data, blob_by_cid.as_slice()).filter_map(
             |entry| match entry {
@@ -356,6 +366,16 @@ impl Metastore {
             UPGRADE_COMMIT_EVERY,
         )?;
         Ok(())
+    }
+
+    fn drop_backlinks(db: &Database, partitions: &Partitions) -> Result<(), MetastoreError> {
+        let indexes = &partitions[Partition::Indexes.index()];
+        [KeyTag::BACKLINKS, KeyTag::BACKLINK_BY_USER]
+            .into_iter()
+            .try_for_each(|tag| {
+                scan::delete_all_by_prefix_chunked(db, indexes, &[tag.raw()], UPGRADE_COMMIT_EVERY)
+                    .map(drop)
+            })
     }
 
     pub fn path(&self) -> &Path {
@@ -413,13 +433,6 @@ impl Metastore {
     pub fn blob_ops(&self) -> blob_ops::BlobOps {
         blob_ops::BlobOps::new(
             self.partitions[Partition::RepoData.index()].clone(),
-            Arc::clone(&self.user_hashes),
-        )
-    }
-
-    pub fn backlink_ops(&self) -> backlink_ops::BacklinkOps {
-        backlink_ops::BacklinkOps::new(
-            self.partitions[Partition::Indexes.index()].clone(),
             Arc::clone(&self.user_hashes),
         )
     }
@@ -488,7 +501,6 @@ impl Metastore {
         commit_ops::CommitOps::new(
             self.db.clone(),
             self.partitions[Partition::RepoData.index()].clone(),
-            self.partitions[Partition::Indexes.index()].clone(),
             Arc::clone(&self.user_hashes),
             bridge,
         )

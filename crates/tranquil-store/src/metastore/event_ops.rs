@@ -436,7 +436,7 @@ impl<S: StorageIO + 'static> EventOps<S> {
         }
     }
 
-    pub fn recover_metastore_mutations(&self, indexes: &fjall::Keyspace) -> Result<u64, DbError> {
+    pub fn recover_metastore_mutations(&self) -> Result<u64, DbError> {
         let cursor_seq = self.read_last_applied_cursor()?.unwrap_or(0);
         let max_raw = self.bridge.get_max_seq().as_u64().unwrap_or(0);
 
@@ -449,17 +449,12 @@ impl<S: StorageIO + 'static> EventOps<S> {
                     gap = max_raw.saturating_sub(cursor_seq),
                     "replaying metastore mutations from eventlog"
                 );
-                self.recover_mutations_page(indexes, cursor_seq, 0)
+                self.recover_mutations_page(cursor_seq, 0)
             }
         }
     }
 
-    fn recover_mutations_page(
-        &self,
-        indexes: &fjall::Keyspace,
-        cursor: u64,
-        total: u64,
-    ) -> Result<u64, DbError> {
+    fn recover_mutations_page(&self, cursor: u64, total: u64) -> Result<u64, DbError> {
         let cursor_sn = SequenceNumber::from_raw(
             i64::try_from(cursor)
                 .map_err(|_| DbError::Query("recovery cursor exceeds i64::MAX".to_owned()))?,
@@ -526,7 +521,6 @@ impl<S: StorageIO + 'static> EventOps<S> {
                         super::recovery::replay_mutation_set(
                             &mut batch,
                             &self.repo_data,
-                            indexes,
                             user_hash,
                             &current_meta,
                             &ms,
@@ -545,7 +539,7 @@ impl<S: StorageIO + 'static> EventOps<S> {
                 let new_total = total.saturating_add(count);
                 match page_len < RECOVERY_BATCH_SIZE {
                     true => Ok(new_total),
-                    false => self.recover_mutations_page(indexes, page_high, new_total),
+                    false => self.recover_mutations_page(page_high, new_total),
                 }
             }
         }

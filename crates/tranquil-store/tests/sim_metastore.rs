@@ -5,14 +5,12 @@ use std::sync::Arc;
 use rayon::prelude::*;
 use tokio::sync::oneshot;
 use tranquil_db_traits::{
-    ApplyCommitInput, Backlink, BacklinkPath, CommitEventData, RecordDelete, RecordUpsert,
-    RepoEventType,
+    ApplyCommitInput, CommitEventData, RecordDelete, RecordUpsert, RepoEventType,
 };
 use tranquil_store::eventlog::{EventLogBridge, EventSequence};
 use tranquil_store::metastore::handler::{CommitRequest, HandlerPool, MetastoreRequest};
-use tranquil_store::metastore::partitions::Partition;
 use tranquil_store::{sim_seed_range, sim_single_seed};
-use tranquil_types::{AtUri, CidLink, Nsid, Rkey};
+use tranquil_types::{CidLink, Nsid, Rkey};
 
 use common::{
     open_test_stores, test_cid_link, test_did, test_handle, test_rev, test_uuid, with_runtime,
@@ -33,16 +31,6 @@ fn collection_nsid(idx: u64) -> Nsid {
 
 fn test_rkey(idx: u64) -> Rkey {
     Rkey::new(format!("3k{idx:06x}")).unwrap()
-}
-
-fn test_at_uri(did: &tranquil_types::Did, collection: &Nsid, rkey: &Rkey) -> AtUri {
-    AtUri::new(format!(
-        "at://{}/{}/{}",
-        did.as_str(),
-        collection.as_str(),
-        rkey.as_str()
-    ))
-    .unwrap()
 }
 
 fn block_cid_bytes(seed: u64) -> Vec<u8> {
@@ -119,8 +107,7 @@ impl MetastoreTestHarness {
     fn recover_mutations(&self) {
         let bridge = self.bridge();
         let event_ops = self.metastore.event_ops(bridge);
-        let indexes = self.metastore.partition(Partition::Indexes).clone();
-        let _ = event_ops.recover_metastore_mutations(&indexes).unwrap();
+        let _ = event_ops.recover_metastore_mutations().unwrap();
     }
 
     fn read_cursor(&self) -> Option<u64> {
@@ -167,8 +154,6 @@ fn sim_apply_commit_crash_before_batch_commit_is_invisible() {
                     new_rev: rev.clone(),
                     record_upserts: upserts,
                     record_deletes: vec![],
-                    backlinks_to_add: vec![],
-                    backlinks_to_remove: vec![],
                     new_block_cids: vec![],
                     obsolete_block_cids: vec![],
                     commit_event: build_commit_event(&did, &root_cid, &new_cid, &rev),
@@ -264,25 +249,6 @@ fn sim_apply_commit_atomicity_all_or_nothing() {
                     })
                     .collect();
 
-                let backlink_count = std::cmp::min(record_count, 3);
-                let backlinks: Vec<Backlink> = (0..backlink_count)
-                    .map(|i| {
-                        let idx = seed * 100 + i;
-                        let src_uri = test_at_uri(&did, &collection, &test_rkey(idx));
-                        let target_did = test_did(seed + 999);
-                        let target_uri = test_at_uri(
-                            &target_did,
-                            &Nsid::new("app.bsky.feed.post").unwrap(),
-                            &test_rkey(idx + 5000),
-                        );
-                        Backlink {
-                            uri: src_uri,
-                            path: BacklinkPath::Subject,
-                            link_to: target_uri.as_str().to_owned(),
-                        }
-                    })
-                    .collect();
-
                 let block_count = std::cmp::min(record_count, 4);
                 let new_block_cids: Vec<Vec<u8>> = (0..block_count)
                     .map(|i| block_cid_bytes(seed * 100 + i + 30))
@@ -296,8 +262,6 @@ fn sim_apply_commit_atomicity_all_or_nothing() {
                     new_rev: rev.clone(),
                     record_upserts: upserts,
                     record_deletes: vec![],
-                    backlinks_to_add: backlinks,
-                    backlinks_to_remove: vec![],
                     new_block_cids,
                     obsolete_block_cids: vec![],
                     commit_event: build_commit_event(&did, &root_cid, &new_cid, &rev),
@@ -396,8 +360,6 @@ fn sim_crash_recovery_cursor_tracks_last_durable_commit() {
                                 blob_cids: Vec::new(),
                             }],
                             record_deletes: vec![],
-                            backlinks_to_add: vec![],
-                            backlinks_to_remove: vec![],
                             new_block_cids: vec![],
                             obsolete_block_cids: vec![],
                             commit_event: build_commit_event(
@@ -537,8 +499,6 @@ fn sim_multi_commit_crash_cycle_consistency() {
                         new_rev: rev.clone(),
                         record_upserts: upserts,
                         record_deletes: vec![],
-                        backlinks_to_add: vec![],
-                        backlinks_to_remove: vec![],
                         new_block_cids: vec![],
                         obsolete_block_cids: vec![],
                         commit_event: build_commit_event(
@@ -665,8 +625,6 @@ fn sim_handler_pool_shutdown_with_inflight_commits() {
                         blob_cids: Vec::new(),
                     }],
                     record_deletes: vec![],
-                    backlinks_to_add: vec![],
-                    backlinks_to_remove: vec![],
                     new_block_cids: vec![],
                     obsolete_block_cids: vec![],
                     commit_event: build_commit_event(did, root_cid, &new_cid, &rev),
@@ -786,8 +744,6 @@ fn sim_record_deletes_through_crash_recovery() {
                     new_rev: rev1.clone(),
                     record_upserts: upserts,
                     record_deletes: vec![],
-                    backlinks_to_add: vec![],
-                    backlinks_to_remove: vec![],
                     new_block_cids: vec![],
                     obsolete_block_cids: vec![],
                     commit_event: build_commit_event(&did, &root_cid, &mid_cid, &rev1),
@@ -821,8 +777,6 @@ fn sim_record_deletes_through_crash_recovery() {
                     new_rev: rev2.clone(),
                     record_upserts: vec![],
                     record_deletes: deletes,
-                    backlinks_to_add: vec![],
-                    backlinks_to_remove: vec![],
                     new_block_cids: vec![],
                     obsolete_block_cids: vec![],
                     commit_event: build_commit_event(&did, &mid_cid, &final_cid, &rev2),
@@ -951,8 +905,6 @@ fn sim_obsolete_block_cids_through_crash_recovery() {
                         blob_cids: Vec::new(),
                     }],
                     record_deletes: vec![],
-                    backlinks_to_add: vec![],
-                    backlinks_to_remove: vec![],
                     new_block_cids: new_blocks,
                     obsolete_block_cids: vec![],
                     commit_event: build_commit_event(&did, &root_cid, &mid_cid, &rev1),
@@ -980,8 +932,6 @@ fn sim_obsolete_block_cids_through_crash_recovery() {
                     new_rev: rev2.clone(),
                     record_upserts: vec![],
                     record_deletes: vec![],
-                    backlinks_to_add: vec![],
-                    backlinks_to_remove: vec![],
                     new_block_cids: vec![],
                     obsolete_block_cids: obsolete,
                     commit_event: build_commit_event(&did, &mid_cid, &final_cid, &rev2),

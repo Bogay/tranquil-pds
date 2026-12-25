@@ -258,8 +258,6 @@ async fn seed_records_for_user(pool: &HandlerPool, user: &UserInfo, record_count
         obsolete_block_cids: vec![],
         record_upserts,
         record_deletes: vec![],
-        backlinks_to_add: vec![],
-        backlinks_to_remove: vec![],
         commit_event: CommitEventData {
             did: user.did.clone(),
             event_type: RepoEventType::Commit,
@@ -351,8 +349,6 @@ async fn bench_single_user_commit(pool: &Arc<HandlerPool>, user: &UserInfo, ops:
                         blob_cids: Vec::new(),
                     }],
                     record_deletes: vec![],
-                    backlinks_to_add: vec![],
-                    backlinks_to_remove: vec![],
                     commit_event: CommitEventData {
                         did: user.did.clone(),
                         event_type: RepoEventType::Commit,
@@ -429,8 +425,6 @@ async fn bench_multi_user_commit(
                                     blob_cids: Vec::new(),
                                 }],
                                 record_deletes: vec![],
-                                backlinks_to_add: vec![],
-                                backlinks_to_remove: vec![],
                                 commit_event: CommitEventData {
                                     did: did.clone(),
                                     event_type: RepoEventType::Commit,

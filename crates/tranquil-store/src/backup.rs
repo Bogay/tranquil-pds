@@ -942,7 +942,6 @@ fn replay_mutations_bounded(
     target_seq: EventSequence,
 ) -> Result<u64, BackupError> {
     let repo_data = metastore.partition(Partition::RepoData);
-    let indexes = metastore.partition(Partition::Indexes);
     let db = metastore.database();
     let cursor_key = metastore_cursor_key();
 
@@ -963,7 +962,7 @@ fn replay_mutations_bounded(
                 .iter()
                 .try_fold((cursor, total), |(_, count), ewm| {
                     let event_es = ewm_to_event_sequence(ewm)?;
-                    replay_single_event(db, repo_data, indexes, &cursor_key, ewm, event_es)?;
+                    replay_single_event(db, repo_data, &cursor_key, ewm, event_es)?;
                     Ok::<_, BackupError>((event_es, count.saturating_add(1)))
                 })?;
 
@@ -979,7 +978,6 @@ fn replay_mutations_bounded(
 fn replay_single_event(
     db: &fjall::Database,
     repo_data: &fjall::Keyspace,
-    indexes: &fjall::Keyspace,
     cursor_key: &[u8],
     ewm: &EventWithMutations,
     event_es: EventSequence,
@@ -1016,15 +1014,8 @@ fn replay_single_event(
                 did: Some(ewm.event.did.as_str().to_owned()),
             });
 
-        replay_mutation_set(
-            &mut batch,
-            repo_data,
-            indexes,
-            user_hash,
-            &current_meta,
-            &ms,
-        )
-        .map_err(BackupError::Metastore)?;
+        replay_mutation_set(&mut batch, repo_data, user_hash, &current_meta, &ms)
+            .map_err(BackupError::Metastore)?;
     }
 
     batch.insert(repo_data, cursor_key, seq_raw.to_be_bytes());

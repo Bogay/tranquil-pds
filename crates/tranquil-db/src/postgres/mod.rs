@@ -1,4 +1,3 @@
-mod backlink;
 mod blob;
 mod delegation;
 mod event_notifier;
@@ -30,7 +29,6 @@ pub(crate) mod col {
     pub const APP_PASSWORDS_CREATED_BY_CONTROLLER_DID: ColumnRef =
         ColumnRef::new("app_passwords", "created_by_controller_did");
     pub const APP_PASSWORDS_SCOPES: ColumnRef = ColumnRef::new("app_passwords", "scopes");
-    pub const BACKLINKS_URI: ColumnRef = ColumnRef::new("backlinks", "uri");
     pub const BLOBS_CID: ColumnRef = ColumnRef::new("blobs", "cid");
     pub const DELEGATION_AUDIT_LOG_ACTOR_DID: ColumnRef =
         ColumnRef::new("delegation_audit_log", "actor_did");
@@ -137,7 +135,6 @@ pub(crate) fn column_vec<T: FromStr>(
     values.into_iter().map(|v| column(v, name)).collect()
 }
 
-pub use backlink::PostgresBacklinkRepository;
 pub use blob::PostgresBlobRepository;
 pub use delegation::PostgresDelegationRepository;
 pub use event_notifier::PostgresRepoEventNotifier;
@@ -159,7 +156,6 @@ pub fn postgres_repositories(pool: PgPool) -> Repositories {
         repo: Arc::new(PostgresRepoRepository::new(pool.clone())),
         blob: Arc::new(PostgresBlobRepository::new(pool.clone())),
         infra: Arc::new(PostgresInfraRepository::new(pool.clone())),
-        backlink: Arc::new(PostgresBacklinkRepository::new(pool.clone())),
         sso: Arc::new(PostgresSsoRepository::new(pool.clone())),
         event_notifier: Arc::new(PostgresRepoEventNotifier::new(pool)),
     }
